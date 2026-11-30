@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>晴阅 · 改版前截图</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui, "Microsoft YaHei", sans-serif; }
+  body { margin: auto; max-width: 1280px; padding: 24px clamp(16px, 4vw, 48px) 48px; background: Canvas; color: CanvasText; }
+  h1 { margin: 0 0 6px; font-size: clamp(24px, 4vw, 36px); }
+  p { margin: 0 0 18px; }
+  form { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 16px 0; border-block: 1px solid #8888; }
+  label { display: inline-flex; gap: 8px; align-items: center; }
+  select { padding: 8px; border: 1px solid #888; border-radius: 6px; font: inherit; }
+  #cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 20px; }
+  h2 { font-size: 18px; margin: 20px 0 14px; }
+  figure { margin: 0; padding: 10px; border: 1px solid #8886; border-radius: 12px; }
+  a { color: inherit; text-decoration-thickness: 1px; }
+  figure a { display: block; }
+  img { width: 100%; height: 330px; display: block; object-fit: contain; border-radius: 6px; }
+  figcaption { margin-top: 8px; font-weight: 600; }
+</style>
+<main>
+  <h1>晴阅 · 改版前截图</h1>
+  <p id="intro"></p>
+  <form>
+    <label>可用窗口 <select id="size" aria-label="可用窗口尺寸"></select></label>
+    <label>主题 <select id="theme"><option value="light">浅色</option><option value="dark">深色</option></select></label>
+    <label>系统字号 <select id="font"><option value="1">100%</option><option value="2">200%</option></select></label>
+  </form>
+  <h2 id="current" aria-live="polite"></h2>
+  <section id="cards" aria-labelledby="current"></section>
+</main>
+<script>
+  const frames = __FRAME_DATA__;
+  const get = id => document.getElementById(id);
+  const sizes = Array.from(new Set(frames.map(f => f.widthDp + '×' + f.heightDp)));
+  for (const size of sizes) get('size').add(new Option(size + ' dp', size));
+  get('intro').textContent = '1.17.1-test · ' + frames.length + ' 张 Android 模拟器原始截图。点开可查看原图。';
+  function refresh() {
+    const size = get('size').value;
+    const dark = get('theme').value === 'dark';
+    const font = Number(get('font').value);
+    const matches = frames.filter(f => f.widthDp + '×' + f.heightDp === size && f.night === dark && f.fontScale === font);
+    get('current').textContent = size + ' dp · ' + (dark ? '深色' : '浅色') + ' · ' + (font * 100) + '% · ' + matches.length + ' 个界面';
+    const cards = get('cards');
+    cards.replaceChildren();
+    for (const f of matches) {
+      const figure = document.createElement('figure');
+      const link = document.createElement('a');
+      link.href = f.file;
+      const img = document.createElement('img');
+      img.src = f.file;
+      img.alt = f.title + '，' + size + ' dp，' + (dark ? '深色' : '浅色') + '，字号 ' + (font * 100) + '%';
+      img.loading = 'lazy';
+      const caption = document.createElement('figcaption');
+      caption.textContent = f.title;
+      link.append(img);
+      figure.append(link, caption);
+      cards.append(figure);
+    }
+  }
+  for (const input of document.querySelectorAll('select')) input.addEventListener('change', refresh);
+  refresh();
+</script>
+</html>
