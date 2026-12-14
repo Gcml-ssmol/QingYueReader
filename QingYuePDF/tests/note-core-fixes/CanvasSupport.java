@@ -6,3 +6,4 @@ final class NoteStore {static int saves;static boolean imageExists(Context c,Str
 final class ReaderSourceLink {String toUri(){return "qingyue://source?test";}}
 final class NoteSourceActions {static String body(ReaderSourceLink s){return "source";}}
 final class NoteDialogs {static LinearLayout column(Context c){LinearLayout l=new LinearLayout(c);l.setOrientation(LinearLayout.VERTICAL);return l;}static LinearLayout row(Context c){LinearLayout l=new LinearLayout(c);l.setOrientation(LinearLayout.HORIZONTAL);return l;}static TextView label(Context c,String text,int size,int ink){TextView t=new TextView(c);t.setText(text);t.setTextSize(size);return t;}static Object shape(Context c,int color,int radius){return null;}static int dp(Context c,float v){return Math.round(v*c.getResources().getDisplayMetrics().density);}}
+final class PencilGrain {static void apply(android.graphics.Paint p,int color){}static void clear(android.graphics.Paint p){}}

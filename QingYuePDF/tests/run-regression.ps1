@@ -97,6 +97,7 @@ $testCases = @(
     [pscustomobject]@{ Name = 'ColorPickInputTest'; Class = 'cn.qingyue.pdf.ColorPickInputTest' },
     [pscustomobject]@{ Name = 'PopupPlacementTest'; Class = 'cn.qingyue.pdf.PopupPlacementTest' },
     [pscustomobject]@{ Name = 'TwoFingerTapTest'; Class = 'cn.qingyue.pdf.TwoFingerTapTest' },
+    [pscustomobject]@{ Name = 'PalmGuardTest'; Class = 'cn.qingyue.pdf.PalmGuardTest' },
     [pscustomobject]@{ Name = 'HorizontalPagingTest'; Class = 'cn.qingyue.pdf.HorizontalPagingTest' },
     [pscustomobject]@{ Name = 'SearchTextTest'; Class = 'cn.qingyue.pdf.SearchTextTest' },
     [pscustomobject]@{ Name = 'NoteDocumentTest'; Class = 'cn.qingyue.pdf.NoteDocumentTest' }
@@ -111,6 +112,7 @@ $productionFiles = @(
     'ToolSize.java',
     'PopupPlacement.java',
     'TwoFingerTap.java',
+    'PalmGuard.java',
     'HorizontalPaging.java',
     'SearchText.java',
     'NoteDocument.java'

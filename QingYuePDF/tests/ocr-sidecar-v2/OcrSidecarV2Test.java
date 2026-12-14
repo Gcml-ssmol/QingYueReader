@@ -37,6 +37,11 @@ public final class OcrSidecarV2Test {
         invalid(()->OcrSidecar.loadForPdf(context,ID,2,ORIGINAL,PDF,false));
         Files.write(sidecar.toPath(),("QY-OCR-2\n"+ORIGINAL+"\n"+PDF.substring(0,20)).getBytes("UTF-8"));
         check(OcrSidecar.loadForPdf(context,ID,2,ORIGINAL,PDF,true).isEmpty(),"truncated v2 header accepted");
+        android.util.AtomicFile.silentFailureTarget=new File(OcrSidecar.directory(context,ID),"page-1.txt");
+        invalid(()->OcrSidecar.save(context,ID,1,PDF,"not committed"));
+        check(OcrSidecar.load(context,ID,1,PDF).equals("旧 PDF"),"failed commit replaced saved text");
+        OcrSidecar.delete(context,ID);
+        check(!OcrSidecar.directory(context,ID).exists(),"staged OCR file prevented deletion");
         System.out.println("OcrSidecarV2Test passed: legacy converted preservation, strict search, verified round trip, changed PDF/identity, malformed data.");
     }
 }

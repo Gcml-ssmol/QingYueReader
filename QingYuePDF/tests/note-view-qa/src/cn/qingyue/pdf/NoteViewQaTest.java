@@ -15,7 +15,9 @@ public final class NoteViewQaTest {
     static void check(boolean condition,String message){assertions++;if(!condition)throw new AssertionError(message);}
     static void close(double actual,double expected,double tolerance,String message){check(Math.abs(actual-expected)<=tolerance,message+" actual="+actual+" expected="+expected);}
     static final class Host implements NoteCanvasView.Host {
-        int changes,pages,settles;public void changed(){changes++;}public void error(String s){throw new AssertionError(s);}
+        int added;
+        public void pageAdded(){added++;}
+        int changes,pages,settles,gestureUndos;public void gestureUndone(){gestureUndos++;}public void changed(){changes++;}public void error(String s){throw new AssertionError(s);}
         public void viewportPageChanged(int page){pages++;}public void viewportSettled(){settles++;}
     }
     static final class Fixture {
@@ -35,7 +37,54 @@ public final class NoteViewQaTest {
         f.view.onTouchEvent(new MotionEvent(6,1,time+=40,new int[]{3,4},new int[]{1,1},new float[]{260,540},new float[]{y,y}));
         f.view.onTouchEvent(single(1,1,260,y));
     }
+    static void halfFitFloor()throws Exception{
+        for(String size:new String[]{"A4","infinite"}){
+            Fixture f=new Fixture(size,1);
+            f.view.setTool("hand",0xff000000,2,true);
+            check(f.view.zoomPercent()==100,"new canvas opens at fit");
+            f.view.setZoomPercent(35);
+            check(f.view.zoomPercent()==50,"numeric input stops at half fit");
+            f.view.setZoomPercent(75);
+            check(f.view.zoomPercent()==75,"numeric input accepts values between half fit and fit");
+            f.view.fit();
+            check(f.view.zoomPercent()==100,"fit restores the original view");
+            f.view.setZoomPercent(200);
+            time+=400;
+            f.view.onTouchEvent(single(0,1,100,300));
+            for(int span:new int[]{600,510,220,120,168}){
+                int action=span==600?MotionEvent.ACTION_POINTER_DOWN:MotionEvent.ACTION_MOVE;
+                f.view.onTouchEvent(new MotionEvent(action,span==600?1:0,time+=40,new int[]{3,4},new int[]{1,1},
+                        new float[]{400-span/2f,400+span/2f},new float[]{300,300}));
+                if(span==120)check(f.view.zoomPercent()==50,"pinch stops at half fit");
+            }
+            check(f.view.zoomPercent()>50&&f.view.zoomPercent()<100,"reversing outward at the floor immediately enlarges the canvas");
+            f.view.onTouchEvent(new MotionEvent(MotionEvent.ACTION_POINTER_UP,1,time+=40,new int[]{3,4},new int[]{1,1},
+                    new float[]{316,484},new float[]{300,300}));
+            f.view.onTouchEvent(single(1,1,316,300));
+            NoteDocument legacy=f.view.snapshot();
+            legacy.setViewport(225,275,field(f.view,"baseZoom")*.5,true);
+            NoteCanvasView restored=new NoteCanvasView(f.context,legacy,"qa",new Host());
+            restored.layout(0,0,800,600);
+            check(restored.zoomPercent()==50,"saved half-fit viewport restores at 50%");
+            restored.layout(0,0,1200,600);
+            check(restored.zoomPercent()==50,"wider viewport recalculates its 50% minimum");
+            if(legacy.infinite()){
+                close(field(restored,"cx"),225,.001,"infinite canvas restores x anchor");
+                close(field(restored,"cy"),275,.001,"infinite canvas restores y anchor");
+            }else{
+                restored.setHorizontalPages(true);restored.fit();
+                check(restored.zoomPercent()==100,"single-page fit uses the entire paper");
+                restored.setZoomPercent(20);
+                check(restored.zoomPercent()==50,"single-page minimum is half the fitted paper size");
+                restored.setHorizontalPages(false);
+                check(restored.zoomPercent()==50,"returning to continuous fit-width respects its own minimum");
+            }
+            restored.fit();
+            check(restored.zoomPercent()==100,"fit after resize restores the new baseline");
+        }
+    }
     static void pinchAndRestore()throws Exception{
+        halfFitFloor();
         Fixture f=new Fixture(3);f.view.selectPage(1);f.view.setTool("hand",0xff000000,2,true);
         double cy=field(f.view,"cy"),zoom=field(f.view,"zoom");pinch(f,300);
         check(f.doc.currentPage()==1&&f.view.visiblePage()==1,"pinch on second page stays on second page");
@@ -142,6 +191,7 @@ public final class NoteViewQaTest {
     static void walk(View v,List<View> rows){if(v.getContentDescription()!=null)rows.add(v);if(v instanceof ViewGroup)for(View c:((ViewGroup)v).children)walk(c,rows);}
     static void menu() {
         Context context=new Context();View anchor=new View(context);anchor.layout(0,0,40,40);anchor.screenY=20;
+        View host=new View(context);host.layout(0,0,800,600);anchor.rootView=host;
         String[] labels={"查看来源","导出 PDF","导出 PNG","只读浏览","缩放与定位","页面操作","笔记设置"};
         for(int index=0;index<labels.length;index++){
             final int[] calls=new int[labels.length];final Dialog[] holder=new Dialog[1];NoteActionMenu.Action[] actions=new NoteActionMenu.Action[labels.length];
@@ -159,8 +209,9 @@ public final class NoteViewQaTest {
         Dialog small=NoteActionMenu.showActions(context,anchor,"笔记操作",actions);
         check(small.getWindow().width<=188,"menu fits narrow split window");check(small.getWindow().height<=148,"menu fits short/keyboard window");
         ScrollView scroll=(ScrollView)small.content;check(scroll.children.get(0).getMeasuredHeight()>small.getWindow().height,"large-font menu content remains scrollable");
-        anchor.visible.set(0,0,0,0);Dialog fallback=NoteActionMenu.showActions(context,anchor,"笔记操作",actions);
-        check(fallback.getWindow().width>0&&fallback.getWindow().width<=360,"zero-frame fallback uses display size");
+        host.layout(0,0,320,550);host.screenX=400;host.screenY=30;anchor.visible.set(0,0,0,0);
+        Dialog fallback=NoteActionMenu.showActions(context,anchor,"笔记操作",actions);
+        check(fallback.getWindow().width==288,"empty child frame falls back to the offset host window");
     }
     static void textDraftAndPageTarget()throws Exception {
         Fixture f=new Fixture(3);f.view.selectPage(1);
@@ -198,8 +249,14 @@ public final class NoteViewQaTest {
         check(f.doc.pageItems(3).size()==1&&f.doc.pageItems(2).isEmpty(),"delayed image never lands on formerly selected page");
         ByteArrayOutputStream wire=new ByteArrayOutputStream();NoteDocument.write(wire,f.doc);
         NoteDocument reopened=NoteDocument.read(new ByteArrayInputStream(wire.toByteArray()));
-        check(reopened.pageIndex(token)==-1,"rotation makes in-flight image token invalid for safe cancellation");
-        f.view.deletePage();check(f.doc.pageIndex(token)==-1,"deleted image target is invalidated");
+        check(reopened.pageIndex(token)==-1,"process restart invalidates an unrecognizable image target");
+        f.view.dispose();
+        NoteCanvasView recreated=new NoteCanvasView(f.context,f.doc,"qa",new Host());
+        recreated.layout(0,0,800,600);
+        check(recreated.document().pageIndex(token)==3,"a new canvas attached to the retained editor keeps the image target");
+        recreated.undo();
+        check(f.doc.pageItems(3).isEmpty()&&recreated.canRedo(),"undo after reattaching the canvas removes only the last insert");
+        recreated.deletePage();check(f.doc.pageIndex(token)==-1,"deleted image target is invalidated");
     }
     static void delayedTextDismiss(){
         NoteTextDialogLifecycle lifecycle=new NoteTextDialogLifecycle();
@@ -223,6 +280,14 @@ public final class NoteViewQaTest {
     static void worldStroke(Fixture f,double x,double y,double xx,double yy)throws Exception{stroke(f,wxScreen(f,x),wyScreen(f,y),wxScreen(f,xx),wyScreen(f,yy));}
     static void selectBox(Fixture f)throws Exception{f.view.setTool("lasso",0,2,true);f.view.setLassoFreeform(false);worldStroke(f,-160,-160,190,110);}
     static void editOperations()throws Exception {
+        Fixture paper=new Fixture(1);
+        long edge=paper.doc.newId();
+        paper.doc.add(new NoteDocument.Item(edge,NoteDocument.TEXT,0xff222222,16,new double[]{-5,60,55,120},"","edge"));
+        check(paper.view.selectText(edge),"select a text box partly outside the paper");
+        paper.view.scaleSelection(1.25f);
+        close(paper.doc.find(edge).left(),-5,.001,"enlarging a selection at the paper edge must never shrink it");
+        paper.view.scaleSelection(.8f);
+        check(paper.doc.find(edge).left()>0,"explicit shrink can move the text box back onto the paper");
         Fixture f=new Fixture("infinite",1);
         long ink=f.doc.newId(),text=f.doc.newId(),image=f.doc.newId(),shape=f.doc.newId();
         f.doc.add(new NoteDocument.Item(ink,NoteDocument.STROKE,0x55ff3344,4,new double[]{-100,-100,-30,-100},""));
@@ -281,6 +346,306 @@ public final class NoteViewQaTest {
         time+=400;f.view.onTouchEvent(single(0,1,700,300));f.view.onTouchEvent(single(2,1,650,300));time+=500;
         f.view.onTouchEvent(single(2,1,100,300));f.view.onTouchEvent(single(1,1,100,300));
     }
+    static Fixture atLastEdge(boolean horizontal,int percent)throws Exception{
+        Fixture f=new Fixture(1);
+        f.view.setHorizontalPages(horizontal);
+        f.view.setZoomPercent(percent);
+        f.view.setTool("pen",0xff000000,2,true);
+        double remaining=horizontal
+                ? (f.doc.width-field(f.view,"cx"))*field(f.view,"zoom")-400
+                : (f.doc.height-field(f.view,"cy"))*field(f.view,"zoom")-300;
+        // Leave only a few pixels of overscroll after each ordinary pan.
+        while(remaining>0){
+            float distance=(float)Math.min(400,remaining)+8;
+            if(horizontal)drag(f,600,300,600-distance,300);
+            else drag(f,400,500,400,500-distance);
+            remaining-=400;
+        }
+        check(f.doc.pageCount()==1,"moving through paper does not count towards the append threshold");
+        return f;
+    }
+    static void pull(Fixture f,boolean horizontal,int action,float distance){
+        float x=horizontal?600-distance:400;
+        float y=horizontal?300:500-distance;
+        f.view.onTouchEvent(single(action,MotionEvent.TOOL_TYPE_FINGER,x,y));
+    }
+    static boolean showsHint(Fixture f,String text){
+        Canvas canvas=new Canvas();
+        f.view.draw(canvas);
+        for(Canvas.Command command:canvas.commands){
+            if(command.text.contains(text))return true;
+        }
+        return false;
+    }
+    static void swipeToAppend()throws Exception{
+        for(boolean horizontal:new boolean[]{false,true}){
+            String direction=horizontal?"左滑添加页面":"上滑添加页面";
+            for(int percent:new int[]{50,100,250}){
+                Fixture f=atLastEdge(horizontal,percent);
+                pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+                pull(f,horizontal,MotionEvent.ACTION_MOVE,36);
+                check(showsHint(f,direction),"short edge pull displays "+direction);
+                pull(f,horizontal,MotionEvent.ACTION_MOVE,130);
+                check(showsHint(f,"松手添加页面"),"crossing the threshold shows the release hint");
+                check(f.doc.pageCount()==1,"crossing the threshold waits for release");
+                pull(f,horizontal,MotionEvent.ACTION_UP,130);
+                check(f.doc.pageCount()==2&&f.doc.currentPage()==1&&f.host.added==1,
+                        "finger with pen selected appends and focuses exactly one page at "+percent+"%");
+                check(f.doc.pageItems(0).isEmpty()&&f.doc.items().isEmpty(),"navigation leaves no stroke on either page");
+                check(!showsHint(f,"松手添加页面"),"release clears the armed hint");
+            }
+            Fixture f=atLastEdge(horizontal,100);
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,36);
+            pull(f,horizontal,MotionEvent.ACTION_UP,36);
+            check(f.doc.pageCount()==1,"short pull does not append");
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,20);
+            check(!showsHint(f,"松手添加页面"),"reversing a pull disarms the hint");
+            pull(f,horizontal,MotionEvent.ACTION_UP,20);
+            check(f.doc.pageCount()==1,"retracting a pull cancels the append");
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            pull(f,horizontal,MotionEvent.ACTION_CANCEL,150);
+            check(f.doc.pageCount()==1&&!showsHint(f,"松手添加页面"),"system cancellation clears a pending append");
+            f.view.setReadOnly(true);
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            check(!showsHint(f,"添加页面"),"read-only mode has no append prompt");
+            pull(f,horizontal,MotionEvent.ACTION_UP,150);
+            check(f.doc.pageCount()==1,"read-only pull leaves the document intact");
+            f.view.setReadOnly(false);
+            f.view.setTool("hand",0,2,true);
+            stroke(f,550,450,horizontal?350:550,horizontal?450:250);
+            check(f.doc.pageCount()==1,"stylus panning cannot append");
+
+            Fixture pinch=atLastEdge(horizontal,100);
+            pull(pinch,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(pinch,horizontal,MotionEvent.ACTION_MOVE,150);
+            float x=horizontal?450:400,y=horizontal?300:350;
+            for(int action:new int[]{MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_POINTER_UP}){
+                pinch.view.onTouchEvent(new MotionEvent(action,action==MotionEvent.ACTION_MOVE?0:1,time+=40,
+                        new int[]{3,4},new int[]{1,1},new float[]{x,action==MotionEvent.ACTION_POINTER_DOWN?260:180},new float[]{y,y}));
+            }
+            pull(pinch,horizontal,MotionEvent.ACTION_UP,150);
+            check(pinch.doc.pageCount()==1&&!showsHint(pinch,"松手添加页面"),"a second finger cancels the pending append");
+            Fixture infinite=new Fixture("infinite",1);
+            infinite.view.setHorizontalPages(horizontal);
+            infinite.view.setTool("hand",0,2,true);
+            pull(infinite,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(infinite,horizontal,MotionEvent.ACTION_MOVE,300);
+            check(!showsHint(infinite,"添加页面"),"infinite canvas never suggests an edge");
+            pull(infinite,horizontal,MotionEvent.ACTION_UP,300);
+            check(infinite.doc.pageCount()==1,"infinite canvas only pans");
+        }
+        Fixture pages=new Fixture(2);
+        pages.view.setHorizontalPages(true);
+        pages.view.fit();
+        pages.view.setTool("hand",0,2,true);
+        longEdgePull(pages);
+        check(pages.doc.pageCount()==2&&pages.doc.currentPage()==1&&pages.host.added==0,
+                "a long swipe to an existing next page cannot also append");
+    }
+    static List<Double> paperEdges(Fixture f,boolean horizontal){
+        Canvas canvas=new Canvas();
+        f.view.draw(canvas);
+        List<Double> edges=new ArrayList<>();
+        for(Canvas.Command command:canvas.commands){
+            if(command.kind.equals("rect")&&command.color==AppColors.PAPER){
+                edges.add(horizontal?command.x:command.y);
+            }
+        }
+        Collections.sort(edges);
+        check(!edges.isEmpty(),"paper is drawn on every frame");
+        return edges;
+    }
+    static double incomingEdge(Fixture f,boolean horizontal){
+        List<Double> edges=paperEdges(f,horizontal);
+        return edges.get(edges.size()-1);
+    }
+    static double focusedEdge(Fixture f,boolean horizontal)throws Exception{
+        return horizontal?400-field(f.view,"cx")*field(f.view,"zoom"):screenY(f,f.doc.currentPage(),0);
+    }
+    static void appendAnimation()throws Exception{
+        for(boolean horizontal:new boolean[]{false,true}){
+            String axis=horizontal?"left":"up";
+            for(int percent:new int[]{50,100,250}){
+                Fixture f=atLastEdge(horizontal,percent);
+                pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+                double rest=incomingEdge(f,horizontal);
+                pull(f,horizontal,MotionEvent.ACTION_MOVE,130);
+                List<Double> first=paperEdges(f,horizontal);
+                check(first.size()==2&&first.get(0)<rest-20&&first.get(1)<(horizontal?800:600),
+                        axis+" pull visibly reveals the blank page before release at "+percent+"%");
+                pull(f,horizontal,MotionEvent.ACTION_MOVE,180);
+                List<Double> second=paperEdges(f,horizontal);
+                check(second.size()==2&&second.get(0)<first.get(0)-10&&second.get(1)<first.get(1)-10,
+                        axis+" both sheets advance with the finger");
+                check(f.doc.pageCount()==1&&f.host.added==0,"preview does not allocate a document page");
+                pull(f,horizontal,MotionEvent.ACTION_UP,180);
+                android.os.SystemClock.now+=45;
+                List<Double> released=paperEdges(f,horizontal);
+                check(released.size()==2,"first release frame keeps both sheets");
+                close(released.get(0),second.get(0),1,axis+" outgoing page stays put across release");
+                close(released.get(1),second.get(1),1,axis+" preview becomes the real page without a jump");
+                double target=focusedEdge(f,horizontal);
+                android.os.SystemClock.now+=60;
+                double middle=incomingEdge(f,horizontal);
+                check(middle<released.get(1)&&middle>target,axis+" settling frame lies between pull and target");
+                android.os.SystemClock.now+=300;
+                close(incomingEdge(f,horizontal),target,1,axis+" settled page reaches its saved viewport");
+                check(f.doc.pageCount()==2&&f.doc.currentPage()==1&&f.host.added==1,"settling adds exactly once");
+            }
+            Fixture f=atLastEdge(horizontal,100);
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            double rest=incomingEdge(f,horizontal);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,85);
+            double pulled=paperEdges(f,horizontal).get(0);
+            pull(f,horizontal,MotionEvent.ACTION_UP,85);
+            close(paperEdges(f,horizontal).get(0),pulled,1,axis+" short pull starts returning from its release point");
+            android.os.SystemClock.now+=50;
+            double returning=paperEdges(f,horizontal).get(0);
+            check(pulled<returning&&returning<rest,axis+" short pull eases back");
+            android.os.SystemClock.now+=300;
+            close(incomingEdge(f,horizontal),rest,1,"short pull restores the original paper");
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            pull(f,horizontal,MotionEvent.ACTION_CANCEL,150);
+            paperEdges(f,horizontal);
+            android.os.SystemClock.now+=350;
+            close(incomingEdge(f,horizontal),rest,1,"cancel removes the preview");
+            check(f.doc.pageCount()==1&&f.host.added==0,"return and cancellation preserve the page count");
+            f.view.setMotionEnabled(false);
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            check(paperEdges(f,horizontal).size()==2,"direct dragging still tracks the finger without animations");
+            pull(f,horizontal,MotionEvent.ACTION_UP,150);
+            close(incomingEdge(f,horizontal),focusedEdge(f,horizontal),1,"disabled animation lands immediately");
+            check(f.doc.pageCount()==2&&f.host.added==1,"disabled animation still adds one page");
+        }
+    }
+    static void turnFinger(Fixture f,int direction,int action,float distance){
+        f.view.onTouchEvent(single(action,MotionEvent.TOOL_TYPE_FINGER,400-direction*distance,300));
+    }
+    static Canvas.Command inkMark(Fixture f,int color){
+        Canvas canvas=new Canvas();
+        f.view.draw(canvas);
+        for(Canvas.Command c:canvas.commands){
+            if(c.kind.equals("circle")&&c.color==color)return c;
+        }
+        throw new AssertionError("missing ink from page "+Integer.toHexString(color));
+    }
+    static double inkX(Fixture f,int color){return inkMark(f,color).x;}
+    static void zoomedNeighbor(int direction)throws Exception{
+        Fixture f=new Fixture(3);
+        int color=0xff0c3868;
+        f.view.setMotionEnabled(false);
+        f.view.setHorizontalPages(true);
+        f.view.setTool("hand",0xff000000,2,true);
+        f.view.selectPage(1+direction);
+        f.view.fit();
+        f.view.setZoomPercent(300);
+        drag(f,400,300,400-direction*90,230);
+        double zoom=field(f.view,"zoom"),cx=field(f.view,"cx"),cy=field(f.view,"cy");
+        // Two dots near the visible leading edge distinguish saved zoom from a fitted preview.
+        for(int i=0;i<2;i++){
+            double x=cx-direction*(340-i*50)/zoom;
+            f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,color+i,4,
+                    new double[]{x,cy-70/zoom},""));
+        }
+        Canvas.Command saved=inkMark(f,color);
+        double spacing=inkX(f,color+1)-saved.x;
+        f.view.selectPage(1);
+        f.view.fit();
+        f.view.setMotionEnabled(true);
+        turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+        turnFinger(f,direction,MotionEvent.ACTION_MOVE,210);
+        Canvas.Command preview=inkMark(f,color);
+        check(preview.x>0&&preview.x<800,"panned neighbor appears inside the viewport");
+        close(inkX(f,color+1)-preview.x,spacing,1,"preview uses stored magnification");
+        close(preview.y,saved.y,1,"preview preserves vertical pan");
+        check(f.view.zoomPercent()==100,"neighbor preview does not alter current zoom");
+        turnFinger(f,direction,MotionEvent.ACTION_UP,210);
+        close(inkX(f,color),preview.x,1,"zoomed neighbor stays aligned at release");
+        android.os.SystemClock.now+=300;
+        Canvas.Command landed=inkMark(f,color);
+        close(landed.x,saved.x,1,"landing restores saved horizontal pan");
+        close(landed.y,saved.y,1,"landing restores saved vertical pan");
+        check(f.view.zoomPercent()==300,"landing restores saved magnification");
+    }
+    static void horizontalTurnAnimation()throws Exception{
+        for(int direction:new int[]{1,-1}){
+            zoomedNeighbor(direction);
+            Fixture f=new Fixture(3);
+            int source=0xff113355,neighbor=0xff883344,target=1+direction;
+            f.view.setMotionEnabled(false);
+            f.view.setHorizontalPages(true);
+            f.view.selectPage(target);
+            f.view.fit();
+            double x=direction==1?30:f.doc.width-30;
+            f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,neighbor,4,
+                    new double[]{x,f.doc.height/2},""));
+            double landing=inkX(f,neighbor);
+            f.view.selectPage(1);
+            f.view.fit();
+            f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,source,4,
+                    new double[]{f.doc.width/2,f.doc.height/2},""));
+            f.view.setTool("pen",0xff000000,2,true);
+            f.view.setMotionEnabled(true);
+            double origin=inkX(f,source);
+            turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,75);
+            double shortPull=inkX(f,source);
+            check((origin-shortPull)*direction>20,"short turn drags the current ink");
+            turnFinger(f,direction,MotionEvent.ACTION_UP,75);
+            close(inkX(f,source),shortPull,1,"short turn returns from its release position");
+            android.os.SystemClock.now+=45;
+            double bounce=inkX(f,source);
+            check((bounce-shortPull)*direction>0&&(origin-bounce)*direction>0,"short turn eases back");
+            android.os.SystemClock.now+=300;
+            close(inkX(f,source),origin,1,"short turn restores current page");
+            check(f.doc.currentPage()==1,"short turn does not switch pages");
+            check(f.view.canUndo(),"short turn keeps the original undo stack");
+
+            turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,140);
+            turnFinger(f,direction,MotionEvent.ACTION_CANCEL,140);
+            paperEdges(f,true);
+            android.os.SystemClock.now+=300;
+            close(inkX(f,source),origin,1,"system cancellation releases both papers");
+            check(f.doc.currentPage()==1,"cancelled turn preserves current page");
+
+            turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,130);
+            double early=inkX(f,neighbor);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,180);
+            double outgoing=inkX(f,source),incoming=inkX(f,neighbor);
+            check(incoming>0&&incoming<800,"adjacent ink is visible before release");
+            close((early-incoming)*direction,50,2,"adjacent ink follows finger motion");
+            check(f.doc.currentPage()==1&&f.view.visiblePage()==1,"preview keeps original selected");
+            check(f.view.canUndo(),"previewing adjacent ink preserves the source undo stack");
+            turnFinger(f,direction,MotionEvent.ACTION_UP,180);
+            android.os.SystemClock.now+=45;
+            close(inkX(f,source),outgoing,1,"outgoing ink stays aligned across release");
+            close(inkX(f,neighbor),incoming,1,"neighbor stays aligned across release");
+            android.os.SystemClock.now+=60;
+            double middle=inkX(f,neighbor);
+            check((incoming-middle)*direction>0&&(middle-landing)*direction>0,"neighbor advances toward saved position");
+            android.os.SystemClock.now+=300;
+            close(inkX(f,neighbor),landing,1,"neighbor settles at saved position");
+            check(f.doc.currentPage()==target&&f.view.visiblePage()==target,"one turn selects the adjacent page");
+            check(f.doc.pageCount()==3&&f.host.added==0,"turn never appends");
+
+            f.view.setMotionEnabled(false);
+            turnFinger(f,-direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,-direction,MotionEvent.ACTION_MOVE,160);
+            check(paperEdges(f,true).size()==2,"direct manipulation works without system animations");
+            turnFinger(f,-direction,MotionEvent.ACTION_UP,160);
+            close(inkX(f,source),origin,1,"disabled animations land immediately");
+            check(f.doc.currentPage()==1&&f.doc.pageCount()==3,"opposite turn returns to source");
+        }
+    }
     static void shapeInteriorSelection()throws Exception{
         Fixture f=new Fixture("infinite",1);f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.CIRCLE,0xff333333,2,new double[]{-100,-100,100,100},""));
         f.view.setTool("lasso",0,2,true);f.view.setLassoFreeform(false);worldStroke(f,-10,-10,10,10);check(f.view.selectionCount()==0,"rectangle lasso does not select empty circle interior");
@@ -320,8 +685,55 @@ public final class NoteViewQaTest {
         check("original 1".equals(f.doc.pageItems(2).get(0).text)&&"original 2".equals(f.doc.pageItems(4).get(0).text),"after choice preserves neighbours");
     }
 
+    /** Two fingers down 40 ms apart, lifted 40 and 60 ms later, starting `gap` ms after the previous event. */
+    static void twoFingerTap(Fixture f,long gap,float ax,float ay,float bx,float by){
+        long t=time+=gap;
+        f.view.onTouchEvent(new MotionEvent(0,0,t,new int[]{4},new int[]{1},new float[]{ax},new float[]{ay}));
+        f.view.onTouchEvent(new MotionEvent(5,1,t+40,new int[]{4,9},new int[]{1,1},new float[]{ax,bx},new float[]{ay,by}));
+        f.view.onTouchEvent(new MotionEvent(6,0,t+80,new int[]{4,9},new int[]{1,1},new float[]{ax,bx},new float[]{ay,by}));
+        f.view.onTouchEvent(new MotionEvent(1,0,t+100,new int[]{9},new int[]{1},new float[]{bx},new float[]{by}));
+        time=t+100;
+    }
+    static void hover(Fixture f,int action,float x,float y){f.view.onHoverEvent(new MotionEvent(action,0,time+=20,new int[]{3},new int[]{2},new float[]{x},new float[]{y}));}
+    /** The writing hand near the nib must not undo; the other hand, or a hand long after the pen left, still does. */
+    static void palmTwoFingerUndo(){
+        // 160 dpi stub: 6.3 px per mm, so the 80 mm hand zone is about 504 px around the nib.
+        Fixture f=new Fixture(1);f.view.setTwoFingerUndoEnabled(true);
+        stroke(f,300,200,340,220);stroke(f,300,260,340,280);check(f.doc.items().size()==2,"pen strokes drawn");
+        hover(f,9,340,282);hover(f,7,342,284);
+        twoFingerTap(f,75,330,480,450,480);
+        check(f.doc.items().size()==2&&f.host.gestureUndos==0,"palm tap below the hovering nib does not undo");
+        hover(f,7,342,284);
+        twoFingerTap(f,75,420,300,540,300);
+        check(f.doc.items().size()==2&&f.host.gestureUndos==0,"side of the hand beside the nib does not undo");
+        hover(f,7,342,284);
+        twoFingerTap(f,600,-320,480,-200,480);
+        check(f.doc.items().size()==1&&f.host.gestureUndos==1,"other hand far from the nib still undoes and reports it");
+        hover(f,7,342,284);
+        twoFingerTap(f,600,300,40,420,40);
+        check(f.doc.items().isEmpty()&&f.host.gestureUndos==2,"a tap well above the writing line still undoes");
+        f.view.redo();f.view.redo();check(f.doc.items().size()==2,"redo restores both strokes");
+        hover(f,7,342,284);hover(f,10,342,284);
+        twoFingerTap(f,1500,330,480,450,480);
+        check(f.doc.items().size()==1&&f.host.gestureUndos==3,"two new fingertips below a departed pen can undo");
+        f.view.redo();
+        twoFingerTap(f,PalmGuard.PEN_NEAR_MS,330,480,450,480);
+        check(f.doc.items().size()==1&&f.host.gestureUndos==4,"once the pen has been away, a tap near the old nib still undoes");
+        // Optional second-tap rule (pen long gone, so only the repeat decides).
+        f.view.redo();f.view.setTwoFingerUndoTwice(true);
+        twoFingerTap(f,PalmGuard.PEN_NEAR_MS,330,480,450,480);check(f.doc.items().size()==2,"first tap of a pair only arms");
+        twoFingerTap(f,200,334,484,454,484);check(f.doc.items().size()==1&&f.host.gestureUndos==5,"second tap within the gap undoes once");
+        twoFingerTap(f,900,330,480,450,480);check(f.doc.items().size()==1,"a lone later tap only arms again");
+        f.view.setTwoFingerUndoTwice(false);
+    }
+
     public static void main(String[] args)throws Exception {
-        try {shapeInteriorSelection();readOnlyAndLegacy();insertionChoiceThroughCanvas();editOperations();eraserPagesAndInfinite();presetsAndDisabledMenus();pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();textDraftAndPageTarget();delayedImageTarget();delayedTextDismiss();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
+        try {
+            PalmInputDispatchTest.run();
+            swipeToAppend();
+            appendAnimation();
+            horizontalTurnAnimation();
+            palmTwoFingerUndo();shapeInteriorSelection();readOnlyAndLegacy();insertionChoiceThroughCanvas();editOperations();eraserPagesAndInfinite();presetsAndDisabledMenus();pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();textDraftAndPageTarget();delayedImageTarget();delayedTextDismiss();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
         catch(Throwable error){error.printStackTrace();System.exit(1);}
     }
 }

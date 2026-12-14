@@ -266,8 +266,7 @@ public final class BackupManager {
                         selected = selectCurrentItems(items, library);
                         folders = copyFolders(library);
                     }
-                    settlePendingNotes(app, selected, cancellation);
-                    settlePendingReader(app, selected, cancellation);
+                    settlePendingDocuments(app, selected, cancellation);
                     sources = buildSources(app, selected, folders);
                     try (FileOutputStream output = new FileOutputStream(partial)) {
                         BackupArchive.write(output, sources.entries, sources.metadataJson, limits,
@@ -368,8 +367,7 @@ public final class BackupManager {
                         selected = selectCurrentItems(items, library);
                         folders = copyFolders(library);
                     }
-                    settlePendingNotes(app, selected, cancellation);
-                    settlePendingReader(app, selected, cancellation);
+                    settlePendingDocuments(app, selected, cancellation);
                     sources = buildSources(app, selected, folders);
                     progress.onProgress("prepare", "正在整理本机资料", 0, -1, 0,
                             sources.entries.size());
@@ -423,20 +421,16 @@ public final class BackupManager {
                 cancellation);
     }
 
-    private static void settlePendingNotes(Context app, Collection<LibraryItem> items,
-                                           Cancellation cancellation) throws IOException {
+    private static void settlePendingDocuments(Context app, Collection<LibraryItem> items,
+                                               Cancellation cancellation) throws IOException {
         for (LibraryItem item : items) {
             checkCancelled(cancellation);
-            if (item != null && item.isNote())
-                NoteStore.save(app, item.id, NoteStore.load(app, item.id));
-        }
-    }
-
-    private static void settlePendingReader(Context app, Collection<LibraryItem> items,
-                                            Cancellation cancellation) throws IOException {
-        for (LibraryItem item : items) {
-            checkCancelled(cancellation);
-            if (item != null && !item.isNote()) {
+            if (item == null) continue;
+            if (item.isNote()) {
+                // Loading an unopened preview-v4 note schedules its compatible two-file conversion.
+                if (!NoteStore.hasPending(app, item.id)) NoteStore.load(app, item.id);
+                NoteStore.flushPending(app, item.id);
+            } else {
                 ReaderStore.flushPending(app.getFilesDir(), item.id);
                 InkStore.flushDocument(app.getFilesDir(), item.id);
             }
@@ -603,7 +597,7 @@ public final class BackupManager {
                 }
                 LibraryStore.saveIfRevision(app, beforeSave.revision, plan.combined, plan.folders);
                 indexCommitted = true;
-                for (LibraryItem restoredItem : plan.combined) {
+                for (LibraryItem restoredItem : plan.combined.subList(current.items.size(), plan.combined.size())) {
                     if (restoredItem.isNote()) NoteStore.revive(app, restoredItem.id);
                     else {
                         ReaderStore.revive(app.getFilesDir(), restoredItem.id);
@@ -612,10 +606,8 @@ public final class BackupManager {
                 }
                 progress.onProgress("complete", "恢复完成", archive.manifest.totalBytes,
                         archive.manifest.totalBytes, plan.moves.size(), plan.moves.size());
-                String warning = plan.renamedLearning == 0 ? ""
-                        : plan.renamedLearning + " 个无归属学习资源已放入独立恢复目录";
                 return new RestoreResult(decoded.items.size(), archive.manifest.entries().size(),
-                        plan.conflicts, archive.manifest.totalBytes, warning, safetyCopy);
+                        plan.conflicts, archive.manifest.totalBytes, "", safetyCopy);
             } finally {
                 if (!indexCommitted) rollback(installed, createdDirectories);
             }
@@ -718,7 +710,7 @@ public final class BackupManager {
         final ArrayList<LibraryItem> combined = new ArrayList<>();
         final ArrayList<LibraryFolder> folders = new ArrayList<>();
         final ArrayList<Move> moves = new ArrayList<>();
-        int conflicts, renamedLearning;
+        int conflicts;
     }
 
     private static RestorePlan planRestore(Context app, List<LibraryItem> current,
@@ -766,11 +758,10 @@ public final class BackupManager {
         if(remapped)for(LibraryItem note:restored)if(note.isNote()){
             ItemFiles files=incoming.files.get(note.id);
             if(files==null)continue;
-            for(String path:files.notes)if(path.endsWith("/document.qnote")){
+            for(String path:new ArrayList<>(files.notes))if(path.endsWith("/document.qnote")){
                 checkCancelled(cancellation);
                 File staged=new File(app.getFilesDir(),".restore/"+transactionId+"/validated/"+path);
-                NoteDocument document;
-                try(FileInputStream input=new FileInputStream(staged)){document=NoteDocument.read(input);}
+                NoteDocument document=NoteStore.readWithInk(staged,false);
                 boolean changed=false;int originalPage=document.currentPage();
                 for(int notePage=0;notePage<document.pageCount();notePage++){
                 document.selectPage(notePage);
@@ -785,7 +776,16 @@ public final class BackupManager {
                 }
                 }
                 document.selectPage(originalPage);
-                if(changed)try(FileOutputStream output=new FileOutputStream(staged)){NoteDocument.write(output,document);output.getFD().sync();}
+                if(changed){
+                    int brushCount=NoteInkFile.count(document);
+                    if(brushCount!=0){
+                        File ink=new File(staged.getParentFile(),NoteInkFile.NAME);
+                        try(FileOutputStream output=new FileOutputStream(ink)){NoteInkFile.write(output,document,brushCount);output.getFD().sync();}
+                        String inkPath=path.substring(0,path.lastIndexOf('/')+1)+NoteInkFile.NAME;
+                        if(!files.notes.contains(inkPath))files.notes.add(inkPath);
+                    }
+                    try(FileOutputStream output=new FileOutputStream(staged)){NoteDocument.write(output,document);output.getFD().sync();}
+                }
             }
         }
 
@@ -1052,6 +1052,7 @@ public final class BackupManager {
     }
 
     private static boolean physicalItemExists(Context context, String id) {
+        if (TrashManager.isDeletionStaged(id)) return true;
         File files = context.getFilesDir();
         if (new File(files, id + ".pdf").exists()
                 || new File(files, id + ".reader").exists()

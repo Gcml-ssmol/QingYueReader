@@ -23,6 +23,7 @@ public final class ManagerRegressionTest {
 
     public static void main(String[] arguments) throws Exception {
         staleSnapshotCannotOverwriteMutation();
+        uncommittedFilesStayRetryable();
         cachedReadsAreIsolatedAndFreshReloadSeesExternalRestore();
         pageCommitPreservesConcurrentMetadata();
         emptyFoldersSurviveOldItemWrites();
@@ -57,6 +58,38 @@ public final class ManagerRegressionTest {
             equal(writes,android.util.AtomicFile.finishedWrites,"same page does not rewrite index");
             expect(IOException.class,()->LibraryStore.updatePage(context,A,8),"out-of-range page cannot corrupt index");
             equal(5,find(LibraryStore.load(context),A).page,"failed page update retains committed page");
+        });
+    }
+
+    private static void uncommittedFilesStayRetryable() throws Exception {
+        withContext("uncommitted-files", context -> {
+            File dir=context.getFilesDir();
+            LibraryStore.save(context,items(item(A,"original")));
+            for(boolean legacy:new boolean[]{false,true}){
+                android.util.AtomicFile.leaveLegacyBackup=legacy;
+                android.util.AtomicFile.silentFailureTarget=LibraryStore.indexFile(context);
+                expect(IOException.class,()->LibraryStore.save(context,items(item(A,"updated"))),"index must report failed commit");
+                equal("original",find(LibraryStore.load(context),A).name,"index read must recover last committed version");
+            }
+            android.util.AtomicFile.leaveLegacyBackup=false;
+            ReaderDocument reader=new ReaderDocument();reader.addBookmark(0,"new bookmark");
+            android.util.AtomicFile.silentFailureTarget=ReaderStore.file(dir,A);
+            expect(IOException.class,()->ReaderStore.save(dir,A,reader),"metadata commit failure must reach caller");
+            yes(ReaderStore.hasPending(dir,A),"failed metadata must remain pending");
+            ReaderStore.flushPending(dir,A);
+            yes(!ReaderStore.hasPending(dir,A)&&ReaderStore.load(dir,A).bookmarked(0),"retry must preserve bookmark");
+            String key=A+"-0";
+            InkPage.Stroke stroke=new InkPage.Stroke(0xff123456,.01f,new float[]{.1f,.2f});
+            InkStore.prepareClear(key,Arrays.asList(stroke));
+            android.util.AtomicFile.silentFailureTarget=InkStore.clearFile(dir,key);
+            expect(IOException.class,()->InkStore.save(dir,key,Arrays.asList(stroke)),"failed recovery commit must reach caller");
+            yes(InkStore.pending.containsKey(key),"failed recovery save must retain new strokes");
+            android.util.AtomicFile.silentFailureTarget=InkStore.file(dir,key);
+            expect(IOException.class,()->InkStore.flushDocument(dir,A),"failed ink commit must reach caller");
+            yes(InkStore.pending.containsKey(key),"failed main ink save must retain new strokes");
+            InkStore.flushDocument(dir,A);
+            equal(1,InkStore.load(dir,key).size(),"retry lost strokes");
+            equal(1,InkStore.loadClearRecovery(dir,key).size(),"retry lost recovery strokes");
         });
     }
 
@@ -190,9 +223,14 @@ public final class ManagerRegressionTest {
             yes(index.getParentFile().mkdirs(), "create library directory for damaged fixture");
             Files.write(index.toPath(), damaged.getBytes(StandardCharsets.UTF_8));
 
-            LibraryStore.State first = LibraryStore.load(context);
-            yes(!first.damaged.isEmpty(), "fixture must create isolated damage");
             Path recovery = LibraryStore.directory(context).toPath().resolve("damaged/recovery");
+            Files.createDirectories(recovery.getParent());
+            Files.createFile(recovery);
+            no(LibraryStore.load(context).allowSave,"unwritable recovery location must block index updates");
+            Files.delete(recovery);
+            LibraryStore.State first = LibraryStore.load(context);
+            yes(first.allowSave,"regular reload must retry preserving damaged records");
+            yes(!first.damaged.isEmpty(), "fixture must create isolated damage");
             long before;
             try (Stream<Path> files = Files.list(recovery)) { before = files.count(); }
             LibraryStore.load(context);
@@ -243,6 +281,7 @@ public final class ManagerRegressionTest {
 
             TrashManager.Deletion deletion = TrashManager.stagePermanentDelete(context, live);
             TrashManager.RecoveryResult concurrent = TrashManager.recoverPending(context);
+            expect(IOException.class,()->TrashManager.stagePermanentDelete(context,live),"second worker may not stage same item twice");
             equal(0, concurrent.rolledBack, "recovery must skip an in-process active delete");
             equal(0, concurrent.cleaned, "recovery must not clean an in-process active delete");
             no(source.exists(), "active delete remains staged for its owning worker");

@@ -58,10 +58,10 @@ final class LibrarySidebar {
         for(LibraryFolder child:counts.folderTree)if(folder.id.equals(child.parentId))addFolder(items,child,counts,selectedFolder,trashMode,depth+1);
     }
     private void add(LinearLayout items,String name,int count,boolean active,Runnable action){
-        TextView entry=new TextView(context);entry.setText(name+"  "+count);entry.setSingleLine(true);entry.setTextSize(wide?14:12);entry.setTypeface(null,active?Typeface.BOLD:Typeface.NORMAL);
+        TextView entry=new TextView(context);entry.setText(name+"  "+count);entry.setSingleLine(!wide);entry.setTextSize(wide?14:12);entry.setTypeface(null,active?Typeface.BOLD:Typeface.NORMAL);
         entry.setTextColor(active?AppColors.ON_ACCENT:AppColors.INK);entry.setGravity(Gravity.CENTER_VERTICAL);
-        entry.setPadding(dp(wide?12:13),0,dp(wide?12:13),0);entry.setMinHeight(dp(wide?43:38));entry.setBackground(bg(active?AppColors.ACCENT:wide||!AppColors.isClassic()?AppColors.SURFACE:AppColors.SOFT,AppColors.isClassic()?13:wide?12:19));
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(wide?-1:-2,dp(wide?43:38));
+        entry.setPadding(dp(wide?12:13),dp(3),dp(wide?12:13),dp(3));entry.setMinHeight(dp(48));entry.setBackground(bg(active?AppColors.ACCENT:wide||!AppColors.isClassic()?AppColors.SURFACE:AppColors.SOFT,AppColors.isClassic()?13:wide?12:19));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(wide?-1:-2,-2);
         if(wide)p.bottomMargin=dp(4);else p.rightMargin=dp(7);items.addView(entry,p);entry.setOnClickListener(v->action.run());
         entry.setContentDescription(name+"，"+count+" 项");
     }

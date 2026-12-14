@@ -1,9 +1,11 @@
 param(
     [Parameter(Mandatory=$true)][string]$SdkRoot,
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build-local'),
-    [string]$OutputApk = (Join-Path $PSScriptRoot 'qingyue-pdf-1.17.0.apk')
+    [string]$OutputApk = (Join-Path $PSScriptRoot 'qingyue-pdf-1.17.6.apk'),
+    [string]$SigningKey
 )
 $ErrorActionPreference='Stop'
+if ($SigningKey) { $SigningKey = (Resolve-Path -LiteralPath $SigningKey -ErrorAction Stop).Path }
 $SdkRoot=(Resolve-Path -LiteralPath $SdkRoot).Path
 $bt=Join-Path $SdkRoot 'build-tools\35.0.0'
 $androidJar=Join-Path $SdkRoot 'platforms\android-35\android.jar'
@@ -124,14 +126,14 @@ try {
     & (Join-Path $bt 'zipalign.exe') -f -P 16 4 'unsigned.apk' 'aligned.apk'
     Check 'APK alignment'
 } finally { Pop-Location }
-$key=Join-Path $BuildDirectory 'local-test.keystore'
+$key=if ($SigningKey) { $SigningKey } else { Join-Path $BuildDirectory 'local-test.keystore' }
 if(-not (Test-Path -LiteralPath $key)) {
     & keytool -genkeypair -keystore $key -storepass android -keypass android -alias localtest -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=QingYue Local Build, O=Personal, C=CN'
     Check 'Local signing key generation'
 }
 Push-Location -LiteralPath $BuildDirectory
 try {
-    & (Join-Path $bt 'apksigner.bat') sign --ks 'local-test.keystore' --ks-key-alias localtest --ks-pass pass:android --key-pass pass:android --out 'signed.apk' 'aligned.apk'
+    & (Join-Path $bt 'apksigner.bat') sign --ks $key --ks-key-alias localtest --ks-pass pass:android --key-pass pass:android --out 'signed.apk' 'aligned.apk'
     Check 'APK signing'
     & (Join-Path $bt 'apksigner.bat') verify --verbose 'signed.apk'
     Check 'Signature verification'

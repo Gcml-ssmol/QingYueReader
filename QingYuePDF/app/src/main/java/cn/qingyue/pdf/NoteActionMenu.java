@@ -41,15 +41,12 @@ final class NoteActionMenu {
         dialog.show();
         Window window = dialog.getWindow();
         if (window != null) {
-            Rect visible = new Rect();
-            anchor.getWindowVisibleDisplayFrame(visible);
-            if (visible.width() <= 0 || visible.height() <= 0)
-                visible.set(0, 0, context.getResources().getDisplayMetrics().widthPixels,
-                        context.getResources().getDisplayMetrics().heightPixels);
-            int width = Math.max(1, Math.min(dp(context, 360), visible.width() - dp(context, 32)));
-            int height = Math.max(1, Math.min(dp(context, 480), visible.height() - dp(context, 32)));
+            Rect visible = UiMetrics.visibleFrame(anchor.getRootView(), anchor);
+            if (visible.isEmpty()) return dialog;
+            int width = UiMetrics.dialogWidth(context, visible.width(), 360, 32);
+            int height = Math.max(1, visible.height() - dp(context, 32));
             window.setBackgroundDrawableResource(android.R.color.transparent);
-            content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
+            content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             int measuredHeight = Math.min(height, content.getMeasuredHeight());
             window.setLayout(width, measuredHeight);

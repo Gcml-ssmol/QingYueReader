@@ -4,10 +4,26 @@ import android.app.Activity;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.view.Gravity;
+import android.widget.FrameLayout;
 
 /** Recreates only the resumed screen when display preferences have changed. */
 public class ThemedActivity extends Activity {
     private int paletteRevision;
+    /** Keep labels beside their controls on wide windows as the available width changes. */
+    protected void setFormContent(View content) {
+        final int maxWidth = UiMetrics.dp(this, 720);
+        FrameLayout frame = new FrameLayout(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int available = MeasureSpec.getSize(widthSpec);
+                content.getLayoutParams().width = Math.min(available, maxWidth);
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        frame.setBackgroundColor(AppColors.BACKGROUND);
+        frame.addView(content, new FrameLayout.LayoutParams(-1, -1, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        setContentView(frame);
+    }
     @Override protected void onCreate(Bundle state) {
         AppColors.apply(this);
         paletteRevision = AppColors.revision();
@@ -24,7 +40,12 @@ public class ThemedActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         AppColors.apply(this);
-        if (paletteRevision != AppColors.revision()) { recreate(); return; }
+        if (paletteRevision != AppColors.revision()) {
+            // Paint the window in the new palette first, so the rebuild does not flash the old one.
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(AppColors.BACKGROUND));
+            applyChrome();
+            recreate(); return;
+        }
         applyChrome();
     }
     @Override protected void onPostResume() { super.onPostResume(); applyChrome(); }

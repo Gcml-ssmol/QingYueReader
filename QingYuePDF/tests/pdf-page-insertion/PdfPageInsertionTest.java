@@ -136,7 +136,14 @@ public final class PdfPageInsertionTest {
         // Any Error during startup recovery must leave both the library and editor gate closed.
         java.lang.reflect.Field states=PdfPageInsertion.class.getDeclaredField("recoveries");states.setAccessible(true);((Map<?,?>)states.get(null)).clear();
         Thread.UncaughtExceptionHandler original=Thread.getDefaultUncaughtExceptionHandler();Thread.setDefaultUncaughtExceptionHandler((thread,error)->{});
-        try{PdfPageInsertion.testFault=phase->{if(phase.equals("recover-before"))throw new PowerLoss();};rejected(()->PdfPageInsertion.awaitRecovery(f.context),"startup Error reopened library");rejected(()->DocumentEditLease.acquire(f.context,f.id),"startup Error admitted editor");check(!LibraryStore.load(f.context).allowSave,"startup Error allowed index write");}
+        try{
+            PdfPageInsertion.testFault=phase->{if(phase.equals("recover-before"))throw new PowerLoss();};
+            rejected(()->PdfPageInsertion.awaitRecovery(f.context),"startup Error reopened library");
+            rejected(()->DocumentEditLease.acquire(f.context,f.id),"startup Error admitted editor");
+            check(!LibraryStore.load(f.context).allowSave,"startup Error allowed index write");
+            check(!LibraryStore.loadFresh(f.context).allowSave,"fresh reload bypassed recovery gate");
+            rejected(()->LibraryStore.updatePage(f.context,f.id,0),"unchanged page bypassed recovery gate");
+        }
         finally{Thread.setDefaultUncaughtExceptionHandler(original);}
         restart(f);check(!interrupted.exists(),"interrupted OCR install temporary survived rollback");
         PdfPageInsertion.insertBlankPage(f.context,f.id,1,3);verify(f,1);

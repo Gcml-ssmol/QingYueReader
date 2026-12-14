@@ -6,7 +6,42 @@ import java.util.*;
 public final class ReaderModuleTest {
     private static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
     private static void invalid(byte[] bytes)throws Exception{try{ReaderDocument.read(new ByteArrayInputStream(bytes));throw new AssertionError("invalid reader data accepted");}catch(IOException expected){}}
+    private static void chunkedInkStorage() throws IOException {
+        int[] reads={0},writes={0};
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream(){
+            @Override public void write(int value){writes[0]++;super.write(value);}
+            @Override public void write(byte[] data,int offset,int count){writes[0]++;super.write(data,offset,count);}
+        };
+        float[] points=new float[20_000];
+        Arrays.fill(points,.25f);
+        InkPage.write(bytes,Collections.singletonList(new InkPage.Stroke(0xff101010,.01f,points)));
+        ByteArrayInputStream input=new ByteArrayInputStream(bytes.toByteArray()){
+            @Override public int read(){reads[0]++;return super.read();}
+            @Override public int read(byte[] data,int offset,int count){reads[0]++;return super.read(data,offset,count);}
+        };
+        check(Arrays.equals(InkPage.read(input).get(0).points(),points),"ink batch changed coordinates");
+        check(reads[0]<32&&writes[0]<32,"ink I/O scales with individual coordinates");
+        System.out.println("10,000 ink points: "+reads[0]+" stream reads, "+writes[0]+" stream writes");
+    }
+
+    private static void sharedInkHistory(){
+        String document="shared-reader-history",key=document+"-0";
+        List<InkPage.Stroke> disk=Collections.emptyList();
+        InkPage first=InkHistoryRegistry.open(key,disk);
+        InkPage.Stroke stroke=new InkPage.Stroke(0xff223344,.006f,new float[]{.1f,.2f,.3f,.4f});
+        first.add(stroke);
+        InkPage second=InkHistoryRegistry.open(key,disk);
+        check(second==first&&second.strokes().size()==1,"a late page load replaced live ink");
+        check(second.undo()&&first.canRedo(),"windows acquired separate undo stacks");
+        for(int page=1;page<=90;page++)InkHistoryRegistry.open(document+"-"+page,disk).add(stroke);
+        check(InkHistoryRegistry.get(key)==first,"LRU eviction split the still-open page history");
+        check(first.redo()&&second.strokes().get(0)==stroke,"restored stroke not visible in second window");
+        InkHistoryRegistry.removeDocument(document);
+        check(InkHistoryRegistry.get(key)==null&&InkHistoryRegistry.get(document+"-1")==null,"deleted history revived from cache");
+    }
     public static void main(String[] args)throws Exception {
+        chunkedInkStorage();
+        sharedInkHistory();
         File root=new File(System.getProperty("reader.test.root"));check(root.mkdirs()||root.isDirectory(),"test root");
         ReaderDocument document=new ReaderDocument();ReaderDocument.Bookmark bookmark=document.addBookmark(8,"定理 3");document.addMarkup(8,0xfff6c343,"随机变量",Arrays.asList(new ReaderDocument.Box(.1f,.2f,.3f,.24f),new ReaderDocument.Box(.32f,.2f,.5f,.24f)));
         ReaderDocument.TextBox original=document.addTextBox(8,"Hello 世界\n第二行",0xff123456,.12f,.33f,.026f);
@@ -39,7 +74,13 @@ public final class ReaderModuleTest {
         InkPage.Stroke oldStroke=new InkPage.Stroke(0xff000000,.01f,new float[]{.1f,.1f,.9f,.9f}),newStroke=new InkPage.Stroke(0xff0000ff,.01f,new float[]{.2f,.2f,.8f,.8f});String key="doc-1-8";
         InkStore.save(root,key,Collections.singletonList(oldStroke));InkStore.prepareClear(key,Collections.singletonList(oldStroke));InkStore.pending.put(key,Collections.emptyList());InkStore.save(root,key,Collections.emptyList());check(InkStore.hasClearRecovery(root,key),"clear recovery missing");
         InkStore.pending.put(key,Collections.singletonList(newStroke));InkStore.save(root,key,Collections.singletonList(newStroke));List<InkPage.Stroke> recovery=InkStore.loadClearRecovery(root,key);check(InkPage.sameContent(recovery,Collections.singletonList(oldStroke)),"clear recovery overwritten by new ink");
-        ArrayList<InkPage.Stroke> merged=new ArrayList<>(recovery);merged.add(newStroke);long recoveryRevision=InkStore.stage(key,merged);check(InkStore.consumeClearRecovery(root,key,recoveryRevision),"clear recovery was superseded");check(InkPage.sameContent(InkStore.load(root,key),merged)&&!InkStore.hasClearRecovery(root,key),"clear recovery consume failed");
+        InkPage restoredPage=new InkPage(Collections.singletonList(newStroke));
+        restoredPage.restoreCleared(recovery);
+        List<InkPage.Stroke> merged=restoredPage.strokes();
+        check(InkPage.sameContent(merged,Arrays.asList(oldStroke,newStroke)),"restore discarded new ink");
+        restoredPage.restoreCleared(InkStore.loadClearRecovery(root,key));
+        check(restoredPage.strokes()==merged&&restoredPage.undoDepth()==1,"retry duplicated ink or queued a second undo");
+        long recoveryRevision=InkStore.stage(key,merged);check(InkStore.consumeClearRecovery(root,key,recoveryRevision),"clear recovery was superseded");check(InkPage.sameContent(InkStore.load(root,key),merged)&&!InkStore.hasClearRecovery(root,key),"clear recovery consume failed");
         System.out.println("ReaderModuleTest passed: metadata/store/source links, revision-safe async load and cross-instance handoff, corrupt rejection, page calibration, bounded detail tiles, durable clear recovery and post-clear merge.");
     }
 }

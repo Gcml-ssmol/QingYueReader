@@ -59,6 +59,10 @@ public final class BackupReaderRoundTripTest {
         catch(java.io.IOException expected){}
         check(!ReaderStore.file(root,copy.id).exists(),"reader sidecar not staged");
         check(!InkStore.clearFile(root,copy.id+"-1").exists(),"clear sidecar not staged");
+        BackupManager.restore(context,archive,BackupManager.ConflictPolicy.KEEP_BOTH,false,
+                BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        check(ReaderStore.stage(root,copy.id,metadata)<0,"unrelated restore revived deleted reader");
+        check(InkStore.stage(copy.id+"-1",Collections.singletonList(stroke))<0,"unrelated restore revived deleted ink");
         deletion.rollback();
         check(ReaderStore.load(root,copy.id).bookmarks().size()==1,"reader rollback lost");
         check(InkStore.loadClearRecovery(root,copy.id+"-1").size()==1,"clear rollback lost");
@@ -72,6 +76,13 @@ public final class BackupReaderRoundTripTest {
         committed.commit();
         check(!InkStore.file(root,copy.id+"-1").exists(),"deleted ink survived commit");
         check(!restoredSidecar.exists(),"deleted OCR sidecar survived commit");
+        TrashManager.Deletion deletingOriginal=TrashManager.stagePermanentDelete(context,item);
+        LibraryStore.mutate(context,entries->entries.removeIf(entry->ID.equals(entry.id)));
+        BackupManager.RestoreResult collision=BackupManager.restore(context,archive,
+                BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        check(collision.conflictCopies==1,"restore reused ID owned by unfinished delete");
+        check(!new File(root,ID+".pdf").exists(),"restore placed new PDF under staged original ID");
+        deletingOriginal.commit();
         noteDeleteQueuedSave();
         noteTextBackup();
         folderTreeBackup();
@@ -172,7 +183,11 @@ public final class BackupReaderRoundTripTest {
                 new double[]{30,40,230,110},uri,"备份中文 English\nline 2");
         note.add(text);note.addPage();
         note.add(new NoteDocument.Item(note.newId(),NoteDocument.TEXT,0xff336699,22,
-                new double[]{30,40,230,110},uri,"第二页来源"));note.selectPage(0);NoteStore.save(context,id,note);
+                new double[]{30,40,230,110},uri,"第二页来源"));
+        float[] pressure={.4f,.8f,1.2f};
+        note.add(new NoteDocument.Item(note.newId(),NoteDocument.STROKE,0xff222222,4,
+                new double[]{4,5,6,7,8,9},"","",pressure,NoteDocument.STYLE_PENCIL));
+        note.selectPage(0);NoteStore.save(context,id,note);
         LibraryItem item=new LibraryItem();item.id=id;item.name="text note";item.type="note";
         LibraryStore.save(context,Arrays.asList(item,source));
         File archive=new File(root,"text.qyb");BackupManager.createSnapshot(context,
@@ -193,6 +208,9 @@ public final class BackupReaderRoundTripTest {
         check(restored.pageCount()==2&&restored.currentPage()==0,"multi-page backup or active page lost");
         check(ReaderSourceLink.parse(restored.pageItems(1).get(0).image).documentId.equals(sourceCopy.id),
                 "second-page source was not remapped on KEEP_BOTH restore");
+        check(restored.pageItems(1).get(1).style==NoteDocument.STYLE_PENCIL
+                &&Arrays.equals(restored.pageItems(1).get(1).pressures,pressure),
+                "KEEP_BOTH link remapping lost the restored note's pressure data");
     }
     private static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);}
     private static String repeat(char value,int count){char[] chars=new char[count];Arrays.fill(chars,value);return new String(chars);}

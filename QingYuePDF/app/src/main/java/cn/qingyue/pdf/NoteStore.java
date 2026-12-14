@@ -3,6 +3,9 @@ package cn.qingyue.pdf;
 import android.content.Context;
 import android.util.AtomicFile;
 import java.io.*;
+import java.security.DigestInputStream;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -38,7 +41,60 @@ public final class NoteStore {
     private static File file(Context c,String id)throws IOException{return new File(directory(c,id),"document.qnote");}
     public static synchronized NoteDocument create(Context c,String id,String template,String size)throws IOException{NoteDocument d=NoteDocument.create(template,size);String k=key(c,id);if(exists(c,id))throw new IOException("笔记编号已存在");deleted.remove(k);save(c,id,d);return d;}
     public static synchronized boolean exists(Context c,String id){try{File f=file(c,id);return !deleted.contains(key(c,id))&&(pending.containsKey(key(c,id))||f.exists()||new File(f+".bak").exists());}catch(IOException e){return false;}}
-    public static synchronized NoteDocument load(Context c,String id)throws IOException{String k=key(c,id);if(deleted.contains(k))throw new FileNotFoundException("笔记已移除");NoteDocument d=pending.get(k);if(d!=null)return d.copy();try(FileInputStream in=new AtomicFile(file(c,id)).openRead()){NoteDocument loaded=NoteDocument.read(in);markSaved(k,loaded);return loaded;}}
+    public static synchronized NoteDocument load(Context c,String id)throws IOException{
+        String k=key(c,id);
+        if(deleted.contains(k))throw new FileNotFoundException("笔记已移除");
+        NoteDocument waiting=pending.get(k);
+        if(waiting!=null)return waiting.copy();
+        NoteDocument loaded=readWithInk(file(c,id),true);
+        // A preview v4 note is already usable. Queue its lossless v3 conversion for the next save/backup.
+        if(loaded.readFromPreviewV4)pending.put(k,loaded.copy());
+        else markSaved(k,loaded);
+        return loaded;
+    }
+    private static boolean stagedName(String name){return name.matches("ink-[0-9a-f]{64}\\.qink(?:\\.bak|\\.new)?");}
+    private static File[] stagedInk(File dir){return dir.listFiles((parent,name)->stagedName(name));}
+    static NoteDocument readWithInk(File file,boolean recover)throws IOException{
+        File dir=file.getParentFile(),ink=new File(dir,NoteInkFile.NAME);
+        File[] staged=stagedInk(dir);
+        boolean hasStaged=staged!=null&&staged.length!=0;
+        MessageDigest hash=hasStaged?NoteInkFile.digest():null;
+        NoteDocument doc;
+        try(FileInputStream in=new AtomicFile(file).openRead()){
+            doc=NoteDocument.read(hasStaged?new DigestInputStream(in,hash):in);
+        }
+        if(doc.readFromPreviewV4)return doc;
+        File exact=hasStaged?new File(dir,NoteInkFile.pendingName(hash.digest())):null;
+        boolean interrupted=exact!=null&&(exact.isFile()||new File(exact+".bak").isFile());
+        File chosen=interrupted?exact:ink;
+        if(chosen.isFile()||new File(chosen+".bak").isFile()){
+            try(FileInputStream in=new AtomicFile(chosen).openRead()){NoteInkFile.read(in,doc);}
+            catch(IOException damaged){return doc;} // All coordinates and content are independently present in v3.
+            if(interrupted&&recover)promoteInk(dir,chosen);
+        }
+        return doc;
+    }
+    private static void writeInk(File file,NoteDocument doc,int count)throws IOException{
+        AtomicFile atomic=new AtomicFile(file);FileOutputStream out=atomic.startWrite();
+        try{NoteInkFile.write(out,doc,count);atomic.finishWrite(out);}
+        catch(IOException|RuntimeException failure){atomic.failWrite(out);throw failure;}
+        AtomicCommit.require(file);
+    }
+    private static void promoteInk(File dir,File prepared){
+        if(!prepared.isFile())return;
+        // Same-directory rename replaces atomically on Android. On filesystems that disallow
+        // replacement the exact-hash file continues to work across an interrupted promotion.
+        File canonical=new File(dir,NoteInkFile.NAME);
+        // AtomicFile.openRead restores a legacy rollback ahead of its base. Keep the
+        // hash-matched staging file authoritative until that rollback is superseded.
+        File rollback=new File(canonical+".bak");
+        if(rollback.exists()&&!rollback.delete())return;
+        if(!prepared.renameTo(canonical)){
+            if(!canonical.isFile()||!canonical.delete()||!prepared.renameTo(canonical))return;
+        }
+        File[] leftovers=stagedInk(dir);
+        if(leftovers!=null)for(File leftover:leftovers)leftover.delete();
+    }
     public static synchronized File imagesDirectory(Context c,String id)throws IOException{if(!exists(c,id))throw new FileNotFoundException("笔记已移除");File f=new File(directory(c,id),"images");if(!f.isDirectory()&&!f.mkdirs())throw new IOException("无法创建图片目录");return f;}
     /** Clipboard images may be reused only while the original file belongs to this note. */
     public static synchronized boolean imageExists(Context c,String id,String name){try{return exists(c,id)&&name!=null&&name.matches("[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|webp)")&&new File(new File(directory(c,id),"images"),name).isFile();}catch(IOException error){return false;}}
@@ -66,7 +122,29 @@ public final class NoteStore {
         return waiting!=null&&(waiting.saveSession()==version.session&&waiting.revision()>version.revision
                 ||version.equals(new Version(waiting))&&version.equals(scheduled.get(k)));
     }
-    private static void write(Context c,String id,String k,NoteDocument snapshot)throws IOException{File dir=directory(c,id);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("无法创建笔记目录");AtomicFile atomic=new AtomicFile(file(c,id));FileOutputStream out=null;try{out=atomic.startWrite();NoteDocument.write(out,snapshot);atomic.finishWrite(out);markSaved(k,snapshot);if(pending.get(k)==snapshot)pending.remove(k);}catch(IOException|RuntimeException e){if(out!=null)atomic.failWrite(out);throw e;}}
+    private static void write(Context c,String id,String k,NoteDocument snapshot)throws IOException{
+        File dir=directory(c,id);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("无法创建笔记目录");
+        int count=NoteInkFile.count(snapshot);
+        File[] staged=count==0?stagedInk(dir):null;
+        File ink=new File(dir,NoteInkFile.NAME);
+        boolean needsInk=count!=0||ink.exists()||new File(ink+".bak").exists()||(staged!=null&&staged.length!=0);
+        MessageDigest hash=needsInk?NoteInkFile.digest():null;
+        File primary=file(c,id);
+        AtomicFile atomic=new AtomicFile(primary);FileOutputStream out=atomic.startWrite();
+        File prepared=null;
+        try{
+            NoteDocument.write(needsInk?new DigestOutputStream(out,hash):out,snapshot);
+            if(needsInk){
+                prepared=new File(dir,NoteInkFile.pendingName(hash.digest()));
+                writeInk(prepared,snapshot,count);
+            }
+            atomic.finishWrite(out);
+        }catch(IOException|RuntimeException failure){atomic.failWrite(out);throw failure;}
+        AtomicCommit.require(primary);
+        if(prepared!=null)promoteInk(dir,prepared);
+        markSaved(k,snapshot);
+        if(pending.get(k)==snapshot)pending.remove(k);
+    }
     public static synchronized boolean hasPending(Context c,String id)throws IOException{return pending.containsKey(key(c,id));}
     /** Called under the library transaction lock before moving a note to durable delete staging. */
     static synchronized void flushPending(Context c,String id)throws IOException{String k=key(c,id);NoteDocument snapshot=pending.get(k);if(snapshot!=null&&!deleted.contains(k))write(c,id,k,snapshot);}

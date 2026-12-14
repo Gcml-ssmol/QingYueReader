@@ -35,7 +35,7 @@ public final class GlobalSearchActivity extends ThemedActivity {
     private TextView status;
     private ProgressBar progress;
     private Button cancel, rebuild;
-    private int searchGeneration;
+    private volatile int searchGeneration;
     private boolean destroyed;
     /** Persisted cache is never displayed until live sources have been checked this launch. */
     private boolean indexVerified;
@@ -113,7 +113,7 @@ public final class GlobalSearchActivity extends ThemedActivity {
         scroll.setVerticalScrollBarEnabled(false);
         results = column(); results.setPadding(0, dp(4), 0, dp(22)); scroll.addView(results);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root); root.requestApplyInsets();
+        setFormContent(root); root.requestApplyInsets();
 
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence value, int start, int count,
@@ -122,16 +122,15 @@ public final class GlobalSearchActivity extends ThemedActivity {
                     int count) { scheduleSearch(value.toString()); }
             @Override public void afterTextChanged(Editable value) { }
         });
-        scheduleSearch(restoredQuery);
     }
 
     private void startRefresh() {
         cancelRefresh();
         indexVerified = false;
-        scheduleSearch(query.getText().toString());
         final GlobalSearchEngine.CancellationToken token =
                 new GlobalSearchEngine.CancellationToken();
         refreshCancellation = token;
+        scheduleSearch(query.getText().toString());
         progress.setVisibility(View.VISIBLE); progress.setIndeterminate(true);
         cancel.setVisibility(View.VISIBLE); rebuild.setEnabled(false);
         status.setText("正在核对本地内容…");
@@ -158,28 +157,22 @@ public final class GlobalSearchActivity extends ThemedActivity {
                     int skipped = library.skippedEntries();
                     if (report.failures.size() > 0 || skipped > 0)
                         message += " · " + (report.failures.size() + skipped) + " 项未读取";
-                    status.setText(message); scheduleSearch(query.getText().toString());
+                    status.setText(message);
                 });
             } catch (InterruptedIOException cancelled) {
                 runOnUiThread(() -> {
                     if (destroyed || refreshCancellation != token) return;
-                    finishRefresh(); status.setText(indexVerified
-                            ? "已取消更新，显示本次核验的索引"
-                            : "已取消更新；未核验的旧索引暂不显示");
+                    finishRefresh(); status.setText("已取消索引更新");
                 });
             } catch (IOException failure) {
                 runOnUiThread(() -> {
                     if (destroyed || refreshCancellation != token) return;
-                    finishRefresh(); status.setText(indexVerified
-                            ? "索引更新失败，显示本次核验的索引：" + failure.getMessage()
-                            : "索引更新失败；未核验的旧索引暂不显示：" + failure.getMessage());
+                    finishRefresh(); status.setText("索引更新失败：" + failure.getMessage());
                 });
             } catch (RuntimeException failure) {
                 runOnUiThread(() -> {
                     if (destroyed || refreshCancellation != token) return;
-                    finishRefresh(); status.setText(indexVerified
-                            ? "索引更新失败，显示本次核验的索引"
-                            : "索引更新失败；未核验的旧索引暂不显示");
+                    finishRefresh(); status.setText("索引更新失败");
                 });
             }
         });
@@ -188,24 +181,19 @@ public final class GlobalSearchActivity extends ThemedActivity {
     private void finishRefresh() {
         refreshCancellation = null; refreshFuture = null;
         progress.setVisibility(View.GONE); cancel.setVisibility(View.GONE); rebuild.setEnabled(true);
+        scheduleSearch(query.getText().toString());
     }
 
     private void cancelRefresh() {
         GlobalSearchEngine.CancellationToken token = refreshCancellation;
-        if (token != null) token.cancel();
+        if (token == null) return;
+        token.cancel();
         Future<?> running = refreshFuture;
         if (running != null) running.cancel(true);
         // A queued Future may never run, so it cannot deliver a cancellation callback.
-        refreshCancellation = null;
-        refreshFuture = null;
-        if (cancel != null) {
-            progress.setVisibility(View.GONE);
-            cancel.setVisibility(View.GONE);
-            rebuild.setEnabled(true);
-            status.setText(indexVerified ? "已取消更新，显示本次核验的索引"
-                    : "已取消更新；未核验的旧索引暂不显示");
-            scheduleSearch(query == null ? "" : query.getText().toString());
-        }
+        if (destroyed) return;
+        finishRefresh();
+        status.setText("已取消索引更新");
     }
 
     private void scheduleSearch(final String text) {
@@ -213,7 +201,14 @@ public final class GlobalSearchActivity extends ThemedActivity {
         final String channel = channelFilter;
         main.postDelayed(() -> {
             if (destroyed || generation != searchGeneration) return;
+            if (!indexVerified) {
+                results.removeAllViews();
+                if (refreshCancellation == null) empty("索引尚未完成", "点「更新索引」后可以重新搜索本地资料。");
+                else empty("正在核对本地资料", "索引完成后会显示搜索结果。");
+                return;
+            }
             searchWorker.submit(() -> {
+                if (generation != searchGeneration) return;
                 GlobalSearchEngine.SearchResponse response = engine.search(text, channel);
                 runOnUiThread(() -> {
                     if (!destroyed && generation == searchGeneration) showResults(response);
@@ -224,10 +219,6 @@ public final class GlobalSearchActivity extends ThemedActivity {
 
     private void showResults(GlobalSearchEngine.SearchResponse response) {
         results.removeAllViews();
-        if (!indexVerified) {
-            empty("正在核对本地资料", "索引完成前暂不显示上次保存的搜索结果。");
-            return;
-        }
         if (response.normalizedQuery.length() == 0) {
             empty("输入关键词，查找文档名、PDF 正文与文本框、笔记文本及 OCR。",
                     "全部处理都在本机完成。扫描页需先完成本地 OCR。 ");

@@ -1,7 +1,6 @@
 package cn.qingyue.pdf;
 
 import android.content.Context;
-import android.util.AtomicFile;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -124,7 +123,7 @@ public final class PdfPageInsertion {
             if(ocrFiles!=null)for(File f:ocrFiles){if(!f.getName().matches("page-[0-9]+\\.txt(?:\\.bak|\\.new)?"))throw new IOException("OCR 目录含未知文件，已取消插页");plan.capture("recognition/"+id+"/"+f.getName());}
             ArrayList<String> affected=new ArrayList<>();Map<String,NoteDocument> migrated=new LinkedHashMap<>();
             for(LibraryItem item:state.items)if(item.isNote()){
-                NoteStore.flushPending(c,item.id);NoteDocument note=NoteStore.load(c,item.id);
+                NoteDocument note=NoteStore.load(c,item.id);NoteStore.flushPending(c,item.id);
                 String path="notes/"+item.id+"/document.qnote";plan.noteChecks.put(path,hash(safe(files,path)));
                 if(shiftSources(note,id,index,count)){affected.add(item.id);migrated.put(item.id,note);}
             }

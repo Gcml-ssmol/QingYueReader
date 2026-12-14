@@ -5,7 +5,7 @@ $production=Join-Path $project 'app/src/main/java/cn/qingyue/pdf'
 $library=Join-Path $project 'tests/library-manager'
 New-Item -ItemType Directory -Force $BuildDirectory | Out-Null
 $build=(Resolve-Path $BuildDirectory).Path
-$names=@('LibraryItem','LibraryFolder','LibraryIndex','LibraryStore','TrashManager',
+$names=@('AtomicCommit','LibraryItem','LibraryFolder','LibraryIndex','LibraryStore','TrashManager',
     'ReaderStore','ReaderDocument','InkStore','InkPage','InkHistoryRegistry','NoteDocument',
     'NoteStore','OcrSidecar','GlobalSearchSource','GlobalSearchEngine',
     'GlobalSearchPdfSource','GlobalSearchLibrarySource','GlobalSearchContentProvider',

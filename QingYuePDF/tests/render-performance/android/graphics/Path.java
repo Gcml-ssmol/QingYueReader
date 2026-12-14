@@ -7,6 +7,7 @@ public final class Path {
     private void point(float x,float y){this.x=x;this.y=y;fingerprint=31*fingerprint+Float.floatToIntBits(x);fingerprint=31*fingerprint+Float.floatToIntBits(y);}
     public void moveTo(float x,float y){verbs++;point(x,y);}
     public void lineTo(float x,float y){verbs++;point(x,y);}
+    public void quadTo(float a,float b,float c,float d){verbs++;point(a,b);point(c,d);}
     public void cubicTo(float a,float b,float c,float d,float e,float f){verbs++;point(a,b);point(c,d);point(e,f);}
     public void close(){verbs++;fingerprint=31*fingerprint+7;}
 }

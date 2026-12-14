@@ -12,6 +12,8 @@ import android.widget.Toast;
 /** Compact, density-independent toolbar icons with a full-size touch target. */
 public final class IconButton extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint caption = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint.FontMetrics captionMetrics = new Paint.FontMetrics();
     private final Path path = new Path();
     private final RectF rect = new RectF();
     private final String kind;
@@ -23,6 +25,8 @@ public final class IconButton extends View {
     public IconButton(Context context, String kind, String label) {
         super(context);
         this.kind = kind;
+        caption.setTextAlign(Paint.Align.CENTER);
+        caption.setTextSize(UiMetrics.sp(context, 10));
         setContentDescription(label);
         setClickable(true);
         setFocusable(true);
@@ -48,7 +52,9 @@ public final class IconButton extends View {
 
     /** Optional short caption for the spacious paper-style tool strip. */
     public void setVisualLabel(String label) {
+        if (android.text.TextUtils.equals(visualLabel, label)) return;
         visualLabel = label;
+        requestLayout();
         invalidate();
     }
 
@@ -57,7 +63,11 @@ public final class IconButton extends View {
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        setMeasuredDimension(resolveSize(UiMetrics.touch(getContext()), widthSpec),
+        int width = UiMetrics.touch(getContext());
+        if (!AppColors.isClassic() && visualLabel != null) {
+            width = Math.max(dp(50), (int) Math.ceil(caption.measureText(visualLabel)) + dp(8));
+        }
+        setMeasuredDimension(resolveSize(width, widthSpec),
                 resolveSize(UiMetrics.touch(getContext()), heightSpec));
     }
 
@@ -98,24 +108,23 @@ public final class IconButton extends View {
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         canvas.save();
+        caption.getFontMetrics(captionMetrics);
+        float captionHeight = captionMetrics.bottom - captionMetrics.top;
+        int gap = dp(2);
         boolean labeled = !AppColors.isClassic() && visualLabel != null && !visualLabel.isEmpty()
-                && getHeight() >= dp(48);
+                && caption.measureText(visualLabel) <= getWidth() - dp(6)
+                && dp(22) + gap + captionHeight + dp(4) <= getHeight();
         float size = dp(labeled ? 22 : 24);
-        canvas.translate((getWidth() - size) / 2f,
-                labeled ? Math.max(dp(6), (getHeight() - dp(46)) / 2f) : (getHeight() - size) / 2f);
+        float groupHeight = labeled ? size + gap + captionHeight : size;
+        float top = (getHeight() - groupHeight) / 2f;
+        canvas.translate((getWidth() - size) / 2f, top);
         canvas.scale(size / 24f, size / 24f);
         drawIcon(canvas);
         canvas.restore();
         if (labeled) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(active ? AppColors.ACCENT_DARK : AppColors.MUTED);
-            paint.setAlpha(Math.round(255 * opacity));
-            paint.setTextAlign(Paint.Align.CENTER);
-            paint.setTextSize(UiMetrics.sp(getContext(), 10));
-            float available = getWidth() - dp(5);
-            if (paint.measureText(visualLabel) > available)
-                paint.setTextSize(paint.getTextSize() * available / paint.measureText(visualLabel));
-            canvas.drawText(visualLabel, getWidth() / 2f, getHeight() - dp(9), paint);
+            caption.setColor(active ? AppColors.ACCENT_DARK : AppColors.MUTED);
+            caption.setAlpha(Math.round(255 * opacity));
+            canvas.drawText(visualLabel, getWidth() / 2f, top + size + gap - captionMetrics.top, caption);
         }
     }
 

@@ -61,6 +61,7 @@ public final class OcrModelInstaller {
             if (failure instanceof IOException) throw (IOException)failure;
             throw new IOException("无法准备 OCR 模型", failure);
         }
+        AtomicCommit.require(destination);
     }
 
     private static boolean matches(File file, Model model) throws IOException {

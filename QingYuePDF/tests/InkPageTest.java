@@ -6,9 +6,25 @@ import java.util.*;
 public class InkPageTest {
     private static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
     private static void invalid(byte[] data)throws Exception{try{InkPage.read(new ByteArrayInputStream(data));throw new AssertionError("Invalid data accepted");}catch(IOException expected){}}
+    private static void changedRedoTarget(InkPage.Stroke first, InkPage.Stroke second) {
+        InkPage page = new InkPage(Collections.singletonList(first));
+        page.add(second);
+        List<InkPage.Stroke> originalRedo = page.strokes();
+        check(page.undo() && page.nextRedoSnapshot() == originalRedo, "redo targets the exact undone snapshot");
+        List<InkPage.Stroke> firstOnly = page.strokes();
+        InkPage.Stroke replacement = new InkPage.Stroke(0xff23714c, .014f, new float[]{.22f, .48f});
+        page.add(replacement);
+        List<InkPage.Stroke> currentRedo = page.strokes();
+        check(page.undo() && page.strokes() == firstOnly, "a different edit can recreate the same current snapshot");
+        check(page.nextRedoSnapshot() != originalRedo && page.nextRedoSnapshot() == currentRedo,
+                "an old undo notice cannot target another window's replacement redo");
+        check(page.redo() && page.strokes().get(1) == replacement && page.nextRedoSnapshot() == null,
+                "only the replacement is restored and the consumed redo is unavailable");
+    }
     public static void main(String[] args)throws Exception {
         InkPage.Stroke diagonal=new InkPage.Stroke(0xffd93838,0.006f,new float[]{0.1f,0.1f,0.9f,0.9f});
         InkPage.Stroke dot=new InkPage.Stroke(0x552464d6,0.03f,new float[]{0.8f,1.2f});
+        changedRedoTarget(diagonal, dot);
         InkPage page=new InkPage(Collections.emptyList());page.add(diagonal);page.add(dot);
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();InkPage.write(bytes,page.strokes());
         DataInputStream legacyHeader=new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));legacyHeader.readInt();check(legacyHeader.readInt()==1,"Legacy-only data must stay version 1");

@@ -2,7 +2,7 @@ package cn.qingyue.pdf;
 
 /** Strict two-finger tap recognizer, independent of Android for gesture-policy tests. */
 public final class TwoFingerTap {
-    public static final long JOIN_MS=120, TOTAL_MS=280, RELEASE_MS=110;
+    public static final long JOIN_MS=180, TOTAL_MS=400, RELEASE_MS=180;
     private static final int IDLE=0,FIRST=1,PAIR=2,LIFTED=3,REJECTED=4;
     private final float slop;
     private int state=IDLE,first=-1,second=-1,lifted=-1;
@@ -14,6 +14,12 @@ public final class TwoFingerTap {
     public void reject(){state=REJECTED;}
     public boolean firstPending(){return state==FIRST;}
     public boolean pairPending(){return state==PAIR||state==LIFTED;}
+    /** When and where the last recognized tap's fingers first came down, for the palm policy. */
+    public long startedAt(){return started;}
+    public float firstX(){return firstX;}
+    public float firstY(){return firstY;}
+    public float secondX(){return secondX;}
+    public float secondY(){return secondY;}
 
     /** Action values match MotionEvent. Coordinates must stay in a stable screen space. */
     public boolean event(int action,int changedId,long time,int[] ids,int[] tools,float[] xs,float[] ys){

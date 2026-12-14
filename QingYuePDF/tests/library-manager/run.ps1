@@ -7,6 +7,7 @@ $sources = @(
     (Join-Path $production 'LibraryItem.java'),
     (Join-Path $production 'LibraryFolder.java'),
     (Join-Path $production 'LibraryIndex.java'),
+    (Join-Path $production 'AtomicCommit.java'),
     (Join-Path $production 'LibraryStore.java'),
     (Join-Path $production 'TrashManager.java'),
     (Join-Path $production 'ReaderStore.java'),

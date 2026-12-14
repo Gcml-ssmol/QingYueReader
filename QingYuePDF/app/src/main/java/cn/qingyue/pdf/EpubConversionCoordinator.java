@@ -16,6 +16,7 @@ public final class EpubConversionCoordinator {
     public enum State { RUNNING, INTERRUPTED, COMPLETED, CANCELED, FAILED }
     public enum Kind { SAMPLE, FULL }
     public interface Listener { void changed(Session session, Snapshot snapshot); }
+    interface Destination { OutputStream open() throws IOException; }
     public static final class Snapshot {
         public final String id; public final Kind kind; public final State state; public final long revision;
         public final int completed,total,pageIndex; public final String stage; public final boolean cancelRequested;
@@ -49,11 +50,19 @@ public final class EpubConversionCoordinator {
         public String title(){return title;} public String author(){return author;}
         public int from(){return from;} public int to(){return to;} public boolean deskew(){return deskew;}
         public List<EpubBook.Heading> overrides(){return overrides;}
-        public String savedUri(){return savedUri;} public Snapshot snapshot(){return snapshot;}
+        public String savedUri(){synchronized(lock){return savedUri;}} public Snapshot snapshot(){return snapshot;}
         public boolean verifyOutput()throws IOException{return snapshot.state==State.COMPLETED&&output().isFile()
                 &&output().length()==outputBytes&&!outputHash.isEmpty()
                 &&outputHash.equalsIgnoreCase(hash(output(),new OcrCancellation()));}
-        public boolean acquireSaveLease(){synchronized(lock){if(snapshot.state!=State.COMPLETED)return false;
+        void copyOutput(Destination destination)throws IOException{
+            if(!verifyOutput())throw new IOException("私有 EPUB 已变化，请重新转换后再保存");
+            try(InputStream in=new FileInputStream(output());OutputStream out=destination.open()){
+                if(out==null)throw new IOException("无法写入所选位置");
+                byte[] buffer=new byte[65536];int count;
+                while((count=in.read(buffer))!=-1)out.write(buffer,0,count);
+            }
+        }
+        public boolean acquireSaveLease(){synchronized(lock){if(find(id)!=this||snapshot.state!=State.COMPLETED)return false;
             saveLeases++;return true;}}
         public void releaseSaveLease(){synchronized(lock){if(saveLeases>0)saveLeases--;}}
         public void attach(Listener listener){if(listener==null)return;detach(listener);
@@ -73,14 +82,16 @@ public final class EpubConversionCoordinator {
             try{persist();}catch(IllegalStateException bad){value=next(State.FAILED,value.completed,value.total,
                     value.pageIndex,"任务记录写入失败",false,null,null,bad);}}
             publish(value);return true;}
-        public boolean resume(){synchronized(lock){if(snapshot.state!=State.INTERRUPTED&&snapshot.state!=State.FAILED
-                &&snapshot.state!=State.CANCELED)return false;
+        public boolean resume(){synchronized(lock){if(find(id)!=this||(snapshot.state!=State.INTERRUPTED&&snapshot.state!=State.FAILED
+                &&snapshot.state!=State.CANCELED))return false;
             cancellation=new OcrCancellation();Snapshot value=next(State.RUNNING,0,to-from,-1,"准备恢复",false,null,null,null);
             try{persist();}catch(IllegalStateException bad){next(State.FAILED,0,to-from,-1,
                     "任务记录写入失败",false,null,null,bad);return false;}
             publish(value);OcrCancellation token=cancellation;attemptsQueued++;WORKER.execute(()->run(token));return true;}}
-        public boolean markSaved(String uri){synchronized(lock){savedUri=uri==null?"":uri;
-            try{persist();return true;}catch(IllegalStateException bad){return false;}}}
+        public boolean markSaved(String uri){synchronized(lock){
+            if(find(id)!=this)return false;
+            String previous=savedUri;savedUri=uri==null?"":uri;
+            try{persist();return true;}catch(IllegalStateException bad){savedUri=previous;return false;}}}
         private Snapshot next(State state,int done,int total,int page,String stage,boolean cancel,File epub,
                               PdfEpubExporter.Report report,Throwable error){
             Snapshot value=new Snapshot(id,kind,state,++revision,done,total,page,stage,cancel,epub,report,error);
@@ -156,7 +167,7 @@ public final class EpubConversionCoordinator {
                 }
             }}
         }
-        private void persist(){persist(snapshot);}
+        private void persist(){synchronized(lock){persist(snapshot);}}
         private void persist(Snapshot value){synchronized(lock){try{saveRecord(this,value);}
             catch(IOException error){throw new IllegalStateException("无法保存转换任务："+error.getMessage(),error);}}}
     }
@@ -175,7 +186,10 @@ public final class EpubConversionCoordinator {
         }catch(IOException bad){throw new IllegalArgumentException("任务路径无效",bad);}}
     public static synchronized void initialize(Context app){if(app==null)return;Context application=app.getApplicationContext();
         if(APP==application)return;APP=application;SESSIONS.clear();File[] dirs=root(application).listFiles();if(dirs==null)return;
-        for(File dir:dirs){if(!dir.isDirectory()||!LibraryItem.isUuid(dir.getName()))continue;
+        for(File dir:dirs){
+            String name=dir.getName();
+            if(name.startsWith(".deleting-")&&LibraryItem.isUuid(name.substring(10))){cleanRetired(application,dir);continue;}
+            if(!dir.isDirectory()||!LibraryItem.isUuid(name))continue;
             try{Session s=readRecord(application,dir);SESSIONS.put(s.id,s);}catch(Exception ignored){}
         }}
     public static synchronized Session start(Context app,String documentId,String title,String author,int from,int to,
@@ -210,18 +224,31 @@ public final class EpubConversionCoordinator {
     public static Session find(String id){return id==null?null:SESSIONS.get(id);}
     public static List<Session> sessions(){ArrayList<Session> list=new ArrayList<>(SESSIONS.values());
         Collections.sort(list,(a,b)->b.id.compareTo(a.id));return list;}
-    public static synchronized boolean forget(String id){Session s=find(id);if(s==null||!s.snapshot.terminal())return false;
-        synchronized(s.lock){if(s.saveLeases>0||s.attemptsQueued>0)return false;}
-        File dir=s.dir();boolean clean=true;
-        for(String name:new String[]{"source.pdf","source.partial","book.epub","task.properties","task.pending"})
-            {File file=new File(dir,name);if(file.exists()&&!file.delete())clean=false;}
-        if(!dir.delete())clean=false;if(clean)SESSIONS.remove(id,s);return clean;}
-    /** Kept for old callers; Activity destruction no longer discards durable jobs. */
-    public static void releaseWhenDone(String id){}
-    public static boolean canSave(String pickerSessionId,Snapshot result){return pickerSessionId!=null&&result!=null
+    public static synchronized boolean forget(String id){
+        Session s=find(id);if(s==null)return false;
+        File retired;
+        synchronized(s.lock){
+            if(!s.snapshot.terminal()||s.saveLeases>0||s.attemptsQueued>0)return false;
+            File dir=s.dir();retired=new File(dir.getParentFile(),".deleting-"+id);
+            if(retired.exists()||!dir.renameTo(retired))return false;
+            SESSIONS.remove(id,s);
+        }
+        cleanRetired(s.app,retired);
+        return true;
+    }
+    private static void cleanRetired(Context app,File dir){
+        try{
+            File jobs=new File(app.getFilesDir().getCanonicalFile(),"epub-jobs");
+            if(!new File(jobs,dir.getName()).equals(dir.getCanonicalFile()))return;
+            for(String name:new String[]{"source.pdf","source.partial","book.epub","task.properties","task.pending"})
+                new File(dir,name).delete();
+            dir.delete(); // An interrupted cleanup is retried when the export center is loaded again.
+        }catch(IOException ignored){}
+    }
+    public static boolean canSave(String pickerSessionId,Snapshot result){Session s=find(pickerSessionId);return s!=null&&result!=null
         &&pickerSessionId.equals(result.id)&&result.kind==Kind.FULL&&result.state==State.COMPLETED
-        &&result.epub!=null&&result.epub.isFile()&&find(result.id)!=null
-        &&result.epub.length()==find(result.id).outputBytes;}
+        &&s.snapshot()==result&&result.epub!=null&&result.epub.isFile()
+        &&result.epub.length()==s.outputBytes;}
     private static String hash(File file,OcrCancellation token)throws IOException{try(FileInputStream in=new FileInputStream(file)){
         MessageDigest digest=sha();byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){token.throwIfCancelled();digest.update(b,0,n);}
         return hex(digest.digest());}}

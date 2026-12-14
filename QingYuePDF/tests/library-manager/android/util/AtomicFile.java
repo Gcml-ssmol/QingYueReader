@@ -10,6 +10,8 @@ import java.nio.file.StandardCopyOption;
 /** Test-only filesystem shim with the AtomicFile operations used by LibraryStore. */
 public final class AtomicFile {
     public static volatile int finishedWrites;
+    public static File silentFailureTarget;
+    public static boolean leaveLegacyBackup;
     private final File base;
     private final File fresh;
 
@@ -19,6 +21,8 @@ public final class AtomicFile {
     }
 
     public FileInputStream openRead() throws IOException {
+        File backup = new File(base + ".bak");
+        if (backup.isFile()) Files.move(backup.toPath(), base.toPath(), StandardCopyOption.REPLACE_EXISTING);
         return new FileInputStream(base);
     }
 
@@ -33,6 +37,14 @@ public final class AtomicFile {
     public void finishWrite(FileOutputStream output) throws IOException {
         output.getFD().sync();
         output.close();
+        if (base.equals(silentFailureTarget)) {
+            silentFailureTarget = null;
+            if (leaveLegacyBackup) {
+                Files.move(base.toPath(), new File(base + ".bak").toPath());
+                Files.move(fresh.toPath(), base.toPath());
+            }
+            return;
+        }
         try {
             Files.move(fresh.toPath(), base.toPath(), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);

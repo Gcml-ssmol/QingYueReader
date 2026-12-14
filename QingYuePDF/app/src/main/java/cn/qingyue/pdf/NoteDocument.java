@@ -2,12 +2,26 @@ package cn.qingyue.pdf;
 
 import java.io.*;
 import java.util.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
+import java.util.zip.CheckedOutputStream;
 
 /** Vector note data. Coordinates use points and may extend on either axis on infinite paper. */
 public final class NoteDocument {
     public static final int STROKE=0,LINE=1,CIRCLE=2,RECTANGLE=3,ARROW=4,IMAGE=5,TEXT=6;
     static final int MAX_ITEMS=10000,MAX_POINTS=1000000;
-    private static final int MAGIC=0x514e4f54,VERSION=3,MAX_PAGES=500;
+    /** Writing-tool styles stored with a stroke since wire v4; the values are mirrored by NoteInk. */
+    public static final int STYLE_PLAIN=0,STYLE_PEN=1,STYLE_BALLPOINT=2,STYLE_PENCIL=3,STYLE_MARKER=4;
+    static final float MIN_FACTOR=.05f,MAX_FACTOR=1.6f;
+    /** Largest half width of a stroke whose vertices carry width factors. Self-contained on purpose. */
+    static float reach(float width,float[] factors){
+        if(factors==null)return width/2;float most=MIN_FACTOR;
+        for(float value:factors)if(value==value)most=Math.max(most,Math.min(MAX_FACTOR,value));
+        return width*most/2;
+    }
+    private static final int MAGIC=0x514e4f54,VERSION=4,MAX_PAGES=500;
     public final String template,size;
     public final double width,height;
     public double centerX,centerY,zoom=1;
@@ -18,6 +32,7 @@ public final class NoteDocument {
     // Process-local save identity; wire format v3 remains unchanged.
     private Object saveSession=new Object();
     private long revision;
+    boolean readFromPreviewV4;
     private final ArrayList<Page> pages=new ArrayList<>();
     private int currentPage;
     private static final class Page {
@@ -34,10 +49,16 @@ public final class NoteDocument {
         /** Stroke vertices, or x1,y1,x2,y2 for geometry/image bounds. */
         public final double[] points;
         public final String image,text;
+        /** Freehand strokes only (wire v4): width factor per vertex, or null for one constant width. */
+        public final float[] pressures;
+        /** One of the STYLE_ constants; STYLE_PLAIN for shapes and for ink stored before v4. */
+        public final int style;
         private final double left,top,right,bottom;
         public Item(long id,int type,int color,float width,double[] points,String image){this(id,type,color,width,points,image,"");}
-        public Item(long id,int type,int color,float width,double[] points,String image,String text){
+        public Item(long id,int type,int color,float width,double[] points,String image,String text){this(id,type,color,width,points,image,text,null,STYLE_PLAIN);}
+        public Item(long id,int type,int color,float width,double[] points,String image,String text,float[] pressures,int style){
             this.id=id;this.type=type;this.color=color;this.width=width;this.points=points.clone();this.image=image==null?"":image;this.text=text==null?"":text;
+            this.pressures=pressures==null?null:pressures.clone();this.style=style;
             validate();
             double l=points[0],t=points[1],r=l,b=t;for(int i=2;i<points.length;i+=2){l=Math.min(l,points[i]);r=Math.max(r,points[i]);t=Math.min(t,points[i+1]);b=Math.max(b,points[i+1]);}
             if(type==ARROW){double[] a=arrowHeads(points,width);for(int i=0;i<4;i+=2){l=Math.min(l,a[i]);r=Math.max(r,a[i]);t=Math.min(t,a[i+1]);b=Math.max(b,a[i+1]);}}
@@ -47,11 +68,19 @@ public final class NoteDocument {
             if(id<=0||type<STROKE||type>TEXT||!finite(width)||width<=0||width>200||points.length<2||points.length%2!=0||points.length>MAX_POINTS*2)throw new IllegalArgumentException("无效的笔记图形");
             if(type!=STROKE&&points.length!=4)throw new IllegalArgumentException("无效的图形坐标");
             for(double v:points)if(!finite(v))throw new IllegalArgumentException("无效的笔记坐标");
+            if(style<STYLE_PLAIN||style>STYLE_MARKER||(type!=STROKE&&(style!=STYLE_PLAIN||pressures!=null)))throw new IllegalArgumentException("无效的笔迹样式");
+            if(pressures!=null){if(pressures.length!=points.length/2)throw new IllegalArgumentException("无效的压感数据");for(float v:pressures)if(!finite(v)||v<0||v>4)throw new IllegalArgumentException("无效的压感数据");}
             if(type==IMAGE&&(!image.matches("[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|webp)")||points[2]<=points[0]||points[3]<=points[1]))throw new IllegalArgumentException("无效的笔记图片");
             if(type==TEXT&&(text.isEmpty()||text.length()>16000||points[2]-points[0]<24||points[3]<=points[1]))throw new IllegalArgumentException("无效的文本框");
             // For TEXT only, image stores an optional local qingyue://source URI (v2 wire slot).
             if(type==TEXT&&!image.isEmpty()&&(!image.startsWith("qingyue://source?")||image.length()>60000))throw new IllegalArgumentException("无效的笔记来源链接");
         }
+        /** True when this item has optional brush data in addition to its v3 geometry. */
+        boolean extended(){return pressures!=null||style!=STYLE_PLAIN;}
+        public Item withId(long newId){return new Item(newId,type,color,width,points,image,text,pressures,style);}
+        public Item withColor(int value){return new Item(id,type,value,width,points,image,text,pressures,style);}
+        /** Same vertices moved or scaled: per-vertex pressure still applies. */
+        public Item withGeometry(double[] moved,float newWidth){return new Item(id,type,color,newWidth,moved,image,text,pressures!=null&&moved.length==points.length?pressures:null,style);}
         public Item bounds(double x,double y,double w,double h){return new Item(id,type,color,width,new double[]{x,y,x+w,y+h},image,text);}
         public Item withText(String value,float size,int ink,double height){return new Item(id,TEXT,ink,size,new double[]{left,top,right,top+height},image,value);}
         public double left(){return left;}
@@ -60,7 +89,7 @@ public final class NoteDocument {
         public double bottom(){return bottom;}
         public boolean near(double x,double y,double radius){
             if(type==IMAGE||type==TEXT)return x>=left()-radius&&x<=right()+radius&&y>=top()-radius&&y<=bottom()+radius;
-            double r=radius+width*.5;
+            double r=radius+(pressures==null?width*.5:reach(width,pressures));
             if(x<left()-r||x>right()+r||y<top()-r||y>bottom()+r)return false;
             if(type==STROKE||type==LINE||type==ARROW){
                 if(points.length==2)return Math.hypot(x-points[0],y-points[1])<=r;
@@ -92,6 +121,10 @@ public final class NoteDocument {
     /** Returns -1 if the captured page was deleted or belongs to another load. */
     public int pageIndex(String token){if(token==null)return -1;for(int i=0;i<pages.size();i++)if(pages.get(i).token.equals(token))return i;return -1;}
     public List<Item> pageItems(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();return Collections.unmodifiableList(index==currentPage?items:pages.get(index).items);}
+    // A preview must not select the neighboring page or clear the current undo stack.
+    double pageZoom(int index, double fit) { Page p=pages.get(index); return p.saved ? p.zoom : fit; }
+    double pageCenterX(int index) { Page p=pages.get(index); return p.saved ? p.x : width/2; }
+    double pageCenterY(int index) { Page p=pages.get(index); return p.saved ? p.y : height/2; }
     private void storePage(){Page p=pages.get(currentPage);p.items=items;p.x=centerX;p.y=centerY;p.zoom=zoom;p.saved=viewportSaved;}
     public void selectPage(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();if(index==currentPage)return;storePage();currentPage=index;Page p=pages.get(index);items=p.items;centerX=p.x;centerY=p.y;zoom=p.zoom;viewportSaved=p.saved;undo.clear();redo.clear();touch();}
     Object saveSession(){return saveSession;}
@@ -109,7 +142,7 @@ public final class NoteDocument {
         if(pages.size()>=MAX_PAGES)throw new IllegalStateException("页数已达上限");
         storePage();Page source=pages.get(currentPage);
         ArrayList<Item> copied=new ArrayList<>(source.items.size());
-        for(Item item:source.items)copied.add(new Item(newId(),item.type,item.color,item.width,item.points,item.image,item.text));
+        for(Item item:source.items)copied.add(item.withId(newId()));
         int inserted=currentPage+1;
         pages.add(inserted,new Page(copied,source.x,source.y,source.zoom,source.saved));
         selectPage(inserted);touch();return inserted;
@@ -140,7 +173,7 @@ public final class NoteDocument {
         ArrayList<Item> next=new ArrayList<>(preview.size());HashSet<Long> used=new HashSet<>();
         for(Item item:preview){
             long id=item.id;
-            if(!used.add(id)){id=newId();used.add(id);item=new Item(id,item.type,item.color,item.width,item.points,item.image,item.text);}
+            if(!used.add(id)){id=newId();used.add(id);item=item.withId(id);}
             next.add(item);
         }
         commit(next);return true;
@@ -152,7 +185,8 @@ public final class NoteDocument {
         ArrayList<Item> result=new ArrayList<>();
         for(Item item:source){
             if(item.type==IMAGE||item.type==TEXT){result.add(item);continue;}
-            double effective=radius+item.width/2.0;
+            // The eraser cuts along the centre line; the widest point of a pressure stroke decides the reach.
+            double effective=radius+(item.type==STROKE&&item.pressures!=null?reach(item.width,item.pressures):item.width/2.0);
             if(Math.max(ax,bx)+effective<item.left()||Math.min(ax,bx)-effective>item.right()||
                     Math.max(ay,by)+effective<item.top()||Math.min(ay,by)-effective>item.bottom()){
                 result.add(item);continue;
@@ -163,17 +197,20 @@ public final class NoteDocument {
                 if(hit)break;}
             if(!hit){result.add(item);continue;}
             int firstPiece=result.size();
-            for(double[] path:paths){if(path.length==2){if(segmentDistance(path[0],path[1],ax,ay,bx,by)>effective)result.add(new Item(item.id,STROKE,item.color,item.width,path,""));continue;}
-            ArrayList<Double> kept=new ArrayList<>();
+            // Only a freehand stroke's own path carries pressure; shape outlines are synthesized.
+            final float[] pressure=item.type==STROKE?item.pressures:null;final int style=item.type==STROKE?item.style:STYLE_PLAIN;
+            for(double[] path:paths){if(path.length==2){if(segmentDistance(path[0],path[1],ax,ay,bx,by)>effective)result.add(new Item(item.id,STROKE,item.color,item.width,path,"","",pressure,style));continue;}
+            ArrayList<Double> kept=new ArrayList<>();ArrayList<Float> keptPressure=pressure==null?null:new ArrayList<>();
             for(int i=2;i<path.length;i+=2){
                 double x0=path[i-2],y0=path[i-1],x1=path[i],y1=path[i+1];
+                float p0=pressure==null?1:pressure[i/2-1],p1=pressure==null?1:pressure[i/2];
                 double[] cut=eraseInterval(x0,y0,x1,y1,ax,ay,bx,by,effective);
-                if(cut==null){if(kept.isEmpty()){kept.add(x0);kept.add(y0);}kept.add(x1);kept.add(y1);continue;}
-                if(cut[0]>0){if(kept.isEmpty()){kept.add(x0);kept.add(y0);}kept.add(x0+(x1-x0)*cut[0]);kept.add(y0+(y1-y0)*cut[0]);}
-                flushErasedPiece(item,kept,result);
-                if(cut[1]<1){kept.add(x0+(x1-x0)*cut[1]);kept.add(y0+(y1-y0)*cut[1]);kept.add(x1);kept.add(y1);}
+                if(cut==null){if(kept.isEmpty())keep(kept,keptPressure,x0,y0,p0);keep(kept,keptPressure,x1,y1,p1);continue;}
+                if(cut[0]>0){if(kept.isEmpty())keep(kept,keptPressure,x0,y0,p0);keep(kept,keptPressure,x0+(x1-x0)*cut[0],y0+(y1-y0)*cut[0],(float)(p0+(p1-p0)*cut[0]));}
+                flushErasedPiece(item,kept,keptPressure,style,result);
+                if(cut[1]<1){keep(kept,keptPressure,x0+(x1-x0)*cut[1],y0+(y1-y0)*cut[1],(float)(p0+(p1-p0)*cut[1]));keep(kept,keptPressure,x1,y1,p1);}
             }
-            flushErasedPiece(item,kept,result);
+            flushErasedPiece(item,kept,keptPressure,style,result);
             }
             if(item.type==CIRCLE||item.type==RECTANGLE)joinClosedSeam(result,firstPiece);
         }
@@ -181,11 +218,13 @@ public final class NoteDocument {
         for(Item item:result){points+=item.points.length/2;if(points>MAX_POINTS)throw new IllegalArgumentException("这份笔记的笔迹过多，请新建一份笔记");}
         return result;
     }
-    private static void flushErasedPiece(Item source,ArrayList<Double> points,List<Item> out){
+    private static void keep(ArrayList<Double> points,ArrayList<Float> pressures,double x,double y,float pressure){points.add(x);points.add(y);if(pressures!=null)pressures.add(pressure);}
+    private static void flushErasedPiece(Item source,ArrayList<Double> points,ArrayList<Float> pressures,int style,List<Item> out){
         if(!points.isEmpty()){
             double[] coordinates=new double[points.size()];for(int i=0;i<coordinates.length;i++)coordinates[i]=points.get(i);
-            out.add(new Item(source.id,STROKE,source.color,source.width,coordinates,""));
-            points.clear();
+            float[] kept=null;if(pressures!=null){kept=new float[pressures.size()];for(int i=0;i<kept.length;i++)kept[i]=pressures.get(i);}
+            out.add(new Item(source.id,STROKE,source.color,source.width,coordinates,"","",kept,style));
+            points.clear();if(pressures!=null)pressures.clear();
         }
     }
     private static void joinClosedSeam(ArrayList<Item> pieces,int firstIndex){
@@ -242,15 +281,120 @@ public final class NoteDocument {
         for(Item item:items){item.validate();if(!ids.add(item.id))throw new IllegalArgumentException("重复的图形编号");count+=item.points.length/2;if(count>MAX_POINTS)throw new IllegalArgumentException("这份笔记的笔迹过多，请新建一份笔记");}
     }
     public static void write(OutputStream stream,NoteDocument d)throws IOException{
-        d.storePage();Set<Long> allIds=new HashSet<>();for(Page page:d.pages)for(Item item:page.items)if(!allIds.add(item.id))throw new IOException("跨页重复的图形编号");DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream));out.writeInt(MAGIC);out.writeInt(VERSION);out.writeUTF(d.template);out.writeUTF(d.size);out.writeInt(d.pages.size());out.writeInt(d.currentPage);
-        for(Page page:d.pages){validateItems(page.items);if(!finite(page.x)||!finite(page.y)||!finite(page.zoom)||page.zoom<.025||page.zoom>32)throw new IOException("无效的笔记视图坐标");out.writeBoolean(page.saved);out.writeDouble(page.x);out.writeDouble(page.y);out.writeDouble(page.zoom);out.writeInt(page.items.size());for(Item item:page.items){out.writeLong(item.id);out.writeInt(item.type);out.writeInt(item.color);out.writeFloat(item.width);out.writeUTF(item.image);out.writeInt(item.points.length);for(double p:item.points)out.writeDouble(p);out.writeUTF(item.text);}}out.flush();
+        d.storePage();
+        Set<Long> allIds=new HashSet<>();
+        DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream));
+        out.writeInt(MAGIC);out.writeInt(3);out.writeUTF(d.template);out.writeUTF(d.size);
+        out.writeInt(d.pages.size());out.writeInt(d.currentPage);
+        for(Page page:d.pages){
+            validateItems(page.items);
+            if(!finite(page.x)||!finite(page.y)||!finite(page.zoom)||page.zoom<.025||page.zoom>32)throw new IOException("无效的笔记视图坐标");
+            out.writeBoolean(page.saved);out.writeDouble(page.x);out.writeDouble(page.y);out.writeDouble(page.zoom);out.writeInt(page.items.size());
+            for(Item item:page.items){
+                if(!allIds.add(item.id))throw new IOException("跨页重复的图形编号");
+                out.writeLong(item.id);out.writeInt(item.type);out.writeInt(item.color);out.writeFloat(item.width);out.writeUTF(item.image);
+                out.writeInt(item.points.length);for(double point:item.points)out.writeDouble(point);
+                out.writeUTF(item.text);
+            }
+        }
+        out.flush();
+    }
+    /** Hydrate optional ink only after the complete sidecar passed validation. */
+    void restoreInk(Map<Long,Item> rich){
+        storePage();
+        for(Page page:pages){
+            for(int i=0;i<page.items.size();i++){
+                Item item=rich.get(page.items.get(i).id);
+                if(item!=null)page.items.set(i,item);
+            }
+        }
     }
     public static NoteDocument read(InputStream stream)throws IOException{
-        try{DataInputStream in=new DataInputStream(new BufferedInputStream(stream));if(in.readInt()!=MAGIC)throw new IOException("不支持的笔记版本");int version=in.readInt();if(version<1||version>VERSION)throw new IOException("不支持的笔记版本");NoteDocument d=create(in.readUTF(),in.readUTF());int pageCount=version>=3?in.readInt():1,active=version>=3?in.readInt():0;if(pageCount<1||pageCount>MAX_PAGES||active<0||active>=pageCount)throw new IOException("笔记页数无效");d.pages.clear();Set<Long> allIds=new HashSet<>();
-            for(int page=0;page<pageCount;page++){boolean saved=in.readBoolean();double x=in.readDouble(),y=in.readDouble(),scale=in.readDouble();if(!finite(x)||!finite(y)||!finite(scale)||scale<.025||scale>32)throw new IOException("笔记视图数据损坏");int count=in.readInt();if(count<0||count>MAX_ITEMS)throw new IOException("笔记项目数量无效");int total=0;ArrayList<Item> pageItems=new ArrayList<>();for(int n=0;n<count;n++){long id=in.readLong();int type=in.readInt(),color=in.readInt();float width=in.readFloat();String image=in.readUTF();int len=in.readInt();if(len<2||len%2!=0||len>MAX_POINTS*2||(total+=len/2)>MAX_POINTS)throw new IOException("笔记坐标数量无效");double[] p=new double[len];for(int j=0;j<len;j++)p[j]=in.readDouble();String text=version==1?"":in.readUTF();if(!allIds.add(id))throw new IOException("重复的图形编号");pageItems.add(new Item(id,type,color,width,p,image,text));if(id==Long.MAX_VALUE)throw new IOException("笔记项目编号无效");d.nextId=Math.max(d.nextId,id+1);}validateItems(pageItems);d.pages.add(new Page(pageItems,x,y,scale,saved));}d.currentPage=active;Page p=d.pages.get(active);d.items=p.items;d.centerX=p.x;d.centerY=p.y;d.zoom=p.zoom;d.viewportSaved=p.saved;if(in.read()!=-1)throw new IOException("笔记末尾数据损坏");return d;
+        try{DataInputStream in=new DataInputStream(new BufferedInputStream(stream));if(in.readInt()!=MAGIC)throw new IOException("不支持的笔记版本");int version=in.readInt();if(version<1||version>VERSION)throw new IOException("不支持的笔记版本");NoteDocument d=create(in.readUTF(),in.readUTF());d.readFromPreviewV4=version==4;int pageCount=version>=3?in.readInt():1,active=version>=3?in.readInt():0;if(pageCount<1||pageCount>MAX_PAGES||active<0||active>=pageCount)throw new IOException("笔记页数无效");d.pages.clear();Set<Long> allIds=new HashSet<>();
+            for(int page=0;page<pageCount;page++){boolean saved=in.readBoolean();double x=in.readDouble(),y=in.readDouble(),scale=in.readDouble();if(!finite(x)||!finite(y)||!finite(scale)||scale<.025||scale>32)throw new IOException("笔记视图数据损坏");int count=in.readInt();if(count<0||count>MAX_ITEMS)throw new IOException("笔记项目数量无效");int total=0;ArrayList<Item> pageItems=new ArrayList<>();for(int n=0;n<count;n++){long id=in.readLong();int type=in.readInt(),color=in.readInt();float width=in.readFloat();String image=in.readUTF();int len=in.readInt();if(len<2||len%2!=0||len>MAX_POINTS*2||(total+=len/2)>MAX_POINTS)throw new IOException("笔记坐标数量无效");double[] p=new double[len];for(int j=0;j<len;j++)p[j]=in.readDouble();String text=version==1?"":in.readUTF();float[] pressures=null;int style=STYLE_PLAIN;if(version>=4){style=in.readUnsignedByte();int pressureCount=in.readInt();if(pressureCount!=0&&pressureCount!=len/2)throw new IOException("笔记压感数据无效");if(pressureCount>0){pressures=new float[pressureCount];for(int j=0;j<pressureCount;j++)pressures[j]=in.readFloat();}}if(!allIds.add(id))throw new IOException("重复的图形编号");pageItems.add(new Item(id,type,color,width,p,image,text,pressures,style));if(id==Long.MAX_VALUE)throw new IOException("笔记项目编号无效");d.nextId=Math.max(d.nextId,id+1);}validateItems(pageItems);d.pages.add(new Page(pageItems,x,y,scale,saved));}d.currentPage=active;Page p=d.pages.get(active);d.items=p.items;d.centerX=p.x;d.centerY=p.y;d.zoom=p.zoom;d.viewportSaved=p.saved;if(in.read()!=-1)throw new IOException("笔记末尾数据损坏");return d;
         }catch(IllegalArgumentException e){throw new IOException("笔记数据损坏",e);}
     }
     public static double segmentDistance(double x,double y,double ax,double ay,double bx,double by){double dx=bx-ax,dy=by-ay;double denominator=dx*dx+dy*dy;double t=denominator==0?0:Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/denominator));return Math.hypot(x-ax-t*dx,y-ay-t*dy);}
     static double[] arrowHeads(double[] p,float width){double a=Math.atan2(p[3]-p[1],p[2]-p[0]),length=Math.min(Math.hypot(p[2]-p[0],p[3]-p[1])*.4,Math.max(12,width*4));return new double[]{p[2]-length*Math.cos(a-.5),p[3]-length*Math.sin(a-.5),p[2]-length*Math.cos(a+.5),p[3]-length*Math.sin(a+.5)};}
     static boolean finite(double value){return !Double.isNaN(value)&&!Double.isInfinite(value);}
+}
+
+/** Optional stroke data. Original v3 readers open document.qnote without this file. */
+final class NoteInkFile {
+    static final String NAME="document.qink";
+    private static final int MAGIC=0x51494e31;
+    private NoteInkFile(){}
+
+    static MessageDigest digest(){
+        try{return MessageDigest.getInstance("SHA-256");}
+        catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
+    static String pendingName(byte[] fingerprint){
+        StringBuilder name=new StringBuilder("ink-");
+        for(byte b:fingerprint){
+            name.append(Character.forDigit((b>>>4)&15,16));
+            name.append(Character.forDigit(b&15,16));
+        }
+        return name.append(".qink").toString();
+    }
+    static int count(NoteDocument note){
+        int count=0;
+        for(int page=0;page<note.pageCount();page++)
+            for(NoteDocument.Item item:note.pageItems(page))if(item.extended())count++;
+        return count;
+    }
+    /** Bind each record to the actual vertices, including their order, in addition to the stable ID. */
+    private static byte[] geometry(NoteDocument.Item item){
+        MessageDigest hash=digest();
+        byte[] block=new byte[1024];int used=0;
+        for(double point:item.points){
+            long bits=Double.doubleToLongBits(point);
+            for(int shift=56;shift>=0;shift-=8)block[used++]=(byte)(bits>>>shift);
+            if(used==block.length){hash.update(block);used=0;}
+        }
+        hash.update(block,0,used);
+        return hash.digest();
+    }
+    static void write(OutputStream stream,NoteDocument note,int count)throws IOException{
+        CRC32 crc=new CRC32();
+        DataOutputStream out=new DataOutputStream(new CheckedOutputStream(new BufferedOutputStream(stream),crc));
+        out.writeInt(MAGIC);out.writeInt(count);
+        for(int page=0;page<note.pageCount();page++){
+            for(NoteDocument.Item item:note.pageItems(page)){
+                if(!item.extended())continue;
+                out.writeLong(item.id);out.write(geometry(item));out.writeByte(item.style);
+                out.writeInt(item.pressures==null?0:item.pressures.length);
+                if(item.pressures!=null)for(float pressure:item.pressures)out.writeFloat(pressure);
+            }
+        }
+        out.writeInt((int)crc.getValue());out.flush();
+    }
+    static void read(InputStream stream,NoteDocument note)throws IOException{
+        CRC32 crc=new CRC32();
+        DataInputStream in=new DataInputStream(new CheckedInputStream(new BufferedInputStream(stream),crc));
+        if(in.readInt()!=MAGIC)throw new IOException("无效的笔刷文件");
+        int count=in.readInt();
+        if(count<0||count>500*NoteDocument.MAX_ITEMS)throw new IOException("无效的笔刷数量");
+        Map<Long,NoteDocument.Item> strokes=new HashMap<>(),rich=new HashMap<>();
+        for(int page=0;page<note.pageCount();page++)
+            for(NoteDocument.Item item:note.pageItems(page))if(item.type==NoteDocument.STROKE)strokes.put(item.id,item);
+        byte[] signature=new byte[32];
+        for(int i=0;i<count;i++){
+            long id=in.readLong();in.readFully(signature);
+            int style=in.readUnsignedByte(),samples=in.readInt();
+            if(style>NoteDocument.STYLE_MARKER||samples<0||samples>NoteDocument.MAX_POINTS)throw new IOException("无效的笔刷记录");
+            NoteDocument.Item item=strokes.remove(id);
+            boolean matches=item!=null&&(samples==0||samples==item.points.length/2)&&MessageDigest.isEqual(signature,geometry(item));
+            float[] pressures=matches&&samples>0?new float[samples]:null;
+            for(int j=0;j<samples;j++){
+                float value=in.readFloat();
+                if(!NoteDocument.finite(value)||value<0||value>4)throw new IOException("无效的笔刷压感");
+                if(pressures!=null)pressures[j]=value;
+            }
+            if(matches)rich.put(id,new NoteDocument.Item(id,item.type,item.color,item.width,item.points,item.image,item.text,pressures,style));
+        }
+        int expected=(int)crc.getValue();
+        if(in.readInt()!=expected||in.read()!=-1)throw new IOException("笔刷文件校验失败");
+        note.restoreInk(rich);
+    }
 }

@@ -13,14 +13,15 @@ public final class TouchNavigation {
     }
 
     public static final class Guard {
-        private long lastPen = Long.MIN_VALUE / 2;
-        private boolean blocked;
-        public void pen(long time) { lastPen = time; blocked = true; }
-        /** A pen or palm contaminates the whole touch sequence, including its remaining fingers. */
-        public boolean allow(int action, long time, boolean hasPen, boolean safe) {
-            if (hasPen) pen(time);
-            else if (action == 0) blocked = !safe || time - lastPen < 280;
-            if (!safe) blocked = true;
+        private boolean blocked = true, afterPen;
+        public void block() { blocked = true; }
+        public void reset() { blocked = true; afterPen = false; }
+        public boolean afterPen() { return afterPen; }
+        /** A new DOWN starts an independent stream, even immediately after a stylus UP. */
+        public boolean allow(int action, boolean hasPen, boolean safe) {
+            if (action == 0) { blocked = false; afterPen = false; }
+            if (hasPen) afterPen = true;
+            if (hasPen || !safe) blocked = true;
             return !blocked;
         }
     }
@@ -75,10 +76,20 @@ public final class TouchNavigation {
             return Math.abs(outward) >= threshold && Math.abs(totalMain) > Math.abs(totalCross) * 1.4f
                     ? (outward < 0 ? 1 : -1) : 0;
         }
-        public boolean canAddPage(boolean handTool,boolean pen,double relativeZoom,long duration,
-                float totalMain,float totalCross,float threshold){
-            return handTool&&!pen&&Math.abs(relativeZoom-1)<=.02&&duration>=250
-                    &&turn(totalMain,totalCross,threshold*2)>0;
+        /** Unwind the visible edge pull before moving the zoomed page back. */
+        public float retract(float delta) {
+            if (delta * outward >= 0) return delta;
+            float used = Math.copySign(Math.min(Math.abs(delta), Math.abs(outward)), delta);
+            outward += used;
+            return delta - used;
+        }
+        public float pagePull(float main, float cross) {
+            if (Math.abs(main) <= Math.abs(cross) * 1.4f) return 0;
+            return -outward;
+        }
+        public float forwardPull(float main, float cross) {
+            if (-main <= Math.abs(cross) * 1.4f) return 0;
+            return Math.max(0, -outward);
         }
     }
 }

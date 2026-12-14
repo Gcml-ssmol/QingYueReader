@@ -42,11 +42,18 @@ public final class EpubConversionUiTest {
         other.cancel();awaitState(other,EpubConversionCoordinator.State.CANCELED);
         PdfEpubExporter.release.countDown();
         File privateBook=job.snapshot().epub;
-        EpubConversionCoordinator.releaseWhenDone(job.id());
+        job.detach(rotated);
         check(EpubConversionCoordinator.find(job.id())==job,"Activity release does not remove task");
         check(privateBook.exists(),"private EPUB retained after Activity release");
+        check(job.acquireSaveLease(),"save owns its source until the external stream closes");
+        check(!EpubConversionCoordinator.forget(job.id()),"cannot delete task during save");
+        ByteArrayOutputStream copy=new ByteArrayOutputStream();
+        job.copyOutput(()->copy);
+        check(Arrays.equals(copy.toByteArray(),Files.readAllBytes(privateBook.toPath())),"destination receives exact completed output");
+        job.releaseSaveLease();
         check(EpubConversionCoordinator.forget(job.id()),"explicit task deletion succeeds");
         check(!privateBook.exists(),"explicit deletion cleans private EPUB");
+        check(!job.acquireSaveLease()&&!job.markSaved("stale"),"stale detail screen cannot save or recreate a deleted task");
     }
     private static void testCancellation(Context app)throws Exception{
         PdfEpubExporter.entered=new CountDownLatch(1);PdfEpubExporter.release=new CountDownLatch(1);
@@ -57,7 +64,6 @@ public final class EpubConversionUiTest {
         check(!EpubConversionCoordinator.canSave(job.id(),job.snapshot()),"sample/canceled result cannot be saved");
         check(new File(new File(app.getFilesDir(),"epub-jobs/"+job.id()),"source.pdf").isFile(),
                 "canceled source snapshot retained for restart");
-        EpubConversionCoordinator.releaseWhenDone(job.id());
         check(EpubConversionCoordinator.find(job.id())==job,"canceled task record retained");
         PdfEpubExporter.release.countDown();
         check(job.resume(),"canceled task can restart from retained snapshot");
@@ -69,6 +75,8 @@ public final class EpubConversionUiTest {
         awaitState(job,EpubConversionCoordinator.State.FAILED);
         check(job.snapshot().error!=null,"failure retained for UI");
         check(!EpubConversionCoordinator.canSave(job.id(),job.snapshot()),"failed result cannot be saved");
+        awaitDeletion(job);
+        check(!job.resume()&&!new File(app.getFilesDir(),"epub-jobs/"+job.id()).exists(),"stale retry cannot resurrect a deleted task");
         PdfEpubExporter.fail=false;
     }
     private static void testInterruptResume(Context app)throws Exception{
@@ -90,7 +98,11 @@ public final class EpubConversionUiTest {
                 EpubConversionCoordinator.Kind.FULL,false,true,Arrays.asList(new EpubBook.Heading("第一章",0,"标题")));
         awaitState(job,EpubConversionCoordinator.State.COMPLETED);
         String id=job.id();check(job.snapshot().report.chapterPreviews.size()==1,"report has chapter metadata");
+        File retired=new File(app.getFilesDir(),"epub-jobs/.deleting-"+UUID.randomUUID());
+        check(retired.mkdir(),"simulate interrupted cleanup");
+        Files.write(new File(retired,"source.pdf").toPath(),new byte[]{1});
         Context fresh=new Context(root);EpubConversionCoordinator.initialize(fresh);
+        check(!retired.exists(),"next startup finishes interrupted task cleanup");
         EpubConversionCoordinator.Session restored=EpubConversionCoordinator.find(id);
         check(restored!=null&&restored!=job,"record restored from disk");
         check(restored.snapshot().state==EpubConversionCoordinator.State.COMPLETED,"completed state survives restart");
@@ -103,6 +115,11 @@ public final class EpubConversionUiTest {
         check(restored.verifyOutput(),"result hash verified after restart");
         try(FileOutputStream out=new FileOutputStream(restored.snapshot().epub)){out.write(new byte[]{4,5,6});}
         check(!restored.verifyOutput(),"same-size modified EPUB fails hash verification");
+        File existing=new File(root,"existing.epub");
+        Files.write(existing.toPath(),new byte[]{7,7,7});
+        boolean rejected=false;
+        try{restored.copyOutput(()->new FileOutputStream(existing));}catch(IOException expected){rejected=true;}
+        check(rejected&&Arrays.equals(Files.readAllBytes(existing.toPath()),new byte[]{7,7,7}),"failed source verification leaves the selected file untouched");
         File source=new File(new File(app.getFilesDir(),"epub-jobs/"+id),"source.pdf");
         try(FileOutputStream out=new FileOutputStream(source)){out.write(new byte[]{8,9});}
         // Missing output forces rebuilding, and corrupted snapshot must fail before export.
@@ -124,9 +141,9 @@ public final class EpubConversionUiTest {
         while(System.nanoTime()<deadline){if(job.snapshot().state==wanted)return;Thread.sleep(10);}
         throw new AssertionError("timed out awaiting "+wanted+", was "+job.snapshot().state);
     }
-    private static void awaitMissing(File file)throws Exception{
+    private static void awaitDeletion(EpubConversionCoordinator.Session job)throws Exception{
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
-        while(System.nanoTime()<deadline){if(!file.exists())return;Thread.sleep(10);}
-        throw new AssertionError("temporary file still exists: "+file);
+        while(System.nanoTime()<deadline){if(EpubConversionCoordinator.forget(job.id()))return;Thread.sleep(10);}
+        throw new AssertionError("finished task could not be deleted");
     }
 }

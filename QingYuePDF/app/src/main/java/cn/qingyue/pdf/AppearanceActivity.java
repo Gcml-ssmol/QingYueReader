@@ -103,7 +103,7 @@ public final class AppearanceActivity extends ThemedActivity {
             sample.addView(sampleCopy);
             content.addView(sample, new LinearLayout.LayoutParams(-1, -2));
         }
-        setContentView(root);
+        setFormContent(root);
         root.requestApplyInsets();
     }
 

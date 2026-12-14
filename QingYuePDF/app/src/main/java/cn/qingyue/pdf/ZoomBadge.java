@@ -9,7 +9,7 @@ final class ZoomBadge {
     private int lastPercent = -1;
     private String label;
     void draw(Canvas canvas, int viewWidth, float density, double ratio) {
-        int percent = ZoomLimits.percent(ratio);
+        int percent = (int)Math.round(ratio * 100);
         if (lastPercent != percent) { lastPercent = percent; label = percent + "%"; }
         paint.setTextSize(13 * density);
         paint.setTextAlign(Paint.Align.CENTER);

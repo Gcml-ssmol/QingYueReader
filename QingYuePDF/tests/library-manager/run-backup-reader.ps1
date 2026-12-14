@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $project=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $source=Join-Path $project 'app/src/main/java/cn/qingyue/pdf'
 New-Item -ItemType Directory -Force -Path $BuildDirectory | Out-Null
-$names=@('LibraryItem','LibraryFolder','LibraryIndex','LibraryStore','TrashManager','BackupArchive','BackupManager','NoteDocument','NoteStore','InkPage','InkStore','InkHistoryRegistry','ReaderDocument','ReaderSourceLink','ReaderStore','OcrSidecar')
+$names=@('AtomicCommit','LibraryItem','LibraryFolder','LibraryIndex','LibraryStore','TrashManager','BackupArchive','BackupManager','NoteDocument','NoteStore','InkPage','InkStore','InkHistoryRegistry','ReaderDocument','ReaderSourceLink','ReaderStore','OcrSidecar')
 $sources=@($names | ForEach-Object { Join-Path $source ($_.ToString()+'.java') })
 $sources+=@(
     (Join-Path $PSScriptRoot 'BackupReaderRoundTripTest.java'),

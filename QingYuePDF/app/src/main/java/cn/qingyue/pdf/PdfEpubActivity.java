@@ -114,7 +114,7 @@ public final class PdfEpubActivity extends ThemedActivity {
         ScrollView screen=new ScrollView(this);screen.setFillViewport(true);screen.setBackgroundColor(AppColors.BACKGROUND);
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(18),dp(16),dp(18),dp(28));screen.addView(body);
-        setContentView(screen);UiSafeArea.install(this,screen,true);
+        setFormContent(screen);UiSafeArea.install(this,screen,true);
         TextView heading=text("转换为 EPUB 电子书",22,AppColors.INK);heading.setTypeface(null,1);body.addView(heading);
         add(body,text(item.name+" · "+item.pages+" 页",12,AppColors.MUTED),6);
         add(body,text("本机离线转换 · 原 PDF 不会修改",12,AppColors.ACCENT_DARK),8);
@@ -276,7 +276,7 @@ public final class PdfEpubActivity extends ThemedActivity {
                 sampleOnly?EpubConversionCoordinator.Kind.SAMPLE:EpubConversionCoordinator.Kind.FULL,
                 coverFirstPage.isChecked(),deskew.isChecked(),headings);
             if(session!=null)session.detach(listener);
-            if(saveJob!=null){saveJob.detach(saveListener);saveJob.releaseWhenDone();saveJob=null;saveJobId=null;}
+            if(saveJob!=null){saveJob.detach(saveListener);saveJob.forgetRecord();saveJob=null;saveJobId=null;}
             session=next;
             savedUri=null;savedSessionId=null;chapters.setAdapter(null);previewText.setText("正在转换…");
             warnings.setText("");warningDetails.setText("");warningDetails.setVisibility(View.GONE);
@@ -420,19 +420,18 @@ public final class PdfEpubActivity extends ThemedActivity {
         try{getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION);}
         catch(SecurityException|IllegalArgumentException ignored){/* Provider may grant only a transient URI. */}
         if(saveJob!=null){saveJob.detach(saveListener);saveJob.forgetRecord();}
-        try{saveJob=SaveJob.start(getApplicationContext(),source.id,source.epub,data.getData());}
+        try{saveJob=SaveJob.start(getApplicationContext(),original,data.getData());}
         catch(IllegalStateException stale){toast("转换任务已失效，请从导出中心查看");return;}
         saveJobId=saveJob.id;
         saveJob.attach(saveListener);status.setText("正在保存电子书…");save.setEnabled(false);
     }
     private void saveChanged(SaveJob job){
         if(destroyed||saveJob!=job)return;
-        if(session==null||!session.id().equals(job.sessionId)){if(job.finished)job.releaseWhenDone();return;}
+        if(session==null||!session.id().equals(job.sessionId)){job.forgetRecord();return;}
         if(!job.finished)return;
         save.setEnabled(true);
         if(job.error!=null){status.setText("保存失败："+message(job.error)+"。私有转换结果仍在，可重新选择位置保存。");return;}
         savedSessionId=job.sessionId;savedUri=job.destination;
-        if(session!=null)session.markSaved(savedUri.toString());
         status.setText(job.metadataSaved?"EPUB 已保存，可分享或重新保存一份。":"EPUB 已保存；任务记录写入失败，请保管已保存文件。");
         share.setEnabled(session!=null&&session.id().equals(savedSessionId));
     }
@@ -450,9 +449,6 @@ public final class PdfEpubActivity extends ThemedActivity {
     private void askCancel(){if(session==null)return;new AlertDialog.Builder(this).setTitle("取消转换？")
             .setMessage("将停止当前任务并清理临时 EPUB；已识别页的私有 OCR 缓存可供重试。")
             .setNegativeButton("继续转换",null).setPositiveButton("取消任务",(dialog,which)->session.cancel()).show();}
-    @Override public void onBackPressed(){
-        super.onBackPressed();
-    }
     @Override protected void onSaveInstanceState(Bundle out){
         if(item==null){super.onSaveInstanceState(out);return;}
         out.putString("title",title.getText().toString());out.putString("author",author.getText().toString());
@@ -465,13 +461,8 @@ public final class PdfEpubActivity extends ThemedActivity {
         out.putParcelable("savedUri",savedUri);out.putString("saveJobId",saveJobId);super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy(){destroyed=true;chapterGeneration++;
-        if(session!=null)session.detach(listener);if(saveJob!=null){saveJob.detach(saveListener);if(isFinishing())saveJob.releaseWhenDone();}
+        if(session!=null)session.detach(listener);if(saveJob!=null){saveJob.detach(saveListener);if(isFinishing())saveJob.forgetRecord();}
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);super.onDestroy();}
-    private void releaseIfUnused(String id){
-        if(id==null||id.equals(pendingSaveSessionId))return;
-        if(saveJob!=null&&!saveJob.finished&&id.equals(saveJob.sessionId)){saveJob.releaseWhenDone();return;}
-        EpubConversionCoordinator.releaseWhenDone(id);
-    }
     private void setPreviewSize(float value){previewSp=Math.max(12,Math.min(28,value));previewText.setTextSize(previewSp);}
     private static String suggestTitle(String name){return name==null?"未命名电子书":name.replaceFirst("(?i)\\.pdf$","");}
     private static String safeFileName(String title){String name=title.trim().replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_");
@@ -494,20 +485,18 @@ public final class PdfEpubActivity extends ThemedActivity {
         interface Listener { void changed(SaveJob job); }
         private static final ConcurrentHashMap<String,SaveJob> JOBS=new ConcurrentHashMap<>();
         final String id=java.util.UUID.randomUUID().toString(),sessionId;
-        final Uri destination;final File source;final android.content.Context app;
+        final Uri destination;final android.content.Context app;
         final EpubConversionCoordinator.Session leasedSession;
         final ArrayList<WeakReference<Listener>> listeners=new ArrayList<>();
         volatile boolean finished;volatile Throwable error;volatile boolean metadataSaved=true;
-        private volatile boolean releaseAfterFinish;
         private volatile boolean forgetRecordAfterFinish;
-        private SaveJob(android.content.Context app,String sessionId,File source,Uri destination,EpubConversionCoordinator.Session leasedSession){
-            this.app=app;this.sessionId=sessionId;this.source=source;this.destination=destination;this.leasedSession=leasedSession;
+        private SaveJob(android.content.Context app,EpubConversionCoordinator.Session session,Uri destination){
+            this.app=app;this.sessionId=session.id();this.destination=destination;this.leasedSession=session;
         }
         static SaveJob find(String id){return id==null?null:JOBS.get(id);}
-        static SaveJob start(android.content.Context context,String sessionId,File source,Uri destination){
-            EpubConversionCoordinator.Session session=EpubConversionCoordinator.find(sessionId);
-            if(session==null||!session.acquireSaveLease())throw new IllegalStateException("任务不可保存");
-            SaveJob job=new SaveJob(context.getApplicationContext(),sessionId,source,destination,session);
+        static SaveJob start(android.content.Context context,EpubConversionCoordinator.Session session,Uri destination){
+            if(!session.acquireSaveLease())throw new IllegalStateException("任务不可保存");
+            SaveJob job=new SaveJob(context.getApplicationContext(),session,destination);
             JOBS.put(job.id,job);IO.execute(job::run);return job;
         }
         synchronized void attach(Listener listener){detach(listener);listeners.add(new WeakReference<>(listener));notifyOne(listener);}
@@ -515,25 +504,17 @@ public final class PdfEpubActivity extends ThemedActivity {
             Listener old=listeners.get(i).get();if(old==null||old==listener)listeners.remove(i);
         }}
         synchronized void forgetRecord(){forgetRecordAfterFinish=true;if(finished)JOBS.remove(id,this);}
-        synchronized void releaseWhenDone(){releaseAfterFinish=true;if(finished)release();}
-        private void release(){JOBS.remove(id,this);EpubConversionCoordinator.releaseWhenDone(sessionId);}
         private void notifyOne(Listener listener){MAIN.post(()->listener.changed(this));}
         private void publish(){synchronized(this){for(int i=listeners.size()-1;i>=0;i--)if(listeners.get(i).get()==null)listeners.remove(i);
             for(WeakReference<Listener> ref:listeners){Listener listener=ref.get();if(listener!=null)notifyOne(listener);}}}
         private void run(){
             try{
-                EpubConversionCoordinator.Session session=EpubConversionCoordinator.find(sessionId);
-                if(session==null||!session.verifyOutput())throw new IOException("私有 EPUB 已变化，请继续任务重建");
-                try(FileInputStream in=new FileInputStream(source);OutputStream out=app.getContentResolver().openOutputStream(destination,"w")){
-                if(out==null)throw new IOException("无法写入所选位置");byte[] bytes=new byte[65536];int n;
-                while((n=in.read(bytes))!=-1)out.write(bytes,0,n);out.flush();
-                }
-            }catch(Throwable failure){error=failure;try{app.getContentResolver().delete(destination,null,null);}catch(Exception ignored){}}
+                leasedSession.copyOutput(()->app.getContentResolver().openOutputStream(destination,"wt"));
+            }catch(Throwable failure){error=failure;}
             finally{try{if(error==null)metadataSaved=leasedSession.markSaved(destination.toString());}
                 catch(RuntimeException failure){error=failure;}
                 finally{leasedSession.releaseSaveLease();}
-                finished=true;publish();if(releaseAfterFinish)release();
-                else if(forgetRecordAfterFinish)JOBS.remove(id,this);}
+                finished=true;publish();if(forgetRecordAfterFinish)JOBS.remove(id,this);}
         }
     }
 }

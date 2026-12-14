@@ -1,15 +1,51 @@
 package cn.qingyue.pdf;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import java.util.HashMap;
+import java.util.Map;
 
 public final class ToolPreferencesTest {
     private static final class Memory implements SharedPreferences, SharedPreferences.Editor {
-        final HashMap<String, Integer> values = new HashMap<>();
-        public int getInt(String key, int fallback) { return values.getOrDefault(key, fallback); }
+        final HashMap<String, Object> values = new HashMap<>();
+        public int getInt(String key, int fallback) { return (Integer) values.getOrDefault(key, fallback); }
+        public Map<String, ?> getAll() { return new HashMap<>(values); }
+        public boolean contains(String key) { return values.containsKey(key); }
         public SharedPreferences.Editor edit() { return this; }
         public SharedPreferences.Editor putInt(String key, int value) { values.put(key, value); return this; }
+        public SharedPreferences.Editor putBoolean(String key, boolean value) { values.put(key, value); return this; }
         public void apply() { }
+    }
+    private static final class MemoryContext extends Context {
+        final String packageName;
+        final Map<String, Memory> files = new HashMap<>();
+        MemoryContext(String packageName) { this.packageName = packageName; }
+        public String getPackageName() { return packageName; }
+        public Memory getSharedPreferences(String file, int mode) { return files.computeIfAbsent(file, k -> new Memory()); }
+    }
+    private static void gesturesAcrossInstallIds() {
+        MemoryContext main = new MemoryContext("cn.qingyue.pdf");
+        Memory official = main.getSharedPreferences("MainActivity", 0);
+        official.values.put("stylusOnly", false);
+        if (GesturePreferences.open(main) != official || main.files.size() != 1 || !Boolean.FALSE.equals(official.values.get("stylusOnly")))
+            throw new AssertionError("Main app must retain the original preference file and gesture value");
+
+        MemoryContext preview = new MemoryContext("cn.qingyue.pdf.preview");
+        Memory notes = preview.getSharedPreferences("MainActivity", 0);
+        Memory pdf = preview.getSharedPreferences("cn.qingyue.pdf.MainActivity", 0);
+        notes.values.put("twoFingerUndo", false);
+        notes.values.put("twoFingerUndoTwice", true);
+        pdf.values.put("twoFingerUndo", true);
+        pdf.values.put("twoFingerUndoTwice", false);
+        pdf.values.put("stylusOnly", false);
+        pdf.values.put("horizontalPaging", true);
+        if (GesturePreferences.open(preview) != notes || !Boolean.FALSE.equals(notes.values.get("twoFingerUndo"))
+                || !Boolean.TRUE.equals(notes.values.get("twoFingerUndoTwice")) || !Boolean.FALSE.equals(notes.values.get("stylusOnly"))
+                || notes.contains("horizontalPaging") || !pdf.contains("horizontalPaging"))
+            throw new AssertionError("Import only missing preview gesture booleans into the note file");
+        notes.values.put("stylusOnly", true);
+        GesturePreferences.open(preview);
+        if (!Boolean.TRUE.equals(notes.values.get("stylusOnly"))) throw new AssertionError("Migration must be idempotent");
     }
     private static void equal(int expected, int actual) {
         if (expected != actual) throw new AssertionError(String.format("expected %08x, got %08x", expected, actual));
@@ -18,6 +54,7 @@ public final class ToolPreferencesTest {
         if (expected == null ? actual != null : !expected.equals(actual)) throw new AssertionError(expected + " != " + actual);
     }
     public static void main(String[] args) {
+        gesturesAcrossInstallIds();
         Memory pdf = new Memory();
         pdf.values.put("inkColor", 0xff123456);
         equal(0xff123456, ToolPreferences.color(pdf, "pen", "inkColor", ToolPreferences.BLACK));

@@ -31,7 +31,7 @@ import android.widget.TextView;
 public final class NoteDialogs {
     private NoteDialogs() { }
     public interface Created { void created(String name, String template, String size); }
-    public interface PreferencesChanged { void changed(boolean stylusOnly, boolean twoFingerUndo); }
+    public interface PreferencesChanged { void changed(boolean stylusOnly, boolean twoFingerUndo, boolean twice); }
 
     public static Dialog create(Activity owner, Created callback) {
         Card card = new Card(owner);
@@ -144,24 +144,31 @@ public final class NoteDialogs {
         return card;
     }
 
-    public static Dialog settings(Activity owner, boolean stylusOnly, boolean twoFingerUndo, PreferencesChanged changed, Runnable fit) {
+    public static Dialog settings(Activity owner, boolean stylusOnly, boolean twoFingerUndo, boolean twice, PreferencesChanged changed, Runnable fit) {
         Card card = new Card(owner);
         header(card, "笔记设置", "让书写更顺手", "settings");
-        final boolean[] values = {stylusOnly, twoFingerUndo};
+        final boolean[] values = {stylusOnly, twoFingerUndo, twice};
+        final LinearLayout[] twiceRow = new LinearLayout[1];
         gap(card.body, 20);
         toggle(card, "仅手写笔绘制", "手指只移动画布，图片可用手指调整", stylusOnly, checked -> {
-            values[0] = checked; changed.changed(values[0], values[1]);
+            values[0] = checked; changed.changed(values[0], values[1], values[2]);
         });
         gap(card.body, 10);
-        toggle(card, "双指轻点撤销", "同时短按并抬起两根手指", twoFingerUndo, checked -> {
-            values[1] = checked; changed.changed(values[0], values[1]);
+        toggle(card, "双指轻点撤销", "用两根手指同时轻点画布，撤销上一步编辑", twoFingerUndo, checked -> {
+            values[1] = checked; changed.changed(values[0], values[1], values[2]);
+            if (twiceRow[0] != null) ReaderDialogs.setSwitchRowEnabled(twiceRow[0], checked);
         });
+        gap(card.body, 10);
+        twiceRow[0] = toggle(card, "连点两下才撤销", "两根手指连续轻点两下，书写时更不易误触", twice, checked -> {
+            values[2] = checked; changed.changed(values[0], values[1], values[2]);
+        });
+        ReaderDialogs.setSwitchRowEnabled(twiceRow[0], twoFingerUndo);
         gap(card.body, 20);
         Button reset = button(owner, "恢复画布位置与缩放", false);
         reset.setOnClickListener(v -> {card.dismiss(); fit.run();});
         card.body.addView(reset, new LinearLayout.LayoutParams(-1, -2));
         gap(card.body, 20);
-        TextView help = label(owner, "图片与文本：点击后选择，拖动移动，拖动四角调整大小。文本按钮可插入或编辑文字；选择后可用垃圾桶删除。\n\n图形：选择直线、圆形、矩形或箭头后，在画布按住拖动，松手完成。长按或再次点击工具可调节粗细与颜色。套索可框选内容；橡皮可选局部擦除或整笔擦除。\n\n无限草稿：上下左右均可平移延伸，最高可缩放至 1000%；分页笔记最高 300%。适应页面可恢复初始视图。笔记修改会自动保存。", 12, AppColors.MUTED);
+        TextView help = label(owner, "图片与文本：点击后选择，拖动移动，拖动四角调整大小。文本按钮可插入或编辑文字；选择后可用垃圾桶删除。\n\n图形：选择直线、圆形、矩形或箭头后，在画布按住拖动，松手完成。长按或再次点击工具可调节粗细与颜色。套索可框选内容；橡皮可选局部擦除或整笔擦除。\n\n画布最低可缩至 "+ZoomLimits.MIN_PERCENT+"%，点「适配视图」恢复到 100%。分页笔记最高 "+ZoomLimits.MAX_PERCENT+"%。无限草稿支持上下左右平移，最高 "+ZoomLimits.INFINITE_MAX_PERCENT+"%。笔记修改会自动保存。", 12, AppColors.MUTED);
         help.setLineSpacing(dp(owner, 4), 1f);
         card.body.addView(help);
         gap(card.body, 20);
@@ -173,7 +180,7 @@ public final class NoteDialogs {
     }
 
     private interface Toggled { void changed(boolean checked); }
-    private static void toggle(Card card, String title, String detail, boolean checked, Toggled callback) {
+    private static LinearLayout toggle(Card card, String title, String detail, boolean checked, Toggled callback) {
         LinearLayout group = row(card.owner);
         group.setPadding(dp(card.owner, 14), dp(card.owner, 12), dp(card.owner, 12), dp(card.owner, 12));
         group.setBackground(shape(card.owner, AppColors.BACKGROUND, 14));
@@ -192,6 +199,7 @@ public final class NoteDialogs {
         group.addView(toggle, new LinearLayout.LayoutParams(-2, dp(card.owner, 48)));
         group.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
         card.body.addView(group, new LinearLayout.LayoutParams(-1, -2));
+        return group;
     }
 
     private static void header(Card card, String title, String subtitle, String kind) {
@@ -274,11 +282,9 @@ public final class NoteDialogs {
         @Override public void show() { super.show(); body.requestFocus(); if (getWindow() != null && listener == null) { listener = this::fit; getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(listener); } fit(); }
         void fit() {
             if (getWindow() == null) return;
-            Rect visible = new Rect(); getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
-            View host = owner.getWindow().getDecorView(); int[] position = new int[2]; host.getLocationOnScreen(position);
-            Rect bounded = new Rect(visible); if (host.getWidth() > 0 && host.getHeight() > 0 && bounded.intersect(position[0], position[1], position[0] + host.getWidth(), position[1] + host.getHeight())) visible.set(bounded);
+            Rect visible = UiMetrics.visibleFrame(owner.getWindow().getDecorView(), getWindow().getDecorView());
             if (visible.width() <= 0 || visible.height() <= 0) return;
-            int nextWidth = Math.max(1, Math.min(dp(owner, 420), visible.width() - dp(owner, 28)));
+            int nextWidth = UiMetrics.dialogWidth(owner, visible.width(), 420, 28);
             body.measure(View.MeasureSpec.makeMeasureSpec(nextWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             int nextHeight = Math.max(1, Math.min(body.getMeasuredHeight(), visible.height() - dp(owner, 28)));
             if (nextWidth != width || nextHeight != height) { width = nextWidth; height = nextHeight; getWindow().setLayout(width, height); }

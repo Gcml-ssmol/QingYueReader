@@ -1,4 +1,6 @@
 /* Shared data, adaptive layout: keep small-window iPad and iPhone fully usable. */
+/* Once rendered, let the thumbnail bitmap set the annotation overlay's exact bounds. */
+#page-rail .rail-preview[data-ratio]{min-height:0}
 .library-main{min-width:0}#library-sidebar,#page-sidebar,#reader-page-toggle{display:none}
 .reader-controls{flex-shrink:0}#reader-workspace{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}#page-scroll{min-width:0;width:0}
 @media(min-width:760px){

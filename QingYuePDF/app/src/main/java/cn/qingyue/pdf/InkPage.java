@@ -58,6 +58,8 @@ public final class InkPage {
     public List<Stroke> strokes(){return strokes;}
     public boolean canUndo(){return !undo.isEmpty();}
     public boolean canRedo(){return !redo.isEmpty();}
+    /** Immutable target of the next redo, shared by every open view of this ink history. */
+    List<Stroke> nextRedoSnapshot(){return redo.peek();}
     public int undoDepth(){return undo.size();}
     public int redoDepth(){return redo.size();}
     public void replace(List<Stroke> next){
@@ -68,6 +70,14 @@ public final class InkPage {
     public boolean clear(){if(strokes.isEmpty())return false;replace(Collections.<Stroke>emptyList());return true;}
     public boolean undo(){if(!canUndo())return false;redo.push(strokes);strokes=undo.pop();return true;}
     public boolean redo(){if(!canRedo())return false;undo.push(strokes);strokes=redo.pop();return true;}
+
+    /** Keep ink added after a clear, including when the same recovery is delivered twice. */
+    void restoreCleared(List<Stroke> recovered){
+        if(recovered.size()<=strokes.size()&&sameContent(recovered,strokes.subList(0,recovered.size())))return;
+        List<Stroke> merged=new ArrayList<>(recovered);
+        merged.addAll(strokes);
+        replace(merged);
+    }
 
     /** Value comparison used by recovery code; persistence never relies on object identity. */
     public static boolean sameContent(List<Stroke> first,List<Stroke> second){
@@ -308,9 +318,9 @@ public final class InkPage {
     private static double cross(float ax,float ay,float bx,float by,float cx,float cy){return (double)(bx-ax)*(cy-ay)-(double)(by-ay)*(cx-ax);}
 
     public static void write(OutputStream output,List<Stroke> strokes)throws IOException {
-        snapshot(strokes);boolean extended=false;for(Stroke stroke:strokes)if(stroke.kind!=KIND_FREEHAND||stroke.pressures!=null){extended=true;break;}
-        DataOutputStream out=new DataOutputStream(output);out.writeInt(MAGIC);out.writeInt(extended?VERSION_2:VERSION_1);out.writeInt(strokes.size());
-        for(Stroke s:strokes){
+        List<Stroke> saved=snapshot(strokes);boolean extended=false;for(Stroke stroke:saved)if(stroke.kind!=KIND_FREEHAND||stroke.pressures!=null){extended=true;break;}
+        DataOutputStream out=new DataOutputStream(new BufferedOutputStream(output));out.writeInt(MAGIC);out.writeInt(extended?VERSION_2:VERSION_1);out.writeInt(saved.size());
+        for(Stroke s:saved){
             out.writeInt(s.color);out.writeFloat(s.width);
             if(extended){out.writeByte(s.kind);out.writeBoolean(s.pressures!=null);}
             out.writeInt(s.points.length/2);for(float p:s.points)out.writeFloat(p);
@@ -318,7 +328,7 @@ public final class InkPage {
         }out.flush();
     }
     public static List<Stroke> read(InputStream input)throws IOException {
-        DataInputStream in=new DataInputStream(input);if(in.readInt()!=MAGIC)throw new IOException("Unknown ink format");
+        DataInputStream in=new DataInputStream(new BufferedInputStream(input));if(in.readInt()!=MAGIC)throw new IOException("Unknown ink format");
         int version=in.readInt();if(version!=VERSION_1&&version!=VERSION_2)throw new IOException("Unknown ink format");
         int count=in.readInt();if(count<0||count>MAX_STROKES)throw new IOException("Invalid stroke count");
         List<Stroke> result=new ArrayList<>();int total=0;

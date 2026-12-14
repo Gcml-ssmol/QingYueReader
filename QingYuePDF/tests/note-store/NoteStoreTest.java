@@ -8,9 +8,64 @@ import java.util.concurrent.*;
 public final class NoteStoreTest {
     static void check(boolean yes,String message){if(!yes)throw new AssertionError(message);}
     static NoteDocument disk(Context c,String id)throws IOException{try(InputStream in=new FileInputStream(new File(c.getFilesDir(),"notes/"+id+"/document.qnote"))){return NoteDocument.read(in);}}
+    private static void compatibleInk(Context context)throws Exception{
+        String id="compatible-ink";
+        NoteDocument d=NoteStore.create(context,id,"blank","A4");
+        File folder=new File(context.getFilesDir(),"notes/"+id),primary=new File(folder,"document.qnote");
+        float[] pressure={.2f,.8f,1.2f};
+        for(int i=0;i<2;i++)d.add(new NoteDocument.Item(d.newId(),NoteDocument.STROKE,0xff000000,2,
+                new double[]{i,2,3,4,5,6},"","",pressure,NoteDocument.STYLE_PEN));
+        NoteStore.save(context,id,d);
+        File ink=new File(folder,NoteInkFile.NAME);
+        byte[] before=Files.readAllBytes(primary.toPath()),beforeInk=Files.readAllBytes(ink.toPath());
+        check(java.nio.ByteBuffer.wrap(before).getInt(4)==3,"all brush types have a released-app geometry file");
+        check(java.util.Arrays.equals(NoteStore.load(context,id).items().get(1).pressures,pressure),"exact pressure round trip");
+        d.add(new NoteDocument.Item(d.newId(),NoteDocument.LINE,0xff000000,2,new double[]{1,2,3,4},""));
+        for(String target:new String[]{"ink-","document.qnote"}){
+            android.util.AtomicFile.leaveStagingForPrefix=target;
+            try{NoteStore.save(context,id,d);throw new AssertionError("silent rename failure reported success");}catch(IOException expected){}
+            check(java.util.Arrays.equals(before,Files.readAllBytes(primary.toPath())),"prior primary remains committed");
+            check(java.util.Arrays.equals(beforeInk,Files.readAllBytes(ink.toPath())),"prior brush file remains committed");
+            check(NoteStore.hasPending(context,id),"retry retains rich pending revision");
+        }
+        NoteStore.save(context,id,d);
+        byte[] current=Files.readAllBytes(primary.toPath());
+        File prepared=new File(folder,NoteInkFile.pendingName(NoteInkFile.digest().digest(current)));
+        Files.move(ink.toPath(),prepared.toPath());
+        check(NoteStore.load(context,id).items().get(1).style==NoteDocument.STYLE_PEN&&ink.isFile(),"restart after primary commit recovers the staged brush file");
+        NoteDocument base=disk(context,id);
+        NoteDocument.Item changed=base.items().get(0);
+        base.replace(new NoteDocument.Item(changed.id,changed.type,changed.color,changed.width,new double[]{7,8,9,10,11,12},""));
+        try(OutputStream out=new FileOutputStream(primary)){NoteDocument.write(out,base);}
+        NoteDocument edited=NoteStore.load(context,id);
+        check(edited.items().get(0).pressures==null&&java.util.Arrays.equals(pressure,edited.items().get(1).pressures),"a legacy edit cannot attach stale pressure to changed vertices");
+        byte[] broken=Files.readAllBytes(ink.toPath());broken[broken.length-1]^=1;Files.write(ink.toPath(),broken);
+        edited=NoteStore.load(context,id);
+        check(edited.items().size()==3&&edited.items().get(1).pressures==null,"corrupt optional data leaves primary intact");
+    }
+    private static void legacyInkRollback(Context context)throws Exception{
+        String id="legacy-ink-rollback";
+        NoteDocument d=NoteStore.create(context,id,"blank","A4");
+        long stroke=d.newId();
+        double[] points={10,20,30,40};
+        float[] light={.2f,.3f},heavy={.8f,.9f};
+        d.add(new NoteDocument.Item(stroke,NoteDocument.STROKE,0xff000000,2,points,"","",light,NoteDocument.STYLE_PEN));
+        NoteStore.save(context,id,d);
+        File ink=new File(context.getFilesDir(),"notes/"+id+"/"+NoteInkFile.NAME),backup=new File(ink+".bak");
+        Files.copy(ink.toPath(),backup.toPath());
+        d.replace(new NoteDocument.Item(stroke,NoteDocument.STROKE,0xff000000,2,points,"","",heavy,NoteDocument.STYLE_PEN));
+        NoteStore.save(context,id,d);
+        check(java.util.Arrays.equals(NoteStore.load(context,id).find(stroke).pressures,heavy),"old rollback cannot overwrite newly committed pressure");
+        Files.move(ink.toPath(),backup.toPath());
+        d.replace(new NoteDocument.Item(stroke,NoteDocument.STROKE,0xff000000,2,points,""));
+        NoteStore.save(context,id,d);
+        check(NoteStore.load(context,id).find(stroke).pressures==null,"removing the last brush style also supersedes a rollback-only sidecar");
+    }
     public static void main(String[] args)throws Exception{
         Context context=new Context(Files.createTempDirectory("qingyue-note-test-").toFile());Field f=NoteStore.class.getDeclaredField("worker");f.setAccessible(true);ExecutorService worker=(ExecutorService)f.get(null);
         try{
+            compatibleInk(context);
+            legacyInkRollback(context);
             NoteDocument d=NoteStore.create(context,"first","grid","infinite");check(NoteStore.exists(context,"first"),"new note exists");check(NoteStore.load(context,"first").template.equals("grid"),"create/load disk roundtrip");
             CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);worker.submit(()->{blocked.countDown();try{release.await();}catch(InterruptedException e){Thread.currentThread().interrupt();}});blocked.await();
             d.add(new NoteDocument.Item(d.newId(),NoteDocument.LINE,0xff000000,2,new double[]{-10,-20,100,200},""));NoteStore.saveAsync(context,"first",d,m->{throw new AssertionError(m);});check(NoteStore.load(context,"first").items().size()==1,"pending snapshot immediately available on reopen");d.add(new NoteDocument.Item(d.newId(),NoteDocument.RECTANGLE,0xff111111,3,new double[]{10,20,110,220},""));NoteStore.save(context,"first",d);release.countDown();worker.submit(()->{}).get();check(disk(context,"first").items().size()==2,"older async save cannot replace newer pause save");

@@ -34,7 +34,7 @@ public final class ExportCenterActivity extends ThemedActivity {
     @Override protected void onSaveInstanceState(Bundle out){out.putInt("filter",filter);super.onSaveInstanceState(out);}
     private void build(){scroll=new ScrollView(this);scroll.setBackgroundColor(AppColors.BACKGROUND);
         LinearLayout body=column();body.setPadding(dp(18),dp(18),dp(18),dp(24));scroll.addView(body);
-        setContentView(scroll);UiSafeArea.install(this,scroll,false);
+        setFormContent(scroll);UiSafeArea.install(this,scroll,false);
         TextView heading=text("导出中心",23,AppColors.INK);heading.setTypeface(null,1);body.addView(heading);
         add(body,text("本机导出任务 · 离开页面后仍可查看",12,AppColors.MUTED),5);
         LinearLayout tabRow=horizontal();tabs=new Button[4];String[] names={"全部","进行中","已完成","需处理"};
@@ -50,6 +50,8 @@ public final class ExportCenterActivity extends ThemedActivity {
                     s.state==EpubConversionCoordinator.State.COMPLETED?2:3;
             if(filter!=0&&filter!=bucket)continue;visibleSessions.add(session);
             key.append('|').append(session.id()).append(':').append(s.state.name());
+            if(s.state==EpubConversionCoordinator.State.COMPLETED&&s.kind==EpubConversionCoordinator.Kind.FULL)
+                key.append(':').append(!session.savedUri().isEmpty());
         }
         if(!key.toString().equals(layoutKey)){
             int oldY=scroll.getScrollY();list.removeAllViews();rows.clear();layoutKey=key.toString();
@@ -88,13 +90,15 @@ public final class ExportCenterActivity extends ThemedActivity {
                     .setNegativeButton("返回",null).setPositiveButton("取消任务",(d,w)->{
                         try{session.cancel();}catch(RuntimeException bad){showError(bad.getMessage());}render();}).show());
         }
-        Button more=button("更多",false,()->{});more.setTextSize(12);actions.addView(more,new LinearLayout.LayoutParams(0,dp(39),.8f));
+        card.setOnClickListener(v->open(session,false));
+        if(!s.terminal())return;
+        Button more=new Button(this);more.setText("更多");style(more,false);more.setTextSize(12);
+        actions.addView(more,new LinearLayout.LayoutParams(0,dp(39),.8f));
         more.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,more);
             if(s.state==EpubConversionCoordinator.State.COMPLETED&&s.kind==EpubConversionCoordinator.Kind.FULL)
                 menu.getMenu().add("保存另一份").setOnMenuItemClickListener(i->{open(session,true);return true;});
-            if(s.terminal())menu.getMenu().add("删除任务与私有文件").setOnMenuItemClickListener(i->{delete(session);return true;});
+            menu.getMenu().add("删除任务与私有文件").setOnMenuItemClickListener(i->{delete(session);return true;});
             menu.show();});
-        card.setOnClickListener(v->open(session,false));
     }
     private void delete(EpubConversionCoordinator.Session session){new AlertDialog.Builder(this)
         .setMessage("删除此任务的源快照和私有 EPUB？已保存到外部的文件不受影响。")

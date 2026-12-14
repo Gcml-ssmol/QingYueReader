@@ -39,7 +39,7 @@ public final class ReaderDialogs {
 
     private ReaderDialogs() { }
 
-    public interface SettingsChanged { void changed(boolean horizontal, boolean twoFinger); }
+    public interface SettingsChanged { void changed(boolean horizontal, boolean twoFinger, boolean twice); }
     public interface PageSelection { void selected(int zeroBased); }
     public interface AdvancedToolSelection { void selected(int tool); }
     public interface BookmarkSaved { void save(String label); }
@@ -60,15 +60,15 @@ public final class ReaderDialogs {
         return dialog;
     }
 
-    public static Dialog settings(Activity owner, boolean horizontal, boolean twoFinger,
+    public static Dialog settings(Activity owner, boolean horizontal, boolean twoFinger, boolean twice,
             SettingsChanged callback) {
-        return settings(owner, horizontal, twoFinger, callback, null);
+        return settings(owner, horizontal, twoFinger, twice, callback, null);
     }
 
-    public static Dialog settings(Activity owner, boolean horizontal, boolean twoFinger,
+    public static Dialog settings(Activity owner, boolean horizontal, boolean twoFinger, boolean twice,
             SettingsChanged callback, Runnable nightOptions) {
         CardDialog dialog = new CardDialog(owner);
-        final boolean[] values = {horizontal, twoFinger};
+        final boolean[] values = {horizontal, twoFinger, twice};
         title(dialog, "阅读设置", "按自己的习惯阅读与批注", "settings", false, true);
         gap(dialog.body, 22);
         section(dialog.body, "翻页方式", "两种模式互斥，选择后立即生效");
@@ -90,13 +90,13 @@ public final class ReaderDialogs {
             if (!values[0]) return;
             values[0] = false;
             refresh.run();
-            if (callback != null) callback.changed(values[0], values[1]);
+            if (callback != null) callback.changed(values[0], values[1], values[2]);
         });
         sideways.setOnClickListener(v -> {
             if (values[0]) return;
             values[0] = true;
             refresh.run();
-            if (callback != null) callback.changed(values[0], values[1]);
+            if (callback != null) callback.changed(values[0], values[1], values[2]);
         });
         refresh.run();
         dialog.body.addView(vertical, new LinearLayout.LayoutParams(-1, -2));
@@ -106,28 +106,20 @@ public final class ReaderDialogs {
         section(dialog.body, "快捷手势", null);
         gap(dialog.body, 12);
 
-        LinearLayout gesture = operation(owner, "undo", "双指轻点撤销", "撤销当前页上一步编辑", false, false);
-        gesture.setBackground(ripple(owner, AppColors.BACKGROUND, 15));
-        Switch toggle = new Switch(owner);
-        toggle.setChecked(values[1]);
-        toggle.setText("");
-        toggle.setContentDescription("双指轻点撤销");
-        toggle.setMinimumWidth(dp(owner, 48));
-        toggle.setMinimumHeight(dp(owner, 48));
-        toggle.setPadding(dp(owner, 5), 0, 0, 0);
-        toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{AppColors.ACCENT, AppColors.MUTED}));
-        toggle.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{AppColors.SOFT, AppColors.BORDER}));
-        toggle.setOnCheckedChangeListener((button, checked) -> {
+        final LinearLayout[] twiceRow = new LinearLayout[1];
+        switchRow(dialog, owner, "undo", "双指轻点撤销", "撤销当前页上一步编辑", values[1], checked -> {
             values[1] = checked;
-            if (callback != null) callback.changed(values[0], values[1]);
+            if (twiceRow[0] != null) setSwitchRowEnabled(twiceRow[0], checked);
+            if (callback != null) callback.changed(values[0], values[1], values[2]);
         });
-        gesture.addView(toggle, new LinearLayout.LayoutParams(-2, dp(owner, 48)));
-        gesture.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
-        dialog.body.addView(gesture, new LinearLayout.LayoutParams(-1, -2));
         gap(dialog.body, 10);
-        TextView note = text(owner, "两根手指同时短按并抬起即可撤销。双指移动仍用于缩放与平移。", 12, AppColors.MUTED);
+        twiceRow[0] = switchRow(dialog, owner, "undo", "连点两下才撤销", "两根手指连续轻点两下，书写时更不易误触", values[2], checked -> {
+            values[2] = checked;
+            if (callback != null) callback.changed(values[0], values[1], values[2]);
+        });
+        setSwitchRowEnabled(twiceRow[0], values[1]);
+        gap(dialog.body, 10);
+        TextView note = text(owner, "启用后，用双指同时轻点页面即可撤销。开启“连点两下才撤销”后，需连续轻点两次。撤销后可在画布底部点“重做”。", 12, AppColors.MUTED);
         note.setLineSpacing(dp(owner, 3), 1f);
         dialog.body.addView(note, new LinearLayout.LayoutParams(-1, -2));
         if (nightOptions != null) {
@@ -196,7 +188,7 @@ public final class ReaderDialogs {
         if(source!=null){action(dialog,"note","摘录到笔记","保存当前页或选中文字，从笔记返回原页",false,source);gap(dialog.body,8);}
         action(dialog,"note","导出与分享","保留文字层的带批注 PDF，或导出当前页 PNG",false,export);gap(dialog.body,8);
         action(dialog,"settings","阅读设置",horizontal?"左右翻页 · 手势与阅读偏好":"上下滚动 · 手势与阅读偏好",false,settings);gap(dialog.body,8);
-        if(zoom!=null){action(dialog,"fit","缩放比例","50%—300%，可输入数值或拖动滑条",false,zoom);gap(dialog.body,8);}
+        if(zoom!=null){action(dialog,"fit","缩放比例",ZoomLimits.MIN_PERCENT+"%—"+ZoomLimits.MAX_PERCENT+"%，可输入数值或拖动滑条",false,zoom);gap(dialog.body,8);}
         action(dialog,"fit",horizontal?"恢复整页显示":"恢复适合宽度","重置页面缩放与位置",false,fit);gap(dialog.body,8);
         action(dialog,"info","操作说明","翻页、搜索、文字选择与批注提示",false,help);
         if(canRestore){gap(dialog.body,14);action(dialog,"undo","恢复最近清空","合并清空前内容与清空后新增笔迹",false,restore);}gap(dialog.body,14);
@@ -310,7 +302,7 @@ public final class ReaderDialogs {
         gap(dialog.body, 10);
         helpCard(dialog, "stylus", "手写与调色", "默认仅手写笔绘制，单指用于浏览。长按画笔、荧光笔或橡皮，也可再次点击已选中的工具，调整颜色和粗细。");
         gap(dialog.body, 10);
-        helpCard(dialog, "undo", "双指快捷操作", "两根手指同时轻点页面，撤销本页上一步编辑。可在阅读设置中关闭。双指移动用于缩放与平移。");
+        helpCard(dialog, "undo", "双指快捷操作", "阅读设置可选择双指轻点一次或连续两次撤销，也可以关闭手势。撤销后可在画布底部点“重做”。双指移动可缩放和平移。");
         gap(dialog.body, 10);
         helpCard(dialog, "search", "搜索 PDF 文字", "点击工具行右侧、下拉箭头左边的放大镜。输入文字后点击结果跳页。纯图片扫描件暂不支持文字搜索。");
         gap(dialog.body, 10);
@@ -605,16 +597,9 @@ public final class ReaderDialogs {
 
         private void fitWindow() {
             if (getWindow() == null) return;
-            Rect visible = new Rect();
-            getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
-            View host = owner.getWindow().getDecorView();
-            if (visible.width() <= 0 || visible.height() <= 0) host.getWindowVisibleDisplayFrame(visible);
-            int[] origin = new int[2];
-            host.getLocationOnScreen(origin);
-            Rect bounded = new Rect(visible);
-            if (host.getWidth() > 0 && host.getHeight() > 0 && bounded.intersect(origin[0], origin[1], origin[0] + host.getWidth(), origin[1] + host.getHeight())) visible.set(bounded);
+            Rect visible = UiMetrics.visibleFrame(owner.getWindow().getDecorView(), getWindow().getDecorView());
             if (visible.width() <= 0 || visible.height() <= 0) return;
-            int nextWidth = Math.max(1, Math.min(dp(owner, 390), visible.width() - dp(owner, 32)));
+            int nextWidth = UiMetrics.dialogWidth(owner, visible.width(), 390, 32);
             body.measure(View.MeasureSpec.makeMeasureSpec(nextWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             int nextHeight = Math.max(1, Math.min(body.getMeasuredHeight(), visible.height() - dp(owner, 32)));
             if (nextWidth != width || nextHeight != height) {
@@ -645,5 +630,39 @@ public final class ReaderDialogs {
             context.getTheme().resolveAttribute(android.R.attr.alertDialogTheme, value, true);
             return value.resourceId;
         }
+    }
+
+    interface Checked { void changed(boolean checked); }
+
+    static void setSwitchRowEnabled(LinearLayout row, boolean enabled) {
+        row.setEnabled(enabled);
+        row.setAlpha(enabled ? 1f : .5f);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child instanceof Switch) child.setEnabled(enabled);
+        }
+    }
+
+    /** One settings row with a trailing switch; the whole row toggles it. */
+    private static LinearLayout switchRow(CardDialog dialog, Activity owner, String icon, String title, String detail,
+            boolean checked, Checked callback) {
+        LinearLayout row = operation(owner, icon, title, detail, false, false);
+        row.setBackground(ripple(owner, AppColors.BACKGROUND, 15));
+        Switch toggle = new Switch(owner);
+        toggle.setChecked(checked);
+        toggle.setText("");
+        toggle.setContentDescription(title);
+        toggle.setMinimumWidth(dp(owner, 48));
+        toggle.setMinimumHeight(dp(owner, 48));
+        toggle.setPadding(dp(owner, 5), 0, 0, 0);
+        toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{AppColors.ACCENT, AppColors.MUTED}));
+        toggle.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{AppColors.SOFT, AppColors.BORDER}));
+        toggle.setOnCheckedChangeListener((button, value) -> callback.changed(value));
+        row.addView(toggle, new LinearLayout.LayoutParams(-2, dp(owner, 48)));
+        row.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
+        dialog.body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return row;
     }
 }
