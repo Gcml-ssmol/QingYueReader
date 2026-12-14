@@ -11,6 +11,10 @@ public final class BackupReaderRoundTripTest {
     private static final String ID = "11111111-1111-4111-8111-111111111111";
     public static void main(String[] args) {
         try {
+            if (args.length == 3) {
+                crashRestore(new File(args[0]),new File(args[1]),args[2]);
+                throw new AssertionError("child did not reach the selected fault");
+            }
             runChecks();
             System.exit(0);
         } catch (Throwable failure) {
@@ -87,7 +91,80 @@ public final class BackupReaderRoundTripTest {
         noteTextBackup();
         folderTreeBackup();
         deletedTrashFolderBackup();
+        safetyAndCrashRecovery();
         System.out.println("BackupReaderRoundTripTest passed: pending snapshot, KEEP_BOTH, reader/ink/clear, delete rollback");
+    }
+    private static void crashRestore(File root,File archive,String stop) throws Exception {
+        BackupManager.restore(new Context(root),archive,BackupManager.ConflictPolicy.KEEP_BOTH,
+                false,BackupManager.NEVER_CANCEL,(phase,detail,done,total,entries,count)->{
+                    if (stop.equals(phase) && (phase.equals("complete") ? "恢复完成".equals(detail) : entries==1))
+                        Runtime.getRuntime().halt(43);
+                });
+    }
+
+    private static void safetyAndCrashRecovery() throws Exception {
+        File source = Files.createTempDirectory("restore-source-").toFile();
+        Context context = new Context(source);
+        LibraryItem book = new LibraryItem();
+        book.id = java.util.UUID.randomUUID().toString(); book.name = "Book"; book.pages=1;
+        File pdf = new File(source, book.id+".pdf");
+        Files.write(pdf.toPath(),new byte[]{1,2,3});
+        LibraryStore.save(context,Collections.singletonList(book));
+        ReaderDocument metadata = new ReaderDocument(); metadata.addBookmark(0,"test");
+        ReaderStore.save(source,book.id,metadata);
+        File archive = new File(source,"recovery.qyb");
+        boolean[] observed = {false};
+        BackupManager.Progress unlocked = (phase,detail,bytes,total,entries,count)->{
+            if (!"export".equals(phase)) return;
+            check(!Thread.holdsLock(BackupManager.TRANSACTION_LOCK) && !Thread.holdsLock(NoteStore.class)
+                    && !Thread.holdsLock(InkStore.class) && !Thread.holdsLock(ReaderStore.class)
+                    && !Thread.holdsLock(TrashManager.class),"archive compression still blocks edits");
+            observed[0]=true;
+        };
+        BackupManager.createSnapshot(context,archive,BackupManager.NEVER_CANCEL,unlocked);
+        check(observed[0],"missing archive export callback");
+        for (String stop : Arrays.asList("install","complete")) {
+            File destination = Files.createTempDirectory("restore-crash-").toFile();
+            Context dest = new Context(destination);
+            LibraryStore.save(dest,Collections.emptyList());
+            String java = new File(System.getProperty("java.home"),"bin/java").getAbsolutePath();
+            Process child = new ProcessBuilder(java,"-cp",System.getProperty("java.class.path"),
+                    BackupReaderRoundTripTest.class.getName(),destination.getPath(),archive.getPath(),stop)
+                    .inheritIO().start();
+            check(child.waitFor()==43,"did not terminate restore process at "+stop);
+            File installed = new File(destination,book.id+".pdf");
+            check(installed.exists(),"fault did not leave installed PDF");
+            BackupManager.recoverPendingRestores(dest);
+            BackupManager.recoverPendingRestores(dest);
+            boolean committed = "complete".equals(stop);
+            check(installed.exists()==committed,"crash recovery incorrectly adjudicated "+stop);
+            check(LibraryStore.loadFresh(dest).items.size()==(committed?1:0),"unexpected recovered index");
+            check(!new File(destination,".restore").exists(),"journal cleanup incomplete");
+        }
+        observed[0]=false;
+        BackupManager.RestoreResult result = BackupManager.restore(context,archive,
+                BackupManager.ConflictPolicy.KEEP_BOTH,true,BackupManager.NEVER_CANCEL,unlocked);
+        check(observed[0],"safety copy was not captured");
+        File unrelated = new File(result.safetyCopy.getParentFile(),"manual.qyb");
+        Files.write(unrelated.toPath(),new byte[]{42});
+        check(BackupManager.safetyCopies(context).size()==1,"manual file not excluded");
+        BackupManager.SafetyCopy selected = BackupManager.safetyCopies(context).get(0);
+        File exported = new File(source,"exported-safety.qyb");
+        BackupManager.exportSafetyCopy(context,selected,new android.net.Uri(exported),
+                BackupManager.NO_PROGRESS,BackupManager.NEVER_CANCEL);
+        check(Arrays.equals(Files.readAllBytes(result.safetyCopy.toPath()),Files.readAllBytes(exported.toPath())),
+                "safety export changed data");
+        try {
+            BackupManager.deleteSafetyCopy(context,new BackupManager.SafetyCopy("../manual.qyb",1,0));
+            throw new AssertionError("invalid safety name accepted");
+        } catch(java.io.IOException expected) { }
+        try {
+            BackupManager.deleteSafetyCopy(context,new BackupManager.SafetyCopy(selected.name,selected.bytes+1,selected.modified));
+            throw new AssertionError("stale safety selection accepted");
+        } catch(java.io.IOException expected) { }
+        BackupManager.deleteSafetyCopy(context,selected);
+        check(unrelated.isFile() && pdf.isFile() && !result.safetyCopy.exists(),"unsafe safety cleanup");
+        System.out.println("PASS: unlocked backup, process death before/after commit, safety list/export/delete");
     }
     private static void folderTreeBackup()throws Exception{
         File root=Files.createTempDirectory("folder-backup-").toFile();Context context=new Context(root);

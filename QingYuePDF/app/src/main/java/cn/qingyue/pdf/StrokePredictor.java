@@ -16,7 +16,9 @@ final class StrokePredictor {
     void reset() { count = 0; next = 0; }
 
     void add(long timeMs, float x, float y) {
-        if (count > 0 && timeMs <= time(0)) { // Same timestamp: keep only the newest position.
+        if (Float.isNaN(x)||Float.isNaN(y)||Float.isInfinite(x)||Float.isInfinite(y))return;
+        if (count > 0 && timeMs < time(0)) return;
+        if (count > 0 && timeMs == time(0)) { // Same timestamp: keep only the newest position.
             int last = (next + CAPACITY - 1) % CAPACITY;
             xs[last] = x; ys[last] = y;
             return;

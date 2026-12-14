@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link #forget(String)}.</p>
  */
 public final class BackupCoordinator {
-    public enum Kind { BACKUP, RESTORE }
+    public enum Kind { BACKUP, RESTORE, SAFETY }
 
     public enum State { RUNNING, COMPLETED, FAILED, CANCELED }
 

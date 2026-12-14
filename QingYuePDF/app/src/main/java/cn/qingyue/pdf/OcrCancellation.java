@@ -20,6 +20,11 @@ public final class OcrCancellation {
         if (stopper != null) try { stopper.stop(); } catch (RuntimeException | LinkageError ignored) { }
     }
 
+    static String exportMessage(boolean canceled,boolean openedDestination,String error) {
+        return (canceled?"已取消导出":"导出失败："+error)
+                +(openedDestination?"。保存位置可能留下未完成文件，请检查后再使用。":"");
+    }
+
     public boolean isCancelled() {
         return cancelled.get() || Thread.currentThread().isInterrupted();
     }

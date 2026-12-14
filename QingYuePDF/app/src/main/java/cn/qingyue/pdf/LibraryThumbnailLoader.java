@@ -17,9 +17,7 @@ import android.util.LruCache;
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -198,8 +196,8 @@ public final class LibraryThumbnailLoader implements Closeable {
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(result);
         canvas.drawColor(AppColors.SOFT);
-        List<NoteDocument.Item> items = firstPageItems(document);
-        double[] bounds = noteBounds(document, items, reflectedContentBounds(document), width / (double) height);
+        List<NoteDocument.Item> items = document.pageItems(0);
+        double[] bounds = noteBounds(document, items, width / (double) height);
         double worldWidth = Math.max(1, bounds[2] - bounds[0]);
         double worldHeight = Math.max(1, bounds[3] - bounds[1]);
         float margin = Math.max(2, Math.min(width, height) * .035f);
@@ -223,14 +221,8 @@ public final class LibraryThumbnailLoader implements Closeable {
     }
 
     private double[] noteBounds(NoteDocument document, List<NoteDocument.Item> items,
-            double[] contentBounds, double aspect) {
+            double aspect) {
         if (!document.infinite()) return new double[]{0, 0, document.width, document.height};
-        if (validBounds(contentBounds)) {
-            double span = Math.max(1, Math.max(contentBounds[2] - contentBounds[0], contentBounds[3] - contentBounds[1]));
-            double padding = Math.max(24, span * .08);
-            return new double[]{contentBounds[0] - padding, contentBounds[1] - padding,
-                    contentBounds[2] + padding, contentBounds[3] + padding};
-        }
         if (items.isEmpty()) {
             double worldWidth = Math.max(240, 600 / Math.max(.25, document.zoom));
             double worldHeight = worldWidth / Math.max(.25, aspect);
@@ -347,42 +339,6 @@ public final class LibraryThumbnailLoader implements Closeable {
         }
     }
 
-    /** Multi-page notes expose pageItems(0); reflection keeps this source compatible with 1.7. */
-    @SuppressWarnings("unchecked")
-    private static List<NoteDocument.Item> firstPageItems(NoteDocument document) {
-        try {
-            Method method = document.getClass().getMethod("pageItems", int.class);
-            Object result = method.invoke(document, 0);
-            if (result instanceof List<?>) return (List<NoteDocument.Item>) result;
-        } catch (ReflectiveOperationException | RuntimeException ignored) { }
-        List<NoteDocument.Item> legacy = document.items();
-        return legacy == null ? Collections.emptyList() : legacy;
-    }
-
-    /** Accepts the planned double[4], float[4], or RectF contentBounds(0) API. */
-    private static double[] reflectedContentBounds(NoteDocument document) {
-        try {
-            Method method = document.getClass().getMethod("contentBounds", int.class);
-            Object result = method.invoke(document, 0);
-            if (result instanceof double[]) {
-                double[] values = (double[]) result;
-                if (values.length >= 4) return new double[]{values[0], values[1], values[2], values[3]};
-            } else if (result instanceof float[]) {
-                float[] values = (float[]) result;
-                if (values.length >= 4) return new double[]{values[0], values[1], values[2], values[3]};
-            } else if (result instanceof RectF) {
-                RectF values = (RectF) result;
-                return new double[]{values.left, values.top, values.right, values.bottom};
-            }
-        } catch (ReflectiveOperationException | RuntimeException ignored) { }
-        return null;
-    }
-
-    private static boolean validBounds(double[] values) {
-        if (values == null || values.length < 4 || !(values[2] > values[0]) || !(values[3] > values[1])) return false;
-        for (int index = 0; index < 4; index++) if (Double.isNaN(values[index]) || Double.isInfinite(values[index])) return false;
-        return true;
-    }
 
     private static Bitmap decodeSampled(File file, int wantedWidth, int wantedHeight) {
         if (!file.isFile()) return null;

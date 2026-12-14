@@ -19,13 +19,14 @@ public final class EpubConversionCoordinator {
     interface Destination { OutputStream open() throws IOException; }
     public static final class Snapshot {
         public final String id; public final Kind kind; public final State state; public final long revision;
-        public final int completed,total,pageIndex; public final String stage; public final boolean cancelRequested;
+        public final int completed,total,pageIndex,percent; public final String stage; public final boolean cancelRequested;
         public final File epub; public final PdfEpubExporter.Report report; public final Throwable error;
         Snapshot(String id,Kind kind,State state,long revision,int completed,int total,int pageIndex,
-                 String stage,boolean cancelRequested,File epub,PdfEpubExporter.Report report,Throwable error){
+                 String stage,boolean cancelRequested,File epub,PdfEpubExporter.Report report,Throwable error,int percent){
             this.id=id;this.kind=kind;this.state=state;this.revision=revision;this.completed=completed;
             this.total=total;this.pageIndex=pageIndex;this.stage=stage;this.cancelRequested=cancelRequested;
             this.epub=epub;this.report=report;this.error=error;
+            this.percent=state==State.COMPLETED?100:Math.max(0,Math.min(99,percent));
         }
         public boolean terminal(){return state!=State.RUNNING;}
     }
@@ -37,7 +38,8 @@ public final class EpubConversionCoordinator {
         private final Context app; private volatile OcrCancellation cancellation=new OcrCancellation();
         private final CopyOnWriteArrayList<WeakReference<Listener>> listeners=new CopyOnWriteArrayList<>();
         private volatile Snapshot snapshot; private long revision; private String sourceHash="",outputHash="",savedUri="";
-        private long outputBytes; private int saveLeases,attemptsQueued;
+        private long outputBytes; private int saveLeases,attemptsQueued,percent;
+        private final ProgressGate progressGate=new ProgressGate();
         private Session(Context context,String id,String documentId,String title,String author,int from,int to,
                 Kind kind,boolean coverFirstPage,boolean deskew,List<EpubBook.Heading> overrides,String libraryHash){
             this.app=context.getApplicationContext();this.id=id;this.documentId=documentId;this.title=title;
@@ -82,23 +84,28 @@ public final class EpubConversionCoordinator {
             try{persist();}catch(IllegalStateException bad){value=next(State.FAILED,value.completed,value.total,
                     value.pageIndex,"任务记录写入失败",false,null,null,bad);}}
             publish(value);return true;}
-        public boolean resume(){synchronized(lock){if(find(id)!=this||(snapshot.state!=State.INTERRUPTED&&snapshot.state!=State.FAILED
+        public boolean resume(){synchronized(EpubConversionCoordinator.class){
+            // Keep the same class -> session lock order as forget() and start().
+            if(hasRunningSession())return false;
+            synchronized(lock){if(find(id)!=this||(snapshot.state!=State.INTERRUPTED&&snapshot.state!=State.FAILED
                 &&snapshot.state!=State.CANCELED))return false;
-            cancellation=new OcrCancellation();Snapshot value=next(State.RUNNING,0,to-from,-1,"准备恢复",false,null,null,null);
+            percent=0;progressGate.reset();cancellation=new OcrCancellation();Snapshot value=next(State.RUNNING,0,to-from,-1,"准备恢复",false,null,null,null);
             try{persist();}catch(IllegalStateException bad){next(State.FAILED,0,to-from,-1,
                     "任务记录写入失败",false,null,null,bad);return false;}
-            publish(value);OcrCancellation token=cancellation;attemptsQueued++;WORKER.execute(()->run(token));return true;}}
+            publish(value);OcrCancellation token=cancellation;attemptsQueued++;WORKER.execute(()->run(token));return true;}}}
         public boolean markSaved(String uri){synchronized(lock){
             if(find(id)!=this)return false;
             String previous=savedUri;savedUri=uri==null?"":uri;
             try{persist();return true;}catch(IllegalStateException bad){savedUri=previous;return false;}}}
         private Snapshot next(State state,int done,int total,int page,String stage,boolean cancel,File epub,
                               PdfEpubExporter.Report report,Throwable error){
-            Snapshot value=new Snapshot(id,kind,state,++revision,done,total,page,stage,cancel,epub,report,error);
+            Snapshot value=new Snapshot(id,kind,state,++revision,done,total,page,stage,cancel,epub,report,error,percent);
             snapshot=value;return value;
         }
         private void progress(OcrCancellation token,int done,int total,int page,String stage){Snapshot value;
             synchronized(lock){if(cancellation!=token||snapshot.terminal()||snapshot.cancelRequested)return;
+                percent=Math.max(percent,stagePercent(done,total,stage));
+                if(!progressGate.accept(percent,System.nanoTime()))return;
                 value=next(State.RUNNING,Math.max(0,done),Math.max(1,total),page,
                         stage==null?"正在转换":stage,false,null,null,null);
                 try{persist();}catch(IllegalStateException bad){token.cancel();value=next(State.FAILED,value.completed,
@@ -109,7 +116,7 @@ public final class EpubConversionCoordinator {
                 if(state==State.COMPLETED&&token.isCancelled()){state=State.CANCELED;epub=null;report=null;}
                 Snapshot candidate=new Snapshot(id,kind,state,++revision,snapshot.completed,snapshot.total,snapshot.pageIndex,
                         state==State.COMPLETED?"转换完成":state==State.CANCELED?"已取消":"转换失败",
-                        snapshot.cancelRequested,epub,report,error);
+                        snapshot.cancelRequested,epub,report,error,percent);
                 try{persist(candidate);snapshot=candidate;value=candidate;}
                 catch(IllegalStateException bad){value=next(state,candidate.completed,candidate.total,
                         candidate.pageIndex,state==State.COMPLETED?"转换完成；记录未写入，请立即保存":"任务记录写入失败",
@@ -139,6 +146,7 @@ public final class EpubConversionCoordinator {
                         (done,total,page,stage)->progress(token,done,total,page,stage),null);
                 token.throwIfCancelled();
                 if(!output.isFile()||output.length()==0)throw new IOException("转换未生成有效电子书");
+                progress(token,to-from,to-from,to-1,"校验电子书");
                 outputBytes=output.length();outputHash=hash(output,token);
                 finish(token,State.COMPLETED,output,report,null);success=snapshot.state==State.COMPLETED;
             }catch(Throwable failure){finish(token,token.isCancelled()?State.CANCELED:State.FAILED,null,null,failure);}
@@ -176,6 +184,35 @@ public final class EpubConversionCoordinator {
         t.setPriority(Thread.NORM_PRIORITY-1);return t;});
     private static final ConcurrentHashMap<String,Session> SESSIONS=new ConcurrentHashMap<>();
     private static Context APP; private EpubConversionCoordinator(){}
+    // One fast page emits several events. Persist a new percentage immediately,
+    // or the latest page after a second. Cancel, interrupt and finish bypass this gate.
+    static final class ProgressGate {
+        private int last=-1;
+        private long lastTime;
+        void reset(){last=-1;}
+        boolean accept(int percent,long now){
+            if(last==percent&&now-lastTime<1_000_000_000L)return false;
+            last=percent;lastTime=now;return true;
+        }
+    }
+    private static boolean hasRunningSession(){
+        for(Session session:SESSIONS.values())if(session.snapshot.state==State.RUNNING)return true;
+        return false;
+    }
+    // The parser and OCR each count from page 1. Keep those counters independent
+    // of the weighted progress bar. Only a verified COMPLETED snapshot gets 100.
+    static int stagePercent(int done,int total,String stage){
+        long pages=Math.max(1,total),n=Math.max(0,Math.min(done,total));
+        if("解析文字层".equals(stage))return (int)(n*20/pages);
+        if("制作封面".equals(stage))return 91;
+        if("整理章节与段落".equals(stage))return 93;
+        if("打包 EPUB".equals(stage))return 96;
+        if("校验电子书".equals(stage))return 99;
+        return 20+(int)(n*70/pages);
+    }
+    static String restoredSessionId(boolean restoring,String saved,String launched){
+        return restoring?saved:launched;
+    }
     private static File root(Context app){return new File(app.getFilesDir(),"epub-jobs");}
     private static File jobDir(Context app,String id){if(!LibraryItem.isUuid(id))throw new IllegalArgumentException("非法任务编号");
         try{File files=app.getFilesDir().getCanonicalFile(),jobs=root(app).getCanonicalFile();
@@ -199,7 +236,7 @@ public final class EpubConversionCoordinator {
         if(app==null||!LibraryItem.isUuid(documentId)||title==null||title.trim().isEmpty()||title.length()>512
                 ||author!=null&&author.length()>512||from<0||to<=from||to-from>2000||kind==null)
             throw new IllegalArgumentException("转换参数无效");
-        initialize(app);for(Session s:SESSIONS.values())if(s.snapshot.state==State.RUNNING)
+        initialize(app);if(hasRunningSession())
             throw new IllegalStateException("已有电子书转换任务正在运行");
         if(SESSIONS.size()>=12)throw new IllegalStateException("导出中心最多保留 12 个任务，请清理旧任务");
         LibraryItem item=null;for(LibraryItem candidate:LibraryStore.load(app).items)
@@ -269,7 +306,7 @@ public final class EpubConversionCoordinator {
         if(s.overrides!=null)for(int i=0;i<s.overrides.size();i++){EpubBook.Heading h=s.overrides.get(i);
             p.setProperty("h"+i+"title",h.title);p.setProperty("h"+i+"page",String.valueOf(h.sourcePage));
             p.setProperty("h"+i+"anchor",h.anchorText==null?"":h.anchorText);}
-        p.setProperty("state",v.state.name());p.setProperty("done",String.valueOf(v.completed));
+        p.setProperty("percent",String.valueOf(v.percent));p.setProperty("state",v.state.name());p.setProperty("done",String.valueOf(v.completed));
         p.setProperty("total",String.valueOf(v.total));p.setProperty("page",String.valueOf(v.pageIndex));
         p.setProperty("stage",v.stage);p.setProperty("error",v.error==null?"":String.valueOf(v.error.getMessage()));
         if(v.report!=null){PdfEpubExporter.Report r=v.report;for(String[] pair:new String[][]{{"pages",String.valueOf(r.pages)},
@@ -322,6 +359,7 @@ public final class EpubConversionCoordinator {
                     num(p,"blankPages"),num(p,"lowConfidencePages"),chapters,warnings);
         }else if(state==State.COMPLETED){state=State.INTERRUPTED;stage="结果文件不存在，请继续重建";}
         if(state==State.RUNNING){state=State.INTERRUPTED;stage="上次转换中断，验证快照后可继续";}
+        s.percent=Math.max(0,Math.min(99,num(p,"percent")));
         String error=p.getProperty("error","");s.snapshot=s.next(state,num(p,"done"),num(p,"total"),num(p,"page"),
                 stage,false,state==State.COMPLETED?output:null,report,error.isEmpty()?null:new IOException(error));
         return s;

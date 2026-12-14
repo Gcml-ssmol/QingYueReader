@@ -97,10 +97,17 @@ public final class BackupArchive {
         private final String path, kind, ownerId;
         private final long expectedSize;
         private final StreamOpener opener;
+        final File backingFile;
 
         public EntrySource(String path, String kind, String ownerId, long expectedSize,
                            StreamOpener opener) {
+            this(path, kind, ownerId, expectedSize, opener, null);
+        }
+
+        private EntrySource(String path, String kind, String ownerId, long expectedSize,
+                            StreamOpener opener, File backingFile) {
             if (opener == null) throw new NullPointerException("opener");
+            this.backingFile = backingFile;
             this.path = path;
             this.kind = kind;
             this.ownerId = ownerId == null ? "" : ownerId;
@@ -117,7 +124,7 @@ public final class BackupArchive {
                     if (!file.isFile()) throw new FileNotFoundException(file.toString());
                     return new BufferedInputStream(new FileInputStream(file));
                 }
-            });
+            }, file);
         }
 
         public static EntrySource fromBytes(String path, String kind, String ownerId,

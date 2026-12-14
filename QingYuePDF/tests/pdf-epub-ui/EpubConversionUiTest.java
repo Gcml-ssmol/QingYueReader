@@ -15,8 +15,37 @@ public final class EpubConversionUiTest {
         File root=Files.createTempDirectory("epub-ui-test").toFile();Context app=new Context(root);
         LibraryItem item=new LibraryItem();item.id=ID;LibraryStore.ITEMS.add(item);
         try(FileOutputStream out=new FileOutputStream(new File(app.getFilesDir(),ID+".pdf"))){out.write(new byte[]{1,2,3});}
-        testReplayAndBinding(app);testCancellation(app);testFailure(app);testInterruptResume(app);testRestart(app,root);
+        testProgress();testReplayAndBinding(app);testCancellation(app);testFailure(app);testInterruptResume(app);testRestart(app,root);
         System.out.println("EpubConversionUiTest: "+checks+" checks passed");
+    }
+    private static void testProgress(){
+        int events=0,persisted=0;
+        EpubConversionCoordinator.ProgressGate gate=new EpubConversionCoordinator.ProgressGate();
+        for(int page=1;page<=2000;page++){
+            int pct=EpubConversionCoordinator.stagePercent(page,2000,"解析文字层");
+            if(gate.accept(pct,++events*1_000_000L))persisted++;
+        }
+        for(int page=1;page<=2000;page++){
+            int pct=EpubConversionCoordinator.stagePercent(page-1,2000,"读取文字层");
+            if(gate.accept(pct,++events*1_000_000L))persisted++;
+            pct=EpubConversionCoordinator.stagePercent(page,2000,"提取完成");
+            if(gate.accept(pct,++events*1_000_000L))persisted++;
+        }
+        check(events==6000&&persisted==91,"redundant per-page progress writes");
+        check(gate.accept(90,events*1_000_000L+1_000_000_000L),"long OCR step updates same-percent count");
+        gate.reset();check(gate.accept(90,0),"retry publishes first update");
+        System.out.println("2000 pages, 1 ms simulated between progress callbacks: "+events+" -> "+persisted+" progress checkpoints");
+        check("B".equals(EpubConversionCoordinator.restoredSessionId(true,"B","A")),"rotation returned to launched book");
+        check("A".equals(EpubConversionCoordinator.restoredSessionId(false,null,"A")),"fresh launch lost intent book");
+        check(EpubConversionCoordinator.restoredSessionId(true,null,"A")==null,"removed book resurrected");
+        int last=0;
+        for(String stage:new String[]{"解析文字层","读取文字层","制作封面","整理章节与段落","打包 EPUB","校验电子书"}){
+            for(int i=0;i<=5;i++){
+                int pct=EpubConversionCoordinator.stagePercent(i,5,stage);
+                check(pct>=last&&pct<100,"bar regressed or completed early at "+stage);
+                last=pct;
+            }
+        }
     }
     private static void testReplayAndBinding(Context app)throws Exception{
         PdfEpubExporter.entered=new CountDownLatch(1);PdfEpubExporter.release=new CountDownLatch(1);PdfEpubExporter.fail=false;
@@ -26,7 +55,7 @@ public final class EpubConversionUiTest {
         job.attach(old);check(first.await(3,TimeUnit.SECONDS),"initial attach replayed");job.detach(old);
         CountDownLatch finish=new CountDownLatch(1);EpubConversionCoordinator.Listener rotated=(s,v)->{if(v.terminal())finish.countDown();};
         job.attach(rotated);PdfEpubExporter.release.countDown();check(finish.await(3,TimeUnit.SECONDS),"rotated listener completes");
-        check(EpubConversionCoordinator.find(job.id())==job,"session retained by ID");
+        check(EpubConversionCoordinator.find(job.id())==job&&job.snapshot().percent==100,"verified job retained at 100%");
         check(EpubConversionCoordinator.canSave(job.id(),job.snapshot()),"matching full result eligible for SAF");
         check(!EpubConversionCoordinator.canSave("other",job.snapshot()),"other picker ID rejected");
         check(job.snapshot().epub.isFile()&&job.snapshot().epub.length()==3,"private result retained");
@@ -59,6 +88,10 @@ public final class EpubConversionUiTest {
         PdfEpubExporter.entered=new CountDownLatch(1);PdfEpubExporter.release=new CountDownLatch(1);
         EpubConversionCoordinator.Session job=EpubConversionCoordinator.start(app,ID,"书","",0,3,EpubConversionCoordinator.Kind.SAMPLE,false);
         check(PdfEpubExporter.entered.await(3,TimeUnit.SECONDS),"sample entered");
+        check(job.snapshot().percent>0&&job.snapshot().percent<100,"active phase should reserve headroom");
+        for(EpubConversionCoordinator.Session prior:EpubConversionCoordinator.sessions())
+            if(prior.snapshot().state==EpubConversionCoordinator.State.CANCELED)
+                check(!prior.resume()&&prior.snapshot().state==EpubConversionCoordinator.State.CANCELED,"second active retry admitted");
         check(job.cancel(),"cancel accepted");
         awaitState(job,EpubConversionCoordinator.State.CANCELED);
         check(!EpubConversionCoordinator.canSave(job.id(),job.snapshot()),"sample/canceled result cannot be saved");
@@ -105,7 +138,7 @@ public final class EpubConversionUiTest {
         check(!retired.exists(),"next startup finishes interrupted task cleanup");
         EpubConversionCoordinator.Session restored=EpubConversionCoordinator.find(id);
         check(restored!=null&&restored!=job,"record restored from disk");
-        check(restored.snapshot().state==EpubConversionCoordinator.State.COMPLETED,"completed state survives restart");
+        check(restored.snapshot().state==EpubConversionCoordinator.State.COMPLETED&&restored.snapshot().percent==100,"completed state survives restart");
         check(restored.snapshot().report.chapterPreviews.size()==1,"report preview survives restart");
         check(restored.snapshot().report.warnings.size()==2501,"all warning rows survive restart");
         PdfEpubExporter.warningCount=1;

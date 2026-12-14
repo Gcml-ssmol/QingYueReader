@@ -38,6 +38,8 @@ final class LiveInk {
     double originY() { return originY; }
     double lastX() { return points[count * 2 - 2]; }
     double lastY() { return points[count * 2 - 1]; }
+    double tailStartX() { return points[Math.max(0,count-2)*2]; }
+    double tailStartY() { return points[Math.max(0,count-2)*2+1]; }
     float lastFactor() { return variable ? factors[count - 1] : 1; }
     /** Shading may deepen or lighten while a pencil stroke is written. */
     void setColor(int value) { color = value; }

@@ -27,6 +27,7 @@ public final class ReaderNavigationDialog extends Dialog {
         super(owner,theme(owner));requestWindowFeature(Window.FEATURE_NO_TITLE);this.owner=owner;this.pdf=pdf;this.directory=directory;this.docId=docId;this.pageCount=pageCount;this.currentPage=currentPage;this.document=document==null?new ReaderDocument():document.copy();this.selection=selection;this.metadataChanged=changed;refreshRows();
     }
     public static ReaderNavigationDialog show(Activity owner,File pdf,File directory,String docId,int pageCount,int currentPage,ReaderDocument document,Selection selection,MetadataChanged changed){
+        if(changed==null)throw new IllegalArgumentException("A revision-aware metadata handler is required");
         CrashDiagnostics.markStage("导航创建");ReaderNavigationDialog dialog=new ReaderNavigationDialog(owner,pdf,directory,docId,pageCount,currentPage,document,selection,changed);
         try{dialog.show();return dialog;}catch(RuntimeException|LinkageError problem){dialog.dismiss();throw problem;}
     }
@@ -66,7 +67,7 @@ public final class ReaderNavigationDialog extends Dialog {
     void showPages(){showSection(PAGES);}
     void setPageInsertion(Selection callback){insertion=callback;if(insertPage!=null)insertPage.setVisibility(section==PAGES&&insertion!=null?View.VISIBLE:View.GONE);if(adapter!=null)adapter.notifyDataSetChanged();}
     private void requestInsertion(int page){if(closed||insertion==null)return;Selection callback=insertion;dismiss();callback.selected(page);}
-    private void saveMetadata(){ReaderDocument snapshot=document.copy();refreshRows();updateEmpty();if(metadataChanged!=null){metadataChanged.changed(snapshot);return;}worker.execute(()->{try{ReaderStore.save(directory,docId,snapshot);}catch(IOException problem){main.post(()->{if(!closed)Toast.makeText(owner,"书签保存失败，请检查存储空间",Toast.LENGTH_LONG).show();});}});}
+    private void saveMetadata(){refreshRows();updateEmpty();metadataChanged.changed(document.copy());}
     private int count(){if(section==PAGES)return pageCount;if(section==OUTLINE)return navigation==null?0:navigation.outline.size();if(section==BOOKMARKS)return bookmarkRows.size();return annotationRows.size();}
     private int pageAt(int position){if(position<0||position>=count())return -1;if(section==PAGES)return position;if(section==OUTLINE)return navigation.outline.get(position).page;if(section==BOOKMARKS)return bookmarkRows.get(position).page;return annotationRows.get(position).page;}
     private void activate(int position){if(position<0||position>=count())return;activatePage(pageAt(position));}

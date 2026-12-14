@@ -100,6 +100,7 @@ $testCases = @(
     [pscustomobject]@{ Name = 'PalmGuardTest'; Class = 'cn.qingyue.pdf.PalmGuardTest' },
     [pscustomobject]@{ Name = 'HorizontalPagingTest'; Class = 'cn.qingyue.pdf.HorizontalPagingTest' },
     [pscustomobject]@{ Name = 'SearchTextTest'; Class = 'cn.qingyue.pdf.SearchTextTest' },
+    [pscustomobject]@{ Name = 'StudyLayoutTest'; Class = 'cn.qingyue.pdf.StudyLayoutTest' },
     [pscustomobject]@{ Name = 'NoteDocumentTest'; Class = 'cn.qingyue.pdf.NoteDocumentTest' }
 )
 
@@ -115,6 +116,8 @@ $productionFiles = @(
     'PalmGuard.java',
     'HorizontalPaging.java',
     'SearchText.java',
+    'ToolbarOrder.java',
+    'StudyLayout.java',
     'NoteDocument.java'
 ) | ForEach-Object { Join-Path $sourceRoot $_ }
 $testFiles = @($testCases | ForEach-Object { Join-Path $testsRoot ($_.Name + '.java') })

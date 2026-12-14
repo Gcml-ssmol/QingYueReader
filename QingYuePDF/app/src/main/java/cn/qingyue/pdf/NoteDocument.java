@@ -27,7 +27,14 @@ public final class NoteDocument {
     public double centerX,centerY,zoom=1;
     public boolean viewportSaved;
     private List<Item> items=new ArrayList<>();
-    private final ArrayDeque<List<Item>> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
+    // Stable page tokens survive reordering. The limit is shared across all 500 pages.
+    private static final int MAX_HISTORY = 30;
+    private final ArrayDeque<Edit> undo=new ArrayDeque<>(), redo=new ArrayDeque<>();
+    private static final class Edit {
+        final String token;
+        final List<Item> items;
+        Edit(String token,List<Item> items){this.token=token;this.items=items;}
+    }
     private long nextId=1;
     // Process-local save identity; wire format v3 remains unchanged.
     private Object saveSession=new Object();
@@ -38,6 +45,7 @@ public final class NoteDocument {
     private static final class Page {
         final String token;
         List<Item> items; double x,y,zoom; boolean saved;
+        long contentRevision;
         Page(List<Item> items,double x,double y,double zoom,boolean saved){this(UUID.randomUUID().toString(),items,x,y,zoom,saved);}
         Page(String token,List<Item> items,double x,double y,double zoom,boolean saved){this.token=token;this.items=items;this.x=x;this.y=y;this.zoom=zoom;this.saved=saved;}
     }
@@ -118,6 +126,8 @@ public final class NoteDocument {
     public int currentPage(){return currentPage;}
     /** Process-local page identity. A disk reload gives each page a new token. */
     public String pageToken(int index){return pages.get(index).token;}
+    long pageRevision(int index){return pages.get(index).contentRevision;}
+    boolean canAddPage(){return pages.size()<MAX_PAGES;}
     /** Returns -1 if the captured page was deleted or belongs to another load. */
     public int pageIndex(String token){if(token==null)return -1;for(int i=0;i<pages.size();i++)if(pages.get(i).token.equals(token))return i;return -1;}
     public List<Item> pageItems(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();return Collections.unmodifiableList(index==currentPage?items:pages.get(index).items);}
@@ -126,7 +136,7 @@ public final class NoteDocument {
     double pageCenterX(int index) { Page p=pages.get(index); return p.saved ? p.x : width/2; }
     double pageCenterY(int index) { Page p=pages.get(index); return p.saved ? p.y : height/2; }
     private void storePage(){Page p=pages.get(currentPage);p.items=items;p.x=centerX;p.y=centerY;p.zoom=zoom;p.saved=viewportSaved;}
-    public void selectPage(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();if(index==currentPage)return;storePage();currentPage=index;Page p=pages.get(index);items=p.items;centerX=p.x;centerY=p.y;zoom=p.zoom;viewportSaved=p.saved;undo.clear();redo.clear();touch();}
+    public void selectPage(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();if(index==currentPage)return;storePage();currentPage=index;Page p=pages.get(index);items=p.items;centerX=p.x;centerY=p.y;zoom=p.zoom;viewportSaved=p.saved;touch();}
     Object saveSession(){return saveSession;}
     public long revision(){return revision;}
     private void touch(){if(revision==Long.MAX_VALUE){saveSession=new Object();revision=0;}else revision++;}
@@ -152,13 +162,15 @@ public final class NoteDocument {
     /** Deletes the active page, keeping at least one sheet in the note. */
     public int deletePage(){
         if(pages.size()==1)throw new IllegalStateException("至少保留一页纸张");
-        pages.remove(currentPage);currentPage=Math.min(currentPage,pages.size()-1);touch();
+        String removed = pages.remove(currentPage).token;
+        discard(undo, removed); discard(redo, removed);
+        currentPage=Math.min(currentPage,pages.size()-1);touch();
         Page page=pages.get(currentPage);items=page.items;centerX=page.x;centerY=page.y;zoom=page.zoom;viewportSaved=page.saved;
-        undo.clear();redo.clear();return currentPage;
+        return currentPage;
     }
     /** Inserts an empty page before index (0..pageCount), selecting the new page. */
     public int insertPage(int index){if(index<0||index>pages.size())throw new IndexOutOfBoundsException();if(pages.size()>=MAX_PAGES)throw new IllegalStateException("页数已达上限");storePage();pages.add(index,new Page(new ArrayList<>(),width/2,height/2,1,false));if(currentPage>=index)currentPage++;selectPage(index);touch();return currentPage;}
-    public void movePage(int from,int to){if(from<0||to<0||from>=pages.size()||to>=pages.size())throw new IndexOutOfBoundsException();if(from==to)return;storePage();Page active=pages.get(currentPage);Page moved=pages.remove(from);pages.add(to,moved);currentPage=pages.indexOf(active);undo.clear();redo.clear();touch();}
+    public void movePage(int from,int to){if(from<0||to<0||from>=pages.size()||to>=pages.size())throw new IndexOutOfBoundsException();if(from==to)return;storePage();Page active=pages.get(currentPage);Page moved=pages.remove(from);pages.add(to,moved);currentPage=pages.indexOf(active);touch();}
     public long newId(){if(nextId==Long.MAX_VALUE)throw new IllegalStateException("笔记项目已达上限");return nextId++;}
     public Item find(long id){for(Item item:items)if(item.id==id)return item;return null;}
     public void add(Item item){List<Item> next=new ArrayList<>(items);next.add(item);commit(next);}
@@ -269,12 +281,58 @@ public final class NoteDocument {
         double u=den==0?0:Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/den));
         double ex=x-ax-u*dx,ey=y-ay-u*dy;return ex*ex+ey*ey;
     }
-    private void commit(List<Item> next){validateItems(next);undo.addLast(items);if(undo.size()>30)undo.removeFirst();items=next;redo.clear();touch();}
-    public boolean canUndo(){return !undo.isEmpty();}
-    public boolean canRedo(){return !redo.isEmpty();}
-    public boolean undo(){if(undo.isEmpty())return false;redo.addLast(items);items=undo.removeLast();touch();return true;}
-    public boolean redo(){if(redo.isEmpty())return false;undo.addLast(items);items=redo.removeLast();touch();return true;}
-    public NoteDocument copy(){storePage();NoteDocument d=new NoteDocument(template,size);d.pages.clear();for(Page p:pages)d.pages.add(new Page(p.token,new ArrayList<>(p.items),p.x,p.y,p.zoom,p.saved));d.currentPage=currentPage;d.items=d.pages.get(currentPage).items;d.nextId=nextId;d.centerX=centerX;d.centerY=centerY;d.zoom=zoom;d.viewportSaved=viewportSaved;d.saveSession=saveSession;d.revision=revision;return d;}
+    private static void discard(ArrayDeque<Edit> history,String token){
+        for(Iterator<Edit> it=history.iterator();it.hasNext();)if(it.next().token.equals(token))it.remove();
+    }
+    private void replaceContent(List<Item> next){
+        items=next;
+        Page page=pages.get(currentPage);
+        page.items=next;
+        page.contentRevision++;
+        touch();
+    }
+    private void commit(List<Item> next){
+        validateItems(next);
+        String token=pageToken(currentPage);
+        discard(redo,token);
+        undo.addLast(new Edit(token,items));
+        if(undo.size()>MAX_HISTORY)undo.removeFirst();
+        replaceContent(next);
+    }
+    private boolean history(ArrayDeque<Edit> from,ArrayDeque<Edit> to){
+        String token=pageToken(currentPage);
+        for(Iterator<Edit> it=from.descendingIterator();it.hasNext();){
+            Edit edit=it.next();
+            if(!edit.token.equals(token))continue;
+            if(to!=null){
+                it.remove();
+                to.addLast(new Edit(token,items));
+                if(to.size()>MAX_HISTORY)to.removeFirst();
+                replaceContent(edit.items);
+            }
+            return true;
+        }
+        return false;
+    }
+    public boolean canUndo(){return history(undo,null);}
+    public boolean canRedo(){return history(redo,null);}
+    public boolean undo(){return history(undo,redo);}
+    public boolean redo(){return history(redo,undo);}
+    public NoteDocument copy(){
+        storePage();
+        NoteDocument d=new NoteDocument(template,size);
+        d.pages.clear();
+        for(Page p:pages){
+            // Content changes always replace the list. Saving only needs a new viewport per page.
+            Page copy=new Page(p.token,p.items,p.x,p.y,p.zoom,p.saved);
+            copy.contentRevision=p.contentRevision;
+            d.pages.add(copy);
+        }
+        d.currentPage=currentPage;d.items=d.pages.get(currentPage).items;d.nextId=nextId;
+        d.centerX=centerX;d.centerY=centerY;d.zoom=zoom;d.viewportSaved=viewportSaved;
+        d.saveSession=saveSession;d.revision=revision;
+        return d;
+    }
     private static void validateItems(List<Item> items){
         if(items.size()>MAX_ITEMS)throw new IllegalArgumentException("这份笔记的图形过多，请新建一份笔记");
         int count=0;Set<Long> ids=new HashSet<>();
@@ -303,11 +361,17 @@ public final class NoteDocument {
     void restoreInk(Map<Long,Item> rich){
         storePage();
         for(Page page:pages){
+            ArrayList<Item> restored=null;
             for(int i=0;i<page.items.size();i++){
                 Item item=rich.get(page.items.get(i).id);
-                if(item!=null)page.items.set(i,item);
+                if(item!=null){
+                    if(restored==null)restored=new ArrayList<>(page.items);
+                    restored.set(i,item);
+                }
             }
+            if(restored!=null)page.items=restored;
         }
+        items=pages.get(currentPage).items;
     }
     public static NoteDocument read(InputStream stream)throws IOException{
         try{DataInputStream in=new DataInputStream(new BufferedInputStream(stream));if(in.readInt()!=MAGIC)throw new IOException("不支持的笔记版本");int version=in.readInt();if(version<1||version>VERSION)throw new IOException("不支持的笔记版本");NoteDocument d=create(in.readUTF(),in.readUTF());d.readFromPreviewV4=version==4;int pageCount=version>=3?in.readInt():1,active=version>=3?in.readInt():0;if(pageCount<1||pageCount>MAX_PAGES||active<0||active>=pageCount)throw new IOException("笔记页数无效");d.pages.clear();Set<Long> allIds=new HashSet<>();

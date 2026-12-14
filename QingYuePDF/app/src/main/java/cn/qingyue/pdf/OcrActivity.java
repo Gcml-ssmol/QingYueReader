@@ -1,6 +1,8 @@
 package cn.qingyue.pdf;
 
 import android.content.ClipData;
+import android.content.Context;
+import java.lang.ref.WeakReference;
 import android.app.AlertDialog;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -45,7 +47,9 @@ public final class OcrActivity extends ThemedActivity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final LinkedHashMap<Integer,PageResult> results=new LinkedHashMap<>();
     private final LinkedHashMap<Integer,EditText> editors=new LinkedHashMap<>();
-    private OcrCancellation cancellation,previewCancellation; private ExportSnapshot pendingExport; private String recognizedSourceHash;
+    private static final ExecutorService JOBS=Executors.newSingleThreadExecutor();
+    private Job job;
+    private OcrCancellation previewCancellation; private ExportSnapshot pendingExport; private String recognizedSourceHash;
     private volatile int generation; private volatile boolean destroyed; private boolean running;
     private LibraryItem item; private File pdf;
     private TextView status; private EditText fromInput,toInput;
@@ -64,9 +68,9 @@ public final class OcrActivity extends ThemedActivity {
     }
     private static final class Retained {
         final LinkedHashMap<Integer,PageResult> pages; final LinkedHashMap<Integer,String> edits;
-        final ExportSnapshot pending; final String from,to,sourceHash; final int language,layout;
-        Retained(LinkedHashMap<Integer,PageResult> pages,LinkedHashMap<Integer,String> edits,ExportSnapshot pending,String from,String to,String sourceHash,int language,int layout) {
-            this.pages=pages;this.edits=edits;this.pending=pending;this.from=from;this.to=to;this.sourceHash=sourceHash;this.language=language;this.layout=layout;
+        final Job job; final ExportSnapshot pending; final String from,to,sourceHash; final int language,layout;
+        Retained(LinkedHashMap<Integer,PageResult> pages,LinkedHashMap<Integer,String> edits,ExportSnapshot pending,String from,String to,String sourceHash,int language,int layout,Job job) {
+            this.job=job;this.pages=pages;this.edits=edits;this.pending=pending;this.from=from;this.to=to;this.sourceHash=sourceHash;this.language=language;this.layout=layout;
         }
     }
     @Override protected void onCreate(Bundle state) {
@@ -85,7 +89,10 @@ public final class OcrActivity extends ThemedActivity {
             fromInput.setText(previous.from);toInput.setText(previous.to);language.setSelection(previous.language);layout.setSelection(previous.layout);
             results.putAll(previous.pages);pendingExport=previous.pending;recognizedSourceHash=previous.sourceHash;renderResults(previous.edits);
             status.setText(pendingExport==null?"已恢复识别文字":"已恢复导出任务，请选择保存位置");
-        }else if(state!=null&&state.getBoolean("pendingExport"))
+            if(previous.job!=null)bindJob(previous.job);
+        }else if(state!=null&&state.getBoolean("writingExport"))
+            status.setText("上次导出中断，保存位置可能留下未完成文件。请核对后重新导出。");
+        else if(state!=null&&state.getBoolean("pendingExport"))
             status.setText("导出任务已中断；请重新识别后再导出");
         else loadSavedPage(page);
         updateButtons();
@@ -237,38 +244,110 @@ public final class OcrActivity extends ThemedActivity {
             to=Integer.parseInt(toInput.getText().toString().trim())-1;}
         catch(NumberFormatException bad){status.setText("请输入有效起止页码");return;}
         if(from<0||to<from||to>=item.pages||to-from+1>MAX_BATCH){status.setText("页范围无效；每次最多 "+MAX_BATCH+" 页");return;}
-        cancelWork(); final int task=++generation,start=from,end=to;
+        if(running)return;final int start=from,end=to;
         final OcrEngine.Language selectedLanguage=OcrEngine.Language.values()[language.getSelectedItemPosition()];
         final OcrEngine.Layout selectedLayout=OcrEngine.Layout.values()[layout.getSelectedItemPosition()];
-        final File source=pdf;final OcrCancellation token=new OcrCancellation();
-        cancellation=token;running=true;results.clear();editors.clear();resultList.removeAllViews();pendingExport=null;recognizedSourceHash=null;
-        updateButtons();status.setText("正在准备离线识别…");
-        worker.execute(()->{
-            LinkedHashMap<Integer,PageResult> completed=new LinkedHashMap<>();
-            try {
-                String sourceHash=sourceHash(source,token);
-                for(int index=start;index<=end;index++) {
-                    token.throwIfCancelled();final int current=index;Bitmap bitmap=null;
-                    try {
-                        bitmap=OcrImageLoader.renderPdfPage(source,current,token).bitmap;
-                        OcrEngine.Result found=OcrEngine.recognize(getApplicationContext(),bitmap,current,selectedLanguage,selectedLayout,token,
-                            (percent,stage)->main.post(()->{if(valid(task)){status.setText("第 "+(current-start+1)+"/"+(end-start+1)+" 页 · "+stage+" "+percent+"%");progressBar.setProgress((current-start)*100/(end-start+1)+percent/(end-start+1));}}));
-                        OcrHocr.Page boxes=OcrHocr.parse(found.hocr);
-                        completed.put(current,new PageResult(boxes,found.text,found.confidence));
-                    } finally {if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();}
-                }
-                if(!sourceHash.equals(sourceHash(source,token)))throw new IOException("PDF 原文在识别期间发生变化，请重新打开");
-                main.post(()->{if(!valid(task))return;recognizedSourceHash=sourceHash;results.putAll(completed);renderResults(null);
-                    running=false;cancellation=null;updateButtons();
-                    int sum=0;for(PageResult page:completed.values())sum+=page.confidence;
+        pendingExport=null;
+        Job next=new Job(getApplicationContext(),false);
+        bindJob(next);
+        next.recognize(pdf,start,end,selectedLanguage,selectedLayout);
+    }
+    // No Activity or View is captured by the executor. UI ownership and completion
+    // are both handed over on the main looper, including during a configuration change.
+    private static final class Job {
+        final Context app;
+        final boolean exporting;
+        final OcrCancellation token=new OcrCancellation();
+        final Handler main=new Handler(Looper.getMainLooper());
+        WeakReference<OcrActivity> owner=new WeakReference<>(null);
+        String message,hash;
+        int progress;
+        boolean finished;
+        LinkedHashMap<Integer,PageResult> pages;
+        Job(Context app,boolean exporting){
+            this.app=app;this.exporting=exporting;
+            message=exporting?"正在生成可搜索 PDF…":"正在准备离线识别…";
+        }
+        void notifyOwner(){
+            OcrActivity view=owner.get();
+            if(view!=null&&!view.destroyed&&view.job==this)view.updateJob(this);
+        }
+        void finish(String message){
+            this.message=message;finished=true;notifyOwner();
+        }
+        void recognize(File source,int start,int end,OcrEngine.Language language,OcrEngine.Layout layout){
+            JOBS.execute(()->{
+                LinkedHashMap<Integer,PageResult> completed=new LinkedHashMap<>();
+                try {
+                    String sourceHash=sourceHash(source,token);
+                    int sum=0;
+                    for(int index=start;index<=end;index++) {
+                        token.throwIfCancelled();final int current=index;Bitmap bitmap=null;
+                        try {
+                            bitmap=OcrImageLoader.renderPdfPage(source,current,token).bitmap;
+                            OcrEngine.Result found=OcrEngine.recognize(app,bitmap,current,language,layout,token,
+                                (percent,stage)->main.post(()->{
+                                    if(finished||token.isCancelled())return;
+                                    message="第 "+(current-start+1)+"/"+(end-start+1)+" 页 · "+stage+" "+percent+"%";
+                                    progress=((current-start)*100+percent)/(end-start+1);notifyOwner();
+                                }));
+                            OcrHocr.Page boxes=OcrHocr.parse(found.hocr);
+                            completed.put(current,new PageResult(boxes,found.text,found.confidence));
+                            sum+=found.confidence;
+                        } finally {if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();}
+                    }
+                    if(!sourceHash.equals(sourceHash(source,token)))throw new IOException("PDF 原文在识别期间发生变化，请重新打开");
                     int mean=completed.isEmpty()?0:sum/completed.size();
-                    status.setText("已识别 "+completed.size()+" 页 · 引擎平均置信度 "+mean+"/100。"+(mean<70?"结果可信度偏低，请重点对照原页。":"请对照原页核对；置信度不等于准确率。"));});
-            } catch(Exception | LinkageError | OutOfMemoryError failure) {
-                if(!token.isCancelled())CrashDiagnostics.record(getApplicationContext(),"OCR_RECOGNIZE",failure);
-                main.post(()->{if(!valid(task))return;running=false;cancellation=null;updateButtons();
-                    status.setText(token.isCancelled()?"已取消":"识别失败："+safeMessage(failure));});
-            }
-        });
+                    main.post(()->{
+                        if(token.isCancelled()){finish("已取消识别");return;}
+                        hash=sourceHash;pages=completed;
+                        finish("已识别 "+completed.size()+" 页 · 引擎平均置信度 "+mean+"/100。"+(mean<70?"结果可信度偏低，请重点对照原页。":"请对照原页核对，置信度不等于准确率。"));
+                    });
+                }catch(Exception | LinkageError | OutOfMemoryError failure){
+                    if(!token.isCancelled())CrashDiagnostics.record(app,"OCR_RECOGNIZE",failure);
+                    main.post(()->finish(token.isCancelled()?"已取消识别":"识别失败："+safeMessage(failure)));
+                }
+            });
+        }
+        void export(ExportSnapshot snapshot,Uri target){
+            JOBS.execute(()->{
+                File temp=null,sourceCopy=null;
+                boolean opened=false;
+                try {
+                    token.throwIfCancelled();
+                    sourceCopy=File.createTempFile("ocr-source-",".pdf",app.getCacheDir());
+                    copySource(snapshot.source,sourceCopy,snapshot.sourceHash,token);
+                    temp=File.createTempFile("ocr-export-",".pdf",app.getCacheDir());
+                    OcrPdfExporter.export(app,sourceCopy,temp,snapshot.pages,token);
+                    token.throwIfCancelled();
+                    try(FileInputStream in=new FileInputStream(temp);OutputStream out=app.getContentResolver().openOutputStream(target,"wt")){
+                        if(out==null)throw new IOException("无法写入选择的位置");
+                        opened=true;
+                        byte[] buffer=new byte[65536];int n;
+                        while((n=in.read(buffer))!=-1){token.throwIfCancelled();out.write(buffer,0,n);}
+                        out.flush();
+                    }
+                    // A cancel arriving after the last write cannot undo the completed file.
+                    main.post(()->finish("已导出可搜索 PDF"));
+                }catch(Exception | LinkageError | OutOfMemoryError failure){
+                    if(!token.isCancelled())CrashDiagnostics.record(app,"OCR_EXPORT",failure);
+                    final String outcome=OcrCancellation.exportMessage(token.isCancelled(),opened,safeMessage(failure));
+                    main.post(()->finish(outcome));
+                }finally{if(temp!=null)temp.delete();if(sourceCopy!=null)sourceCopy.delete();}
+            });
+        }
+    }
+    private void bindJob(Job next){
+        generation++;job=next;next.owner=new WeakReference<>(this);
+        running=true;progressBar.setIndeterminate(next.exporting);updateButtons();updateJob(next);
+    }
+    private void updateJob(Job next){
+        status.setText(next.message);progressBar.setProgress(next.progress);
+        if(!next.finished)return;
+        if(next.pages!=null){
+            recognizedSourceHash=next.hash;results.clear();results.putAll(next.pages);renderResults(null);
+        }
+        next.owner.clear();job=null;running=false;progressBar.setIndeterminate(false);updateButtons();
     }
     private void renderResults(Map<Integer,String> edits) {
         resultList.removeAllViews();editors.clear();
@@ -373,30 +452,8 @@ public final class OcrActivity extends ThemedActivity {
         final ExportSnapshot snapshot=pendingExport;pendingExport=null;
         if(result!=RESULT_OK||data==null||data.getData()==null){status.setText("已取消导出，识别结果仍可使用");return;}
         if(snapshot==null){status.setText("导出状态已失效；请重新识别后重试");return;}
-        final Uri target=data.getData();final int task=++generation;final OcrCancellation token=new OcrCancellation();
-        cancellation=token;running=true;updateButtons();status.setText("正在生成可搜索 PDF…");
-        worker.execute(()->{
-            File temp=null,sourceCopy=null;boolean wroteDestination=false;
-            try {
-                sourceCopy=File.createTempFile("ocr-source-",".pdf",getCacheDir());
-                copySource(snapshot.source,sourceCopy,snapshot.sourceHash,token);
-                temp=File.createTempFile("ocr-export-",".pdf",getCacheDir());
-                OcrPdfExporter.export(getApplicationContext(),sourceCopy,temp,snapshot.pages,token);
-                token.throwIfCancelled();
-                try(FileInputStream in=new FileInputStream(temp);OutputStream out=getContentResolver().openOutputStream(target,"w")){
-                    if(out==null)throw new IOException("无法写入选择的位置");
-                    wroteDestination=true;
-                    byte[] buffer=new byte[65536];int n;
-                    while((n=in.read(buffer))!=-1){token.throwIfCancelled();out.write(buffer,0,n);}out.flush();
-                }
-                token.throwIfCancelled();
-                main.post(()->{if(valid(task)){running=false;cancellation=null;updateButtons();status.setText("已导出可搜索 PDF");}});
-            }catch(Exception | LinkageError | OutOfMemoryError failure){
-                if(!token.isCancelled())CrashDiagnostics.record(getApplicationContext(),"OCR_EXPORT",failure);
-                final boolean partial=wroteDestination;
-                main.post(()->{if(valid(task)){running=false;cancellation=null;updateButtons();status.setText((token.isCancelled()?"已取消":"导出失败："+safeMessage(failure))+(partial?"；保存位置可能留下未完成文件":""));}});
-            }finally{if(temp!=null)temp.delete();if(sourceCopy!=null)sourceCopy.delete();}
-        });
+        Job next=new Job(getApplicationContext(),true);
+        bindJob(next);next.export(snapshot,data.getData());
     }
     private static void copySource(File source,File copy,String expectedHash,OcrCancellation token)throws IOException {
         MessageDigest digest;try{digest=MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException impossible){throw new IOException("无法校验 PDF 原文",impossible);}
@@ -431,11 +488,14 @@ public final class OcrActivity extends ThemedActivity {
         }catch(IOException failure){CrashDiagnostics.record(getApplicationContext(),"OCR_SIDECAR_READ",failure);}});
     }
     private boolean valid(int task){return !destroyed&&generation==task;}
-    private void cancelWork(){if(cancellation!=null)cancellation.cancel();generation++;cancellation=null;running=false;
-        if(status!=null)status.setText("已取消");updateButtons();}
+    private void cancelWork(){
+        if(job==null||job.finished)return;
+        job.token.cancel();job.message="正在取消，请稍候…";updateJob(job);updateButtons();
+    }
     private void updateButtons(){if(recognize==null)return;fromInput.setEnabled(!running);toInput.setEnabled(!running);currentPage.setEnabled(!running);language.setEnabled(!running);layout.setEnabled(!running);progressBar.setVisibility(running?View.VISIBLE:View.GONE);
         recognize.setEnabled(!running);save.setEnabled(!running&&!editors.isEmpty());copy.setEnabled(!running&&!editors.isEmpty());
-        export.setEnabled(!running&&!results.isEmpty());cancel.setEnabled(running);
+        export.setEnabled(!running&&!results.isEmpty());cancel.setEnabled(running&&job!=null&&!job.token.isCancelled());
+        for(EditText editor:editors.values())editor.setEnabled(!running);
         for(Button action:new Button[]{recognize,save,copy,export,cancel})action.setAlpha(action.isEnabled()?1f:.4f);}
     @Override public Object onRetainNonConfigurationInstance(){
         if(fromInput==null||toInput==null)return null;
@@ -443,9 +503,14 @@ public final class OcrActivity extends ThemedActivity {
         for(Map.Entry<Integer,EditText> entry:editors.entrySet())edits.put(entry.getKey(),entry.getValue().getText().toString());
         return new Retained(new LinkedHashMap<>(results),edits,pendingExport,
                 fromInput.getText().toString(),toInput.getText().toString(),recognizedSourceHash,
-                language.getSelectedItemPosition(),layout.getSelectedItemPosition());
+                language.getSelectedItemPosition(),layout.getSelectedItemPosition(),job);
     }
-    @Override protected void onSaveInstanceState(Bundle out){out.putBoolean("pendingExport",pendingExport!=null);super.onSaveInstanceState(out);}
-    @Override protected void onStop(){if(running)cancelWork();if(previewCancellation!=null)previewCancellation.cancel();super.onStop();}
-    @Override protected void onDestroy(){destroyed=true;cancelWork();if(previewCancellation!=null)previewCancellation.cancel();worker.shutdownNow();previewWorker.shutdownNow();super.onDestroy();}
+    @Override protected void onSaveInstanceState(Bundle out){out.putBoolean("pendingExport",pendingExport!=null);out.putBoolean("writingExport",job!=null&&job.exporting);super.onSaveInstanceState(out);}
+    @Override protected void onStop(){if(previewCancellation!=null)previewCancellation.cancel();super.onStop();}
+    @Override protected void onDestroy(){destroyed=true;
+        if(job!=null){
+            if(job.owner.get()==this)job.owner.clear();
+            if(!isChangingConfigurations())job.token.cancel();
+        }
+        if(previewCancellation!=null)previewCancellation.cancel();worker.shutdownNow();previewWorker.shutdownNow();super.onDestroy();}
 }

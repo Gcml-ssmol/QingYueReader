@@ -13,8 +13,46 @@ public final class RenderPerformanceTest {
         return new InkPage.Stroke(0x55ffcc00,.01f,vertices,0,pressures);
     }
     public static void main(String[] args){
-        repeatedDrawing();overflow();boundsAndEdits();notePrecision();tilePriority();
+        repeatedDrawing();overflow();boundsAndEdits();notePrecision();tilePriority();tileBudget();
         System.out.println("PASS: bounded frame-stable cache, geometry identity/edit/undo, alpha/draw equivalence, viewport culling, far-coordinate note precision, visible-tile priority. Desktop counters only; no device FPS claim.");
+    }
+    private static void tileBudget(){
+        long heap=64L*1024*1024,budget=PdfRenderPlan.detailBudget(heap);
+        List<PdfRenderPlan.Tile> tiles=PdfRenderPlan.visible(0,4096,1.45f,0,0,.95f,1.2f);
+        int allowed=PdfRenderPlan.fittingTiles(tiles,budget);
+        long bytes=0;
+        for(int i=0;i<allowed;i++)bytes+=tiles.get(i).bytes();
+        check(allowed>0&&allowed<tiles.size()&&bytes<=budget,"large detail plan exceeds heap allowance");
+        check(bytes+tiles.get(allowed).bytes()>budget,"skipped tiles still fit");
+        int oldRequests=simulatePlan(tiles,tiles.size(),budget),newRequests=simulatePlan(tiles,allowed,budget);
+        check(newRequests==allowed&&oldRequests>newRequests,"unchanged viewport must settle");
+        System.out.println("64 MiB heap, 4096px detail, "+tiles.size()+" visible/margin tiles, 100 static passes: "+oldRequests+" -> "+newRequests+" tile requests");
+        for(int pages:new int[]{1,2,5,12}){
+            long cap=PdfRenderPlan.previewBudget(heap);
+            int pixels=PdfRenderPlan.previewPixels(cap,pages);
+            check(pixels>0&&pixels<=2500000&&pixels*4L*(pages+1)<=cap,"preview memory on narrow pages");
+        }
+    }
+    // Replays the original four-tile scheduling loop, including LRU promotion of
+    // retained entries in the bounded approach. Counts requests, not device FPS.
+    private static int simulatePlan(List<PdfRenderPlan.Tile> plan,int limit,long budget){
+        LinkedHashMap<PdfRenderPlan.Key,Long> cache=new LinkedHashMap<>(32,.75f,true);
+        int requests=0;long bytes=0;
+        for(int pass=0;pass<100;pass++){
+            ArrayList<PdfRenderPlan.Tile> batch=new ArrayList<>();
+            for(int i=0;i<limit;i++){
+                PdfRenderPlan.Tile tile=plan.get(i);
+                boolean bounded=limit<plan.size();
+                if(!(bounded?cache.get(tile.key)!=null:cache.containsKey(tile.key))&&batch.size()<4)batch.add(tile);
+                if(!bounded&&batch.size()==4)break;
+            }
+            if(batch.isEmpty())break;
+            for(PdfRenderPlan.Tile tile:batch){
+                requests++;cache.put(tile.key,tile.bytes());bytes+=tile.bytes();
+            }
+            while(bytes>budget)bytes-=cache.remove(cache.keySet().iterator().next());
+        }
+        return requests;
     }
     private static void repeatedDrawing(){
         List<InkPage.Stroke> strokes=new ArrayList<>();for(int n=0;n<160;n++)strokes.add(stroke(201,.1f+n*.007f,true));

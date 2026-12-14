@@ -12,7 +12,6 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -32,6 +31,8 @@ import java.util.Set;
 
 /** Atomic Android storage, 1.7 migration, and explicit local-library reconstruction. */
 public final class LibraryStore {
+    // Acquire before individual store locks for operations spanning the index and owned files.
+    static final Object FILE_TRANSACTIONS = new Object();
     private static final Object WRITE_LOCK = new Object();
     private static volatile CacheEntry cache;
     private static final class CacheEntry {
@@ -245,7 +246,8 @@ public final class LibraryStore {
             }
             if (!expectedRevision.equals(current.revision)) throw new StaleIndexException();
             Collection<LibraryFolder> nextFolders = folders == null ? current.folders : folders;
-            if(logicalRevision(items,nextFolders).equals(current.revision))return current.revision;
+            if(current.allowSave && current.damaged.isEmpty()
+                    && logicalRevision(items,nextFolders).equals(current.revision))return current.revision;
             save(context, items, nextFolders);
             return loadLocked(context).revision;
         }
@@ -416,12 +418,17 @@ public final class LibraryStore {
 
     /** Scans first, preserves scan failures, and atomically replaces only the index file. */
     public static State rebuild(Context context, Collection<LibraryItem> metadataHints) throws IOException {
-        State before = load(context);
-        State scanned = scan(context, metadataHints);
-        if (!scanned.allowSave) throw new IOException(scanned.warning);
-        if (!scanned.damaged.isEmpty()) preserveScanDamage(context, scanned.damaged);
-        replaceIfRevision(context, before.revision, scanned.items, before.folders, false);
-        return new State(scanned.items, before.folders, scanned.damaged, true, false, scanned.warning);
+        synchronized (FILE_TRANSACTIONS) {
+            State before = loadFresh(context);
+            // A stale screen may still describe a recovered orphan, never a newer indexed row.
+            Map<String, LibraryItem> hints = validHints(metadataHints);
+            hints.putAll(validHints(before.items));
+            State scanned = scan(context, hints.values());
+            if (!scanned.allowSave) throw new IOException(scanned.warning);
+            if (!scanned.damaged.isEmpty()) preserveScanDamage(context, scanned.damaged);
+            replaceIfRevision(context, before.revision, scanned.items, before.folders, false);
+            return new State(scanned.items, before.folders, scanned.damaged, true, false, scanned.warning);
+        }
     }
 
     private static LibraryItem scanPdf(File file, String id, LibraryItem hint, Long inkModified) throws IOException {
@@ -452,7 +459,7 @@ public final class LibraryStore {
         LibraryItem item = base(hint, id, true, modified);
         item.template = document.template;
         item.paper = document.size;
-        item.pages = notePageCount(document, Math.max(1, item.pages));
+        item.pages = document.pageCount();
         item.page = Math.max(0, Math.min(item.page, item.pages - 1));
         item.size = Math.max(0, treeSize(directory, 0, new long[]{0}));
         item.hash = "";
@@ -462,18 +469,6 @@ public final class LibraryStore {
         }
         item.validate();
         return item;
-    }
-
-    private static int notePageCount(NoteDocument document, int fallback) {
-        try {
-            Method method = document.getClass().getMethod("pageCount");
-            Object value = method.invoke(document);
-            if (value instanceof Number) {
-                int pages = ((Number) value).intValue();
-                if (pages > 0 && pages <= 1000000) return pages;
-            }
-        } catch (ReflectiveOperationException | RuntimeException ignored) { }
-        return fallback;
     }
 
     private static LibraryItem base(LibraryItem hint, String id, boolean note, long sourceModified) {
@@ -531,7 +526,7 @@ public final class LibraryStore {
         if (item.originalName.isEmpty()) item.originalName = item.name;
     }
 
-    private static String sha256(File file) throws IOException {
+    static String sha256(File file) throws IOException {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (InputStream input = new FileInputStream(file)) {
@@ -547,7 +542,7 @@ public final class LibraryStore {
         }
     }
 
-    private static String logicalRevision(Collection<LibraryItem> items, Collection<LibraryFolder> folders) {
+    static String logicalRevision(Collection<LibraryItem> items, Collection<LibraryFolder> folders) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] bytes = LibraryIndex.encodeV2(items, folders, 0).getBytes(StandardCharsets.UTF_8);

@@ -45,9 +45,6 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
         addView(list,new LayoutParams(-1,0,1));
         insertButton=text("＋ 插入空白页",12);insertButton.setMinHeight(dp(48));insertButton.setTextColor(AppColors.ACCENT_DARK);insertButton.setOnClickListener(v->{if(!closed)insert.selected(PdfPageSidebar.this.currentPage);});addView(insertButton,new LayoutParams(-1,-2));updateInsertionLabel();
     }
-    void setHeaderInset(int pixels) {
-        if(getPaddingTop()!=pixels) setPadding(getPaddingLeft(),pixels,getPaddingRight(),getPaddingBottom());
-    }
     private final class Row {
         final LinearLayout card=new LinearLayout(getContext());final ImageView image=new ImageView(getContext());
         final TextView number=text("",12);final GradientDrawable border=new GradientDrawable();final ThumbnailBinding binding=new ThumbnailBinding();int page=-1;

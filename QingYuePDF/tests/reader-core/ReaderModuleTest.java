@@ -64,7 +64,32 @@ public final class ReaderModuleTest {
         String longName=String.join("",Collections.nCopies(121,"🙂"));String safeBookmark=ReaderDocument.bookmarkName(longName);check(safeBookmark.length()==240&&!Character.isHighSurrogate(safeBookmark.charAt(239)),"bookmark clipping split emoji");
         ByteArrayOutputStream oldNamedBytes=new ByteArrayOutputStream();DataOutputStream oldNamed=new DataOutputStream(oldNamedBytes);oldNamed.writeInt(0x51524452);oldNamed.writeInt(1);oldNamed.writeInt(1);byte[] oldId="legacy-bookmark".getBytes("UTF-8"),oldLabel="旧版自定义书签".getBytes("UTF-8");oldNamed.writeInt(oldId.length);oldNamed.write(oldId);oldNamed.writeInt(17);oldNamed.writeInt(oldLabel.length);oldNamed.write(oldLabel);oldNamed.writeLong(1234);oldNamed.writeInt(0);oldNamed.flush();
         ReaderDocument legacyNamed=ReaderDocument.read(new ByteArrayInputStream(oldNamedBytes.toByteArray()));check(legacyNamed.bookmarks().get(0).page==17&&legacyNamed.bookmarks().get(0).label.equals("旧版自定义书签"),"v1 named bookmark target changed");check(legacyNamed.renameBookmark("legacy-bookmark","新版名称")&&legacyNamed.bookmarks().get(0).page==17,"legacy bookmark rename lost target");
-        ReaderDocument queuedA=snapshot.copy();queuedA.addBookmark(10,"旧实例待写");long oldRevision=ReaderStore.stage(root,"handoff",queuedA);ReaderDocument reopened=ReaderStore.load(root,"handoff");check(reopened.bookmarked(10),"new instance did not see queued snapshot");reopened.addBookmark(11,"新实例编辑");long newRevision=ReaderStore.stage(root,"handoff",reopened);ReaderStore.saveStaged(root,"handoff",oldRevision);check(ReaderStore.hasPending(root,"handoff"),"old revision cleared newer pending state");ReaderStore.saveStaged(root,"handoff",newRevision);ReaderDocument handedOff=ReaderStore.load(root,"handoff");check(handedOff.bookmarked(10)&&handedOff.bookmarked(11)&&!ReaderStore.hasPending(root,"handoff"),"cross-instance revision handoff lost edits");
+        ReaderDocument queuedA=snapshot.copy();queuedA.addBookmark(10,"旧实例待写");long oldRevision=ReaderStore.stage(root,"handoff",queuedA);ReaderDocument reopened=ReaderStore.load(root,"handoff");check(reopened.bookmarked(10),"new instance did not see queued snapshot");reopened.addBookmark(11,"新实例编辑");long newRevision=ReaderStore.stage(root,"handoff",reopened);check(!ReaderStore.saveStaged(root,"handoff",oldRevision),"stale save must not report success");check(ReaderStore.hasPending(root,"handoff"),"old revision cleared newer pending state");check(ReaderStore.saveStaged(root,"handoff",newRevision),"durable save must report success");ReaderDocument handedOff=ReaderStore.load(root,"handoff");check(handedOff.bookmarked(10)&&handedOff.bookmarked(11)&&!ReaderStore.hasPending(root,"handoff"),"cross-instance revision handoff lost edits");
+        File blocked=new File(ReaderStore.file(root,"retry")+".new");
+        check(blocked.mkdir(),"failed to create storage fault fixture");
+        long retryRevision=ReaderStore.stage(root,"retry",snapshot);
+        try{ReaderStore.saveStaged(root,"retry",retryRevision);throw new AssertionError("false success for a failed write");}
+        catch(IOException expected){}
+        check(ReaderStore.hasPending(root,"retry"),"write failure discarded pending bookmark");
+        ReaderStore.Loaded firstRetry=ReaderStore.loadForReader(root,"retry");
+        check(firstRetry.writeFailed&&firstRetry.document.bookmarked(8)&&ReaderStore.hasPending(root,"retry"),
+                "failed retry hid the warning or discarded the bookmark");
+        ReaderDocument secondWindow=firstRetry.document.copy();
+        secondWindow.addBookmark(14,"第二窗口添加");
+        long latestRevision=ReaderStore.stageIfCurrent(root,"retry",secondWindow,firstRetry.revision);
+        check(latestRevision>firstRetry.revision,"second editor could not stage edits");
+        check(ReaderStore.stageIfCurrent(root,"retry",firstRetry.document,firstRetry.revision)<0,
+                "obsolete first editor overwrote a newer bookmark");
+        check(blocked.delete(),"failed to clear storage fault fixture");
+        ReaderStore.Loaded finalRetry=ReaderStore.loadForReader(root,"retry");
+        check(!finalRetry.writeFailed&&finalRetry.revision==latestRevision&&!ReaderStore.hasPending(root,"retry"),
+                "retry did not commit latest metadata");
+        check(ReaderStore.load(root,"retry").bookmarked(8)&&ReaderStore.load(root,"retry").bookmarked(14),
+                "retry lost an editor's changes");
+        ReaderStore.invalidate(root,"retry");
+        try{ReaderStore.loadForReader(root,"retry");throw new AssertionError("deleted document kept retrying");}
+        catch(IOException expected){}
+        ReaderStore.revive(root,"retry");
         ReaderDocument diskState=new ReaderDocument();diskState.addBookmark(20,"磁盘旧状态");ReaderStore.save(root,"load-race",diskState);ReaderStore.Loaded staleLoad=ReaderStore.loadVersioned(root,"load-race");ReaderDocument newerState=staleLoad.document.copy();newerState.addBookmark(21,"另一实例新状态");long winningRevision=ReaderStore.stageIfCurrent(root,"load-race",newerState,staleLoad.revision);check(winningRevision>=0,"新实例无法基于当前修订暂存");final boolean[] stalePublished={false};check(!ReaderStore.runIfCurrent(root,"load-race",staleLoad.revision,()->stalePublished[0]=true)&&!stalePublished[0],"返回较早的异步加载仍发布了旧状态");ReaderDocument staleEdit=staleLoad.document.copy();staleEdit.addBookmark(22,"旧实例编辑");check(ReaderStore.stageIfCurrent(root,"load-race",staleEdit,staleLoad.revision)<0,"基于旧加载的编辑覆盖了新状态");ReaderStore.saveStaged(root,"load-race",winningRevision);ReaderDocument raceWinner=ReaderStore.load(root,"load-race");check(raceWinner.bookmarked(20)&&raceWinner.bookmarked(21)&&!raceWinner.bookmarked(22),"异步加载竞态丢失了新状态");
         ReaderSourceLink source=ReaderSourceLink.selection("doc-1","概率论",8,"随机变量",snapshot.markups(8).get(0).boxes);ReaderSourceLink parsed=ReaderSourceLink.parse(source.toUri());check(parsed.page==8&&parsed.documentName.equals("概率论")&&parsed.quote.equals("随机变量")&&Math.abs(parsed.x-.1f)<.0001f,"source link round trip");try{ReaderSourceLink.parse("https://invalid");throw new AssertionError("foreign source link accepted");}catch(IllegalArgumentException expected){}
         String emoji=String.join("",Collections.nCopies(3000,"🙂"));ReaderSourceLink clipped=new ReaderSourceLink("doc-1",emoji,0,0,0,emoji);check(!Character.isHighSurrogate(clipped.documentName.charAt(clipped.documentName.length()-1))&&!Character.isHighSurrogate(clipped.quote.charAt(clipped.quote.length()-1)),"source truncation split a surrogate pair");

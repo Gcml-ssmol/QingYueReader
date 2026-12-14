@@ -10,6 +10,8 @@ $sources = @(
     (Join-Path $production 'AtomicCommit.java'),
     (Join-Path $production 'LibraryStore.java'),
     (Join-Path $production 'TrashManager.java'),
+    (Join-Path $production 'LibraryDeletion.java'),
+    (Join-Path $production 'DocumentEditLease.java'),
     (Join-Path $production 'ReaderStore.java'),
     (Join-Path $production 'ReaderDocument.java'),
     (Join-Path $production 'InkStore.java'),

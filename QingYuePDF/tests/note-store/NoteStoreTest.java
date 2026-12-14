@@ -103,6 +103,30 @@ public final class NoteStoreTest {
             NoteStore.save(context,"first",recreated);int latestWrites=android.util.AtomicFile.completedWrites;
             NoteStore.save(context,"first",neverSavedOlder);NoteStore.saveAsync(context,"first",neverSavedOlder,null);worker.submit(()->{}).get();
             check(android.util.AtomicFile.completedWrites==latestWrites&&disk(context,"first").items().size()==4,"never-saved older revision cannot overwrite newer committed revision");
+            java.util.concurrent.atomic.AtomicInteger receipts=new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicReference<String> problem=new java.util.concurrent.atomic.AtomicReference<>();
+            synchronized(NoteStore.class){
+                // The backup / writer disk lock is held. A UI save must still enqueue promptly.
+                Thread ui=new Thread(()->{
+                    for(int page=0;page<4;page++){
+                        recreated.addPage();
+                        NoteStore.saveAsync(context,"first",recreated,problem::set,receipts::incrementAndGet);
+                    }
+                });
+                ui.start();ui.join(2000);
+                check(!ui.isAlive(),"UI save must not wait for the disk transaction lock");
+                check(NoteStore.hasPending(context,"first"),"latest page is available to a backup during a burst");
+            }
+            worker.submit(()->{}).get();
+            check(receipts.get()==1&&problem.get()==null&&disk(context,"first").pageCount()==5,"only the coalesced page count is acknowledged");
+            recreated.addPage();
+            android.util.AtomicFile.failNextWrite=true;
+            NoteStore.saveAsync(context,"first",recreated,problem::set,receipts::incrementAndGet);
+            worker.submit(()->{}).get();
+            check(receipts.get()==1&&problem.get()!=null&&disk(context,"first").pageCount()==5,"failure must not be acknowledged");
+            NoteStore.saveAsync(context,"first",recreated,problem::set,receipts::incrementAndGet);
+            worker.submit(()->{}).get();
+            check(receipts.get()==2&&disk(context,"first").pageCount()==6,"retry saves the failed page exactly once");
             System.out.println("NoteStoreTest passed: atomic disk roundtrip, pending reopen, stale async save, deletion races, image cleanup and unsafe ID rejection. Desktop Android shims only; no device claim.");
         }finally{worker.shutdownNow();}
     }

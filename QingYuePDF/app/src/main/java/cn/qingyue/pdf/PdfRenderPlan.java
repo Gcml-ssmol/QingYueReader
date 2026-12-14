@@ -23,6 +23,25 @@ public final class PdfRenderPlan {
         public long bytes(){return (long)width*height*4;}
     }
     private PdfRenderPlan(){}
+    static long detailBudget(long heap){
+        return Math.min(32L*1024*1024,Math.max(8L*1024*1024,heap/8));
+    }
+    static long previewBudget(long heap){return Math.min(48L*1024*1024,heap/5);}
+    static int previewPixels(long budget,int visiblePages){
+        // Leave room for a turn target. A low-res preview can be refined with tiles.
+        long share=budget/4/(Math.max(1L,visiblePages)+1L);
+        return (int)Math.max(16384,Math.min(2500000,share));
+    }
+    /** Prefix fits the cache, otherwise rendering the last margin would evict
+     * the first visible tile and schedule it again indefinitely. */
+    static int fittingTiles(List<Tile> tiles,long remaining){
+        int count=0;
+        for(Tile tile:tiles){
+            if(tile.bytes()>remaining)break;
+            remaining-=tile.bytes();count++;
+        }
+        return count;
+    }
 
     /** Returns zero while the preview still has enough physical pixels. */
     public static int renderWidth(int previewWidth,float displayedWidth){

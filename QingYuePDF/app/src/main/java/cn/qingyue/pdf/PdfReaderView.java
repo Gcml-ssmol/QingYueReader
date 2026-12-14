@@ -33,6 +33,20 @@ public final class PdfReaderView extends View {
     private final Host host;
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
     private final ExecutorService worker;
+    // Only the serial host worker may open a preview page or close this renderer.
+    private PdfRenderer previewRenderer;
+    private PdfRenderer previews()throws IOException{
+        if(previewRenderer==null){
+            ParcelFileDescriptor fd=ParcelFileDescriptor.open(pdf,ParcelFileDescriptor.MODE_READ_ONLY);
+            try{previewRenderer=new PdfRenderer(fd);}
+            catch(IOException|RuntimeException|Error failure){fd.close();throw failure;}
+        }
+        return previewRenderer;
+    }
+    private void releasePreviews(){
+        PdfRenderer renderer=previewRenderer;previewRenderer=null;
+        if(renderer!=null)renderer.close();
+    }
     /** Detail rendering never queues behind a large annotation save. */
     private final ThreadPoolExecutor renderWorker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<>(),r->{Thread t=new Thread(r,"qingyue-pdf-detail");t.setPriority(Thread.NORM_PRIORITY-1);return t;});
     private final File pdf,directory;
@@ -146,6 +160,9 @@ public final class PdfReaderView extends View {
             this.horizontalPaging=horizontalPaging;
         }
     }
+    boolean hasViewport(){
+        return !disposed&&layout!=null&&getWidth()>0&&getHeight()>0&&pendingViewport==null&&!positionPending;
+    }
     public ViewportSnapshot captureViewport(){
         if(pendingViewport!=null)return pendingViewport;
         if(layout==null||getWidth()<=0||getHeight()<=0)return new ViewportSnapshot(
@@ -180,12 +197,14 @@ public final class PdfReaderView extends View {
     private float top(int page){return horizontalPaging?(getHeight()-(float)layout.height(page)*pageWidth())/2+panY:(float)((layout.top(page)-scroll)*pageWidth());}
     private void prepare(){
         if(preparing||disposed)return;preparing=true;metadataFailed=false;documentStatus="准备文档…";notifyHost();worker.execute(()->{
-            try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(pdf,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer renderer=new PdfRenderer(fd)){
-                if(count<=0||renderer.getPageCount()<=0)throw new IOException("PDF has no pages");
+            if(disposed)return;
+            try{
+                PdfRenderer renderer=previews();
+                if(count<=0||renderer.getPageCount()!=count)throw new IOException("PDF page count changed");
                 float[] ratios=new float[count];Arrays.fill(ratios,1.4142f);int first=Math.max(0,Math.min(Math.min(count,renderer.getPageCount())-1,initialPage));
                 try(PdfRenderer.Page page=renderer.openPage(first)){ratios[first]=page.getHeight()/(float)page.getWidth();}
                 PageLayout ready=new PageLayout(ratios);main.post(()->{preparing=false;if(disposed)return;layout=ready;documentStatus="";applyPendingPosition();});
-            }catch(Exception|OutOfMemoryError e){main.post(()->{preparing=false;if(!disposed){metadataFailed=true;documentStatus="文档加载失败，点击顶部状态重试";notifyHost();invalidate();}});}
+            }catch(Exception|OutOfMemoryError e){releasePreviews();main.post(()->{preparing=false;if(!disposed){metadataFailed=true;documentStatus="文档加载失败，点击顶部状态重试";notifyHost();invalidate();}});}
         });
     }
     public void setTool(int mode,int color,float width,float eraserDiameter,boolean penOnly){
@@ -420,29 +439,43 @@ public final class PdfReaderView extends View {
     private boolean needsPreview(int page){PageState state=cache.get(page);return state==null||state.bitmap==null&&!state.previewLoading&&!state.failed;}
     private void requestPage(){
         if(layout==null||disposed||loading||getWidth()<1||getHeight()<1)return;
-        trimCache();int[] range=visible();int wanted=-1;
+        int[] range=visible();int wanted=-1;
         if(needsPreview(selectedPage))wanted=selectedPage;
         else if(slideTarget>=0&&needsPreview(slideTarget))wanted=slideTarget;
         else for(int p=range[0];p<=range[1];p++)if(needsPreview(p)){wanted=p;break;}
-        long bytes=0;for(PageState p:cache.values())if(p.bitmap!=null)bytes+=p.bitmap.getAllocationByteCount();
-        long budget=Math.min(48L*1024*1024,Runtime.getRuntime().maxMemory()/5);
-        int bitmapCount=0;for(PageState p:cache.values())if(p.bitmap!=null)bitmapCount++;
-        if(wanted<0&&bitmapCount<5&&bytes+10L*1024*1024<=budget)for(int p:new int[]{selectedPage+1,selectedPage-1})if(p>=0&&p<count&&needsPreview(p)){wanted=p;break;}
+        long budget=PdfRenderPlan.previewBudget(Runtime.getRuntime().maxMemory());
+        final int pixelLimit=PdfRenderPlan.previewPixels(budget,range[1]-range[0]+1);
+        if(wanted<0){
+            long bytes=0;int bitmapCount=0;
+            for(PageState p:cache.values())if(p.bitmap!=null){bytes+=p.bitmap.getAllocationByteCount();bitmapCount++;}
+            if(bitmapCount<5&&bytes+pixelLimit*4L<=budget){
+                if(selectedPage+1<count&&needsPreview(selectedPage+1))wanted=selectedPage+1;
+                else if(selectedPage>0&&needsPreview(selectedPage-1))wanted=selectedPage-1;
+            }
+        }
         if(wanted<0){requestDetailSoon();return;}
+        trimCache();
         final int page=wanted;final PageState state=session(page);final boolean loadInk=!state.readable;
         final int pixels=Math.max(800,Math.min(1800,(int)(getWidth()*1.6f)));loading=true;state.previewLoading=true;
         worker.execute(()->{
             if(disposed){return;}Bitmap rendered=null;List<InkPage.Stroke> loadedInk=null;boolean inkReadable=!loadInk,failed=false;float measuredRatio=0;
-            try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(pdf,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer renderer=new PdfRenderer(fd);PdfRenderer.Page source=renderer.openPage(page)){
+            try(PdfRenderer.Page source=previews().openPage(page)){
                 measuredRatio=source.getHeight()/(float)source.getWidth();
                 int[] d=PageMath.dimensions(source.getWidth(),source.getHeight(),pixels);
-                double shrink=Math.min(1,Math.sqrt(2500000.0/((double)d[0]*d[1])));d[0]=Math.max(1,(int)(d[0]*shrink));d[1]=Math.max(1,(int)(d[1]*shrink));
+                double shrink=Math.min(1,Math.sqrt(pixelLimit/((double)d[0]*d[1])));d[0]=Math.max(1,(int)(d[0]*shrink));d[1]=Math.max(1,(int)(d[1]*shrink));
                 rendered=Bitmap.createBitmap(d[0],d[1],Bitmap.Config.ARGB_8888);rendered.eraseColor(Color.WHITE);source.render(rendered,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                 if(loadInk)try{loadedInk=InkStore.load(directory,state.key);inkReadable=true;}catch(IOException e){inkReadable=false;}
-            }catch(Exception|OutOfMemoryError e){if(rendered!=null){rendered.recycle();rendered=null;}failed=true;}
+            }catch(Exception|OutOfMemoryError e){if(rendered!=null){rendered.recycle();rendered=null;}releasePreviews();failed=true;}
             final Bitmap readyBitmap=rendered;final List<InkPage.Stroke> readyInk=loadedInk;final boolean readyReadable=inkReadable,renderFailed=failed;final float readyRatio=measuredRatio;
             main.post(()->{
                 loading=false;state.previewLoading=false;if(disposed){if(readyBitmap!=null)readyBitmap.recycle();return;}
+                if(page!=selectedPage&&page!=slideTarget&&Math.abs(page-selectedPage)>1){
+                    int[] currentRange=visible();
+                    if(page<currentRange[0]||page>currentRange[1]){
+                        if(readyBitmap!=null)readyBitmap.recycle();
+                        trimCache();requestPage();return;
+                    }
+                }
                 if(readyRatio>0)recalibratePage(page,readyRatio);
                 if(readyBitmap!=null){state.bitmap=readyBitmap;state.failed=false;}else if(state.bitmap==null)state.failed=renderFailed;
                 if(loadInk&&!state.readable){
@@ -471,7 +504,7 @@ public final class PdfReaderView extends View {
     }
     private void trimCache(){
         if(layout==null)return;int[] visible=visible();long bytes=0;for(PageState p:cache.values())if(p.bitmap!=null)bytes+=p.bitmap.getAllocationByteCount();
-        long budget=Math.min(48L*1024*1024,Runtime.getRuntime().maxMemory()/5);
+        long budget=PdfRenderPlan.previewBudget(Runtime.getRuntime().maxMemory());
         ArrayList<PageState> candidates=new ArrayList<>(cache.values());Collections.sort(candidates,(a,b)->Integer.compare(Math.abs(b.number-selectedPage),Math.abs(a.number-selectedPage)));
         int bitmapCount=0;for(PageState item:cache.values())if(item.bitmap!=null)bitmapCount++;
         for(PageState p:candidates){
@@ -487,13 +520,19 @@ public final class PdfReaderView extends View {
     private void requestDetail(){
         if(disposed||layout==null||getWidth()<1||getHeight()<1||!detailPending.isEmpty())return;
         int[] range=visible();ArrayList<PdfRenderPlan.Tile> wanted=new ArrayList<>();
+        long remaining=PdfRenderPlan.detailBudget(Runtime.getRuntime().maxMemory());
         for(int page=range[0];page<=range[1]&&wanted.size()<4;page++){
             PageState state=cache.get(page);if(state==null||state.bitmap==null||state.failed)continue;
             float w=pageWidth(),x=left(),y=top(page),ratio=(float)layout.height(page);
             int renderWidth=PdfRenderPlan.renderWidth(state.bitmap.getWidth(),w);if(renderWidth==0)continue;
             float visibleLeft=(0-x)/w,visibleTop=(0-y)/w,visibleRight=(getWidth()-x)/w,visibleBottom=(getHeight()-y)/w;
-            for(PdfRenderPlan.Tile tile:PdfRenderPlan.visible(page,renderWidth,ratio,visibleLeft,visibleTop,visibleRight,visibleBottom)){
-                if(!detailCache.containsKey(tile.key)&&!detailPending.contains(tile.key)&&!detailFailed.contains(tile.key)){wanted.add(tile);if(wanted.size()>=4)break;}
+            List<PdfRenderPlan.Tile> plan=PdfRenderPlan.visible(page,renderWidth,ratio,visibleLeft,visibleTop,visibleRight,visibleBottom);
+            int limit=PdfRenderPlan.fittingTiles(plan,remaining);
+            for(int i=0;i<limit;i++){
+                PdfRenderPlan.Tile tile=plan.get(i);
+                remaining-=tile.bytes();
+                // get() promotes retained visible tiles in the access-ordered LRU.
+                if(detailCache.get(tile.key)==null&&!detailFailed.contains(tile.key)&&wanted.size()<4)wanted.add(tile);
             }
         }
         if(wanted.isEmpty()){trimDetailCache();return;}
@@ -527,7 +566,7 @@ public final class PdfReaderView extends View {
         });
     }
     private void trimDetailCache(){
-        long budget=Math.min(32L*1024*1024,Math.max(8L*1024*1024,Runtime.getRuntime().maxMemory()/8));
+        long budget=PdfRenderPlan.detailBudget(Runtime.getRuntime().maxMemory());
         Iterator<Map.Entry<PdfRenderPlan.Key,Bitmap>> iterator=detailCache.entrySet().iterator();
         while(detailBytes>budget&&iterator.hasNext()){Map.Entry<PdfRenderPlan.Key,Bitmap> entry=iterator.next();Bitmap bitmap=entry.getValue();detailBytes-=bitmap.getAllocationByteCount();iterator.remove();detailDrawList.clear();detailDrawListDirty=true;}
     }
@@ -911,12 +950,20 @@ public final class PdfReaderView extends View {
             }
         }
         if(placingText){
-            if(action==MotionEvent.ACTION_POINTER_DOWN){
-                // Release the placement gesture to the normal pinch path. Its final UP must not place text.
+            boolean pen=owner==PalmEvents.Owner.PEN;
+            if(!pen&&action==MotionEvent.ACTION_POINTER_DOWN){
+                // Two fingers may switch to a pinch. A palm beside a pen may not.
                 cancelTextPlacement();twoFingerTap.reset();blockUntilDown=false;
             }else{
-                if(action==MotionEvent.ACTION_CANCEL)cancelTextPlacement();
-                else if(action==MotionEvent.ACTION_UP){int page=horizontalPaging?selectedPage:layout.pageAt(scroll+e.getY()/pageWidth());float x=(e.getX()-left())/pageWidth(),y=(e.getY()-top(page))/pageWidth();if(x>=0&&x<=1&&y>=0&&y<=layout.height(page)&&textBoxListener!=null){placingText=false;textBoxListener.placed(page,x,y);}else host.error("请点击页面内放置文字");}
+                boolean lifted=action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP;
+                if(lifted&&(!pen||InkInput.isPen(e.getToolType(changed)))){
+                    float localX=e.getX(changed),localY=e.getY(changed);
+                    int page=horizontalPaging?selectedPage:layout.pageAt(scroll+localY/pageWidth());
+                    float x=(localX-left())/pageWidth(),y=(localY-top(page))/pageWidth();
+                    if(x>=0&&x<=1&&y>=0&&y<=layout.height(page)&&textBoxListener!=null){
+                        placingText=false;textBoxListener.placed(page,x,y);
+                    }else host.error("请点击页面内放置文字");
+                }
                 return true;
             }
         }
@@ -927,7 +974,14 @@ public final class PdfReaderView extends View {
             else if(touchedTextBox!=null&&action==MotionEvent.ACTION_CANCEL){touchedTextBox=null;return true;}
             else if(touchedTextBox!=null)return true;
         }
-        if(pageAnimator!=null){twoFingerTap.reset();blockUntilDown=true;return true;}
+        if(pageAnimator!=null){
+            if(owner==PalmEvents.Owner.PEN&&InkInput.isPen(e.getToolType(changed))
+                    &&(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN)){
+                // Commit the intended page before taking ink, never drop the first
+                // pen stroke just because the last frames of the turn are playing.
+                pageAnimator.end();
+            }else{twoFingerTap.reset();blockUntilDown=true;return true;}
+        }
         if(picking){twoFingerTap.reset();discardPendingFingerInk();return pickingTouch(e);}
         if(textSelecting){twoFingerTap.reset();discardPendingFingerInk();return textSelectionTouch(e);}
         int penIndex=e.findPointerIndex(penRouter.activeId);int route=penRouter.route(action,e.getPointerId(changed),e.getToolType(changed),true,penIndex>=0);
@@ -1041,8 +1095,13 @@ public final class PdfReaderView extends View {
             if(penRouter.activeId<0){discardPendingFingerInk();cancelTouchDraft();cancelPageAnimation();blockUntilDown=true;navigationActive=false;horizontalHidePending=false;}}
         return super.onHoverEvent(event);
     }
-    private void cancelTouchDraft(){writing=null;draft=null;draftPressure=null;erased=null;localEraseDraft=null;wholeErasing=false;editSnapshot=null;movingSelection=false;touchWriting=false;}
+    private void cancelTouchDraft(){discardPendingFingerInk();writing=null;draft=null;draftPressure=null;erased=null;localEraseDraft=null;wholeErasing=false;editSnapshot=null;movingSelection=false;touchWriting=false;}
     @Override public boolean performClick(){super.performClick();return true;}
     public void pause(){undoNotice.dismiss();finishGesture();palmEvents.reset();stopFling();cancelPageAnimation();cancelColorPick();}
-    public void dispose(){pause();disposed=true;cancelZoomAnimation();cancelDetailRequests();renderWorker.shutdownNow();resetVelocity();cache.clear();clearDetailCache();strokeCache.clear();}
+    public void dispose(){
+        if(disposed)return;
+        pause();disposed=true;cancelDetailRequests();renderWorker.shutdownNow();
+        resetVelocity();cache.clear();clearDetailCache();strokeCache.clear();
+        worker.execute(this::releasePreviews);
+    }
 }

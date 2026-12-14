@@ -17,6 +17,7 @@ import java.util.UUID;
 /** Inserts local reader links into notes without editing an open note behind its Activity. */
 public final class NoteSourceActions {
     public static final String EXTRA_SOURCE="noteSourceUri";
+    private static final java.util.concurrent.Executor IO=java.util.concurrent.Executors.newSingleThreadExecutor();
     private NoteSourceActions(){}
     public static Dialog show(Activity activity,ReaderSourceLink source){
         if(activity==null||source==null)throw new IllegalArgumentException("Missing source");
@@ -45,27 +46,45 @@ public final class NoteSourceActions {
             NoteDocument sheet=NoteDocument.create("blank","A4");double width=Math.min(360,sheet.width-48);
             if(NoteTextLayout.height(body(source),17,0xff36302b,width)>sheet.height-48){Toast.makeText(activity,"摘录在 A4 纸张中放不下，请选择无限画布",Toast.LENGTH_LONG).show();return;}
         }
-        String id=UUID.randomUUID().toString(),name=source.documentName.trim().isEmpty()?"来源笔记":source.documentName+" · 笔记";
-        if(name.length()>512)name=name.substring(0,512);
-        boolean created=false,committed=false;
-        try {
-            NoteStore.create(activity,id,"blank",paper);created=true;
-            LibraryItem item=new LibraryItem();item.id=id;item.name=name;item.originalName=name;item.type="note";item.format="NOTE";item.template="blank";item.paper=paper;item.pages=1;item.created=item.modified=item.opened=System.currentTimeMillis();
-            boolean saved=false;
-            for(int attempt=0;attempt<3&&!saved;attempt++){
-                LibraryStore.State state=LibraryStore.load(activity);if(!state.allowSave)throw new IOException(state.warning);
-                ArrayList<LibraryItem> next=new ArrayList<>(state.items);next.add(item);
-                try{LibraryStore.saveIfRevision(activity,state.revision,next);saved=true;}catch(LibraryStore.StaleIndexException retry){if(attempt==2)throw retry;}
+        Context app=activity.getApplicationContext();
+        IO.execute(()->{
+            try{
+                LibraryItem item=createNote(app,source.documentName,paper);
+                activity.runOnUiThread(()->{
+                    if(!activity.isDestroyed()&&!activity.isFinishing())open(activity,item,source);
+                });
+            }catch(IOException|RuntimeException failure){
+                activity.runOnUiThread(()->Toast.makeText(app,"无法创建笔记："+failure.getMessage(),Toast.LENGTH_LONG).show());
             }
-            committed=true;open(activity,item,source);
-        }catch(IOException|RuntimeException failure){if(created&&!committed)try{NoteStore.delete(activity,id);}catch(IOException ignored){}Toast.makeText(activity,"无法创建笔记："+failure.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+    }
+    static LibraryItem createNote(Context context,String title,String paper) throws IOException {
+        String id=UUID.randomUUID().toString(),name=title.trim().isEmpty()?"来源笔记":title+" · 笔记";
+        if(name.length()>512)name=name.substring(0,512);
+        synchronized(BackupManager.TRANSACTION_LOCK){
+            NoteStore.create(context,id,"blank",paper);
+            LibraryItem item=new LibraryItem();item.id=id;item.name=name;item.originalName=name;item.type="note";item.format="NOTE";item.template="blank";item.paper=paper;item.pages=1;item.created=item.modified=item.opened=System.currentTimeMillis();
+            try {LibraryStore.mutate(context,items->items.add(item));return item;}
+            catch(IOException|RuntimeException failure){
+                try {NoteStore.delete(context,id);} catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                throw failure;
+            }
+        }
     }
     private static void chooseExisting(Activity activity,ReaderSourceLink source){
-        LibraryStore.State state=LibraryStore.load(activity);ArrayList<LibraryItem> notes=new ArrayList<>();
-        for(LibraryItem item:state.items)if(item.isNote()&&!item.isTrashed())notes.add(item);
-        if(notes.isEmpty()){Toast.makeText(activity,"还没有笔记，请先新建笔记",Toast.LENGTH_SHORT).show();return;}
-        String[] names=new String[notes.size()];for(int i=0;i<names.length;i++)names[i]=notes.get(i).name;
-        new AlertDialog.Builder(activity).setTitle("选择已有笔记").setItems(names,(d,which)->open(activity,notes.get(which),source)).setNegativeButton("取消",null).show();
+        Context app=activity.getApplicationContext();
+        IO.execute(()->{
+            ArrayList<LibraryItem> notes=new ArrayList<>();
+            for(LibraryItem item:LibraryStore.load(app).items)if(item.isNote()&&!item.isTrashed())notes.add(item);
+            activity.runOnUiThread(()->{
+                if(activity.isFinishing()||activity.isDestroyed())return;
+                if(notes.isEmpty()){Toast.makeText(activity,"还没有笔记，请先新建笔记",Toast.LENGTH_SHORT).show();return;}
+                String[] names=new String[notes.size()];
+                for(int i=0;i<names.length;i++)names[i]=notes.get(i).name;
+                new AlertDialog.Builder(activity).setTitle("选择已有笔记")
+                    .setItems(names,(d,which)->open(activity,notes.get(which),source)).setNegativeButton("取消",null).show();
+            });
+        });
     }
     private static void open(Activity activity,LibraryItem note,ReaderSourceLink source){
         activity.startActivity(new Intent(activity,NoteActivity.class).putExtra("id",note.id).putExtra("name",note.name).putExtra(EXTRA_SOURCE,source.toUri()));

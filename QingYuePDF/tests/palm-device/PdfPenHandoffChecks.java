@@ -4,6 +4,7 @@ import android.os.Build;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import cn.qingyue.pdf.PdfReaderView;
+import cn.qingyue.pdf.ReaderDocument;
 
 /** Exercise the real PDF View on an initially blank middle page, using physical pointer IDs. */
 public final class PdfPenHandoffChecks {
@@ -84,6 +85,21 @@ public final class PdfPenHandoffChecks {
         reader.undo();
         require(!reader.canUndo()&&reader.canRedo(),"The mixed-stream pan created no extra ink or undo step");
         reader.jumpTo(1,.5f);
+        // Palm remains at index zero while the pen taps to position a PDF text box.
+        final int[] placed={0};
+        reader.setTextBoxListener(new PdfReaderView.TextBoxListener(){
+            public void placed(int page,float px,float py){if(page==1&&px>=0&&py>=0)placed[0]++;}
+            public void selected(ReaderDocument.TextBox box){}
+            public void moved(ReaderDocument.TextBox box,float px,float py){}
+        });
+        reader.beginTextPlacement();
+        send(MotionEvent.ACTION_DOWN,PALM,x+60,y+step);
+        pair(MotionEvent.ACTION_POINTER_DOWN,1,PALM,x+60,y+step,NIB,x,y);
+        pair(MotionEvent.ACTION_POINTER_UP,1,PALM,x+60,y+step,NIB,x,y);
+        require(placed[0]==1,"Pen at pointer index one places text while a palm is resting");
+        send(MotionEvent.ACTION_UP,PALM,x+60,y+step);
+        require(placed[0]==1,"Palm lift never duplicates PDF text");
+        reader.setTextBoxListener(null);
         return time;
     }
 

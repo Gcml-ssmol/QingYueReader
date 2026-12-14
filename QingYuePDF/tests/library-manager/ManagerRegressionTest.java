@@ -23,6 +23,7 @@ public final class ManagerRegressionTest {
 
     public static void main(String[] arguments) throws Exception {
         staleSnapshotCannotOverwriteMutation();
+        deleteAndRebuildUseCommittedMetadata();
         uncommittedFilesStayRetryable();
         cachedReadsAreIsolatedAndFreshReloadSeesExternalRestore();
         pageCommitPreservesConcurrentMetadata();
@@ -42,6 +43,33 @@ public final class ManagerRegressionTest {
         startupRecoversOrCleansDurableTrashTransactions();
         deletingLastPdfLeavesReadableEmptyLibrary();
         System.out.println("PASS: revision guard, synchronized atomic reads, damaged-index safety, attachment ownership, retryable and durable trash transactions, trash-only folder deletion and restore");
+    }
+
+    private static void deleteAndRebuildUseCommittedMetadata() throws Exception {
+        withContext("delete-guard",context -> {
+            final String A = java.util.UUID.randomUUID().toString();
+            LibraryItem stale = item(A,"old");
+            File payload = new File(context.getFilesDir(),A+".pdf");
+            Files.write(payload.toPath(),new byte[]{1,2,3});
+            LibraryItem live = stale.copy();
+            live.name = "renamed";
+            TrashManager.moveToTrash(live,111);
+            LibraryStore.save(context,items(live));
+            LibraryItem current = find(LibraryStore.rebuild(context,items(stale)),A);
+            equal("renamed",current.name,"rebuild must preserve the committed name");
+            equal(111L,current.trashedAt,"rebuild must not silently restore trash");
+            try (DocumentEditLease open = DocumentEditLease.acquire(context,A)) {
+                expect(IOException.class,()->LibraryDeletion.delete(context,current),"open editor must veto deletion");
+            }
+            LibraryStore.mutate(context,rows->TrashManager.restore(rows.get(0),120));
+            expect(IOException.class,()->LibraryDeletion.delete(context,current),"restored item no longer eligible");
+            LibraryStore.mutate(context,rows->TrashManager.moveToTrash(rows.get(0),130));
+            expect(IOException.class,()->LibraryDeletion.delete(context,current),"old confirmation invalid after re-trash");
+            yes(payload.isFile(),"stale confirmations leave original untouched");
+            LibraryDeletion.delete(context,find(LibraryStore.loadFresh(context),A));
+            no(payload.exists(),"confirmed deletion removes payload");
+            yes(LibraryStore.loadFresh(context).items.isEmpty(),"confirmed deletion removes index entry");
+        });
     }
 
     private static void pageCommitPreservesConcurrentMetadata() throws Exception {

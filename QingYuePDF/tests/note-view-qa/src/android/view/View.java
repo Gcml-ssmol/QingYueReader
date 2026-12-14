@@ -18,6 +18,8 @@ public class View {
  /** Fires every pending delayed callback, as if its delay had elapsed. */
  public void runDelayed(){ArrayList<Runnable> due=new ArrayList<>(delayedCallbacks);delayedCallbacks.clear();for(Runnable r:due)r.run();}
  public void requestUnbufferedDispatch(MotionEvent e){unbufferedRequests++;}public boolean isShown(){return true;}
+ public int localInvalidations;
+ public void postInvalidateOnAnimation(int left,int top,int right,int bottom){localInvalidations++;}
  public void setPadding(int l,int t,int r,int b){padding=t+b;}public void setBackground(Object d){}public void setBackgroundColor(int c){}
  public interface OnClickListener{void onClick(View v);}public void setOnClickListener(OnClickListener l){listener=l;}
  public void getWindowVisibleDisplayFrame(Rect r){r.set(visible.left,visible.top,visible.right,visible.bottom);}public void getLocationOnScreen(int[] p){p[0]=screenX;p[1]=screenY;}

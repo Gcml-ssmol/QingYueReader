@@ -11,7 +11,7 @@ if($LASTEXITCODE -ne 0){throw 'Live ink regression failed'}
 # Production canvas driven through the note-view-qa Android shims.
 $canvasClasses=Join-Path $BuildDirectory 'canvas-classes'
 New-Item -ItemType Directory -Force -Path $canvasClasses | Out-Null
-$production=@('NoteCanvasView','LiveInk','NoteInk','NoteStrokes','OneEuroFilter','PenDynamics','ShapeSnap','InkPrediction','StrokePredictor','NoteDocument','NoteEditorOps','NotePageLayout','InkStrokeRenderer','InkPage','InkInput','TouchNavigation','TwoFingerTap','PalmGuard','PalmEvents','ZoomLimits','NightInk','NightPageDisplay') | ForEach-Object { Join-Path $source ($_+'.java') }
+$production=@('NoteCanvasView','NoteImageLoader','LiveInk','NoteInk','NoteStrokes','OneEuroFilter','PenDynamics','ShapeSnap','InkPrediction','StrokePredictor','NoteDocument','NoteEditorOps','NotePageLayout','InkStrokeRenderer','InkPage','InkInput','TouchNavigation','TwoFingerTap','PalmGuard','PalmEvents','ZoomLimits','NightInk','NightPageDisplay') | ForEach-Object { Join-Path $source ($_+'.java') }
 $shims=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'tests/note-view-qa/src/android') -Recurse -Filter '*.java' | ForEach-Object FullName)
 $support=Join-Path $projectRoot 'tests/note-view-qa/src/cn/qingyue/pdf/Support.java'
 & javac -encoding UTF-8 --release 8 -d $canvasClasses @production @shims $support (Join-Path $PSScriptRoot 'CanvasInkMotionTest.java')

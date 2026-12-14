@@ -25,7 +25,7 @@ final class NotePageSidebar extends LinearLayout {
         list=new ListView(context);list.setDivider(null);list.setDividerHeight(dp(8));list.setFastScrollEnabled(false);list.setPadding(0,dp(4),0,dp(4));
         adapter=new BaseAdapter(){public int getCount(){return document.pageCount();}public Object getItem(int p){return p;}public long getItemId(int p){return p;}
             public View getView(int page,View recycled,ViewGroup parent){
-                Row row=recycled==null?new Row():(Row)recycled.getTag();row.page=page;row.preview.bindPage(page);
+                Row row=recycled==null?new Row():(Row)recycled.getTag();row.page=page;
                 int height=Math.round(Math.max(72,getWidth()-dp(24))*1.35f);if(row.preview.getLayoutParams().height!=height)row.preview.setLayoutParams(new LayoutParams(-1,height));updateRow(row);return row.card;
             }};list.setAdapter(adapter);addView(list,new LayoutParams(-1,0,1));
         LinearLayout ordering=new LinearLayout(context);ordering.setGravity(Gravity.CENTER);up=new IconButton(context,"up","将当前页上移");down=new IconButton(context,"down","将当前页下移");up.setOnClickListener(v->{int page=document.currentPage();if(page>0)actions.move(page,page-1);});down.setOnClickListener(v->{int page=document.currentPage();if(page+1<document.pageCount())actions.move(page,page+1);});ordering.addView(up,new LayoutParams(0,dp(48),1));ordering.addView(down,new LayoutParams(0,dp(48),1));addView(ordering);
@@ -40,27 +40,40 @@ final class NotePageSidebar extends LinearLayout {
         final TextView number=label("",12);final GradientDrawable border=new GradientDrawable();int page;
         Row(){card.setTag(this);card.setOrientation(VERTICAL);card.setPadding(dp(5),dp(5),dp(5),dp(3));border.setCornerRadius(dp(9));card.setBackground(border);card.addView(preview,new LayoutParams(-1,dp(120)));number.setMinHeight(dp(30));card.addView(number,new LayoutParams(-1,-2));card.setOnClickListener(v->actions.select(page));card.setOnLongClickListener(v->{actions.manage(page);return true;});}
     }
-    private void updateRow(Row row){boolean selected=row.page==document.currentPage();row.border.setColor(selected?AppColors.SOFT:AppColors.BACKGROUND);row.border.setStroke(dp(selected?2:1),selected?AppColors.ACCENT:AppColors.BORDER);row.number.setText((selected?"● ":"")+(document.infinite()?"画布 ":"")+(row.page+1)+" / "+document.pageCount());row.card.setContentDescription((document.infinite()?"独立画布 "+(row.page+1):"第 "+(row.page+1)+" 页")+(selected?"，当前":"，点击跳转")+"，长按操作菜单");row.preview.invalidate();}
+    private void updateRow(Row row){
+        boolean selected=row.page==document.currentPage();
+        row.border.setColor(selected?AppColors.SOFT:AppColors.BACKGROUND);
+        row.border.setStroke(dp(selected?2:1),selected?AppColors.ACCENT:AppColors.BORDER);
+        row.number.setText((selected?"● ":"")+(document.infinite()?"画布 ":"")+(row.page+1)+" / "+document.pageCount());
+        row.card.setContentDescription((document.infinite()?"独立画布 "+(row.page+1):"第 "+(row.page+1)+" 页")
+                +(selected?"，当前":"，点击跳转")+"，长按操作菜单");
+        row.preview.bindPage(row.page);
+    }
     void refresh(boolean force){
-        int page=document.currentPage(),count=document.pageCount();title.setText((document.infinite()?"独立画布 · ":"页面 · ")+count);insertButton.setContentDescription((document.infinite()?"独立画布 "+(page+1):"当前第 "+(page+1)+" 页")+"的插入、复制、清空和删除等操作");if(appendButton!=null){appendButton.setContentDescription("新建独立画布，不与当前画布拼接");appendButton.setEnabled(editingEnabled);}up.setEnabled(editingEnabled&&page>0);down.setEnabled(editingEnabled&&page+1<count);
-        if(force||count!=previousCount)adapter.notifyDataSetChanged();else for(int i=0;i<list.getChildCount();i++)updateRow((Row)list.getChildAt(i).getTag());
-        if(page!=previousPage&&(page<list.getFirstVisiblePosition()||page>list.getLastVisiblePosition()))list.setSelection(page);previousPage=page;previousCount=count;
-    }
-    void refreshSelection(){
         int page=document.currentPage(),count=document.pageCount();
-        title.setText((document.infinite()?"独立画布 · ":"页面 · ")+count);up.setEnabled(editingEnabled&&page>0);down.setEnabled(editingEnabled&&page+1<count);if(appendButton!=null)appendButton.setEnabled(editingEnabled);
-        for(int i=0;i<list.getChildCount();i++){
-            Row row=(Row)list.getChildAt(i).getTag();
-            boolean selected=row.page==page;
-            row.border.setColor(selected?AppColors.SOFT:AppColors.BACKGROUND);
-            row.border.setStroke(dp(selected?2:1),selected?AppColors.ACCENT:AppColors.BORDER);
-            row.number.setText((selected?"● ":"")+(document.infinite()?"画布 ":"")+(row.page+1)+" / "+count);
-            row.card.setContentDescription((document.infinite()?"独立画布 "+(row.page+1):"第 "+(row.page+1)+" 页")+(selected?"，当前":"，点击跳转")+"，长按操作菜单");
+        boolean newSelection=page!=previousPage;
+        if(force||count!=previousCount||newSelection){
+            title.setText((document.infinite()?"独立画布 · ":"页面 · ")+count);
+            insertButton.setContentDescription((document.infinite()?"独立画布 "+(page+1):"当前第 "+(page+1)+" 页")+"的插入、复制、清空和删除等操作");
+            if(appendButton!=null){
+                appendButton.setContentDescription("新建独立画布，不与当前画布拼接");
+                appendButton.setEnabled(editingEnabled&&document.canAddPage());
+            }
+            up.setEnabled(editingEnabled&&page>0);
+            down.setEnabled(editingEnabled&&page+1<count);
         }
-        if(page!=previousPage&&(page<list.getFirstVisiblePosition()||page>list.getLastVisiblePosition()))list.setSelection(page);
-        previousPage=page;
+        if(force||count!=previousCount)adapter.notifyDataSetChanged();
+        else for(int i=0;i<list.getChildCount();i++){
+            Row row=(Row)list.getChildAt(i).getTag();
+            if(row.page<0||row.page>=count)continue;
+            if(newSelection&&(row.page==page||row.page==previousPage))updateRow(row);
+            else row.preview.bindPage(row.page);
+        }
+        if(newSelection&&(page<list.getFirstVisiblePosition()||page>list.getLastVisiblePosition()))list.setSelection(page);
+        previousPage=page;previousCount=count;
     }
-    void setEditingEnabled(boolean enabled){if(editingEnabled==enabled)return;editingEnabled=enabled;refreshSelection();}
+    void refreshSelection(){refresh(false);}
+    void setEditingEnabled(boolean enabled){if(editingEnabled==enabled)return;editingEnabled=enabled;refresh(true);}
     private TextView label(String value,int size){TextView label=new TextView(getContext());label.setText(value);label.setTextColor(AppColors.INK);label.setTextSize(size);label.setGravity(Gravity.CENTER);return label;}
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
 }

@@ -37,6 +37,8 @@ public class ThemedActivity extends Activity {
         super.onPostCreate(state); applyChrome();
         NoteMotion.applyActivityTransition(this, true);
     }
+    protected final boolean paletteIsCurrent() { return paletteRevision == AppColors.revision(); }
+
     @Override protected void onResume() {
         super.onResume();
         AppColors.apply(this);

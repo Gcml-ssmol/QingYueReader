@@ -7,23 +7,15 @@ import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.InputFilter;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -34,7 +26,7 @@ public final class NoteDialogs {
     public interface PreferencesChanged { void changed(boolean stylusOnly, boolean twoFingerUndo, boolean twice); }
 
     public static Dialog create(Activity owner, Created callback) {
-        Card card = new Card(owner);
+        CardDialog card = new CardDialog(owner,420,28);
         header(card, "新建笔记", "从无限草稿开始，也可选分页纸张", "note");
         gap(card.body, 18);
         EditText name = new EditText(owner);
@@ -145,7 +137,7 @@ public final class NoteDialogs {
     }
 
     public static Dialog settings(Activity owner, boolean stylusOnly, boolean twoFingerUndo, boolean twice, PreferencesChanged changed, Runnable fit) {
-        Card card = new Card(owner);
+        CardDialog card = new CardDialog(owner,420,28);
         header(card, "笔记设置", "让书写更顺手", "settings");
         final boolean[] values = {stylusOnly, twoFingerUndo, twice};
         final LinearLayout[] twiceRow = new LinearLayout[1];
@@ -180,7 +172,7 @@ public final class NoteDialogs {
     }
 
     private interface Toggled { void changed(boolean checked); }
-    private static LinearLayout toggle(Card card, String title, String detail, boolean checked, Toggled callback) {
+    private static LinearLayout toggle(CardDialog card, String title, String detail, boolean checked, Toggled callback) {
         LinearLayout group = row(card.owner);
         group.setPadding(dp(card.owner, 14), dp(card.owner, 12), dp(card.owner, 12), dp(card.owner, 12));
         group.setBackground(shape(card.owner, AppColors.BACKGROUND, 14));
@@ -202,7 +194,7 @@ public final class NoteDialogs {
         return group;
     }
 
-    private static void header(Card card, String title, String subtitle, String kind) {
+    private static void header(CardDialog card, String title, String subtitle, String kind) {
         LinearLayout header = row(card.owner);
         IconButton icon = new IconButton(card.owner, kind, "");
         icon.setTint(AppColors.ACCENT_DARK);
@@ -269,29 +261,4 @@ public final class NoteDialogs {
         }
     }
 
-    private static final class Card extends Dialog {
-        final Activity owner; final LinearLayout body;
-        ViewTreeObserver.OnGlobalLayoutListener listener; int width, height;
-        Card(Activity owner) {
-            super(owner, theme(owner)); this.owner = owner; requestWindowFeature(Window.FEATURE_NO_TITLE); setCanceledOnTouchOutside(true);
-            body = column(owner); body.setPadding(dp(owner, 20), dp(owner, 20), dp(owner, 20), dp(owner, 22)); body.setFocusableInTouchMode(true);
-            ScrollView scroll = new ScrollView(owner); scroll.setVerticalScrollBarEnabled(false); scroll.setBackground(shape(owner, AppColors.SURFACE, 22)); scroll.setClipToOutline(true); scroll.addView(body);
-            setContentView(scroll, new ViewGroup.LayoutParams(-1, -1));
-            Window window = getWindow(); if (window != null) { window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT)); window.setGravity(Gravity.CENTER); window.setDimAmount(.25f); window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN); }
-        }
-        @Override public void show() { super.show(); body.requestFocus(); if (getWindow() != null && listener == null) { listener = this::fit; getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(listener); } fit(); }
-        void fit() {
-            if (getWindow() == null) return;
-            Rect visible = UiMetrics.visibleFrame(owner.getWindow().getDecorView(), getWindow().getDecorView());
-            if (visible.width() <= 0 || visible.height() <= 0) return;
-            int nextWidth = UiMetrics.dialogWidth(owner, visible.width(), 420, 28);
-            body.measure(View.MeasureSpec.makeMeasureSpec(nextWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            int nextHeight = Math.max(1, Math.min(body.getMeasuredHeight(), visible.height() - dp(owner, 28)));
-            if (nextWidth != width || nextHeight != height) { width = nextWidth; height = nextHeight; getWindow().setLayout(width, height); }
-        }
-        void release() { if (getWindow() != null && listener != null) { ViewTreeObserver observer = getWindow().getDecorView().getViewTreeObserver(); if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listener); listener = null; } }
-        @Override public void dismiss() { release(); super.dismiss(); }
-        @Override protected void onStop() { release(); super.onStop(); }
-        static int theme(Context context) { TypedValue value = new TypedValue(); context.getTheme().resolveAttribute(android.R.attr.alertDialogTheme, value, true); return value.resourceId; }
-    }
 }
