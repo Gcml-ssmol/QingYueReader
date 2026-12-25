@@ -43,6 +43,13 @@ public final class PdfPageInsertionTest {
             LibraryStore.save(context,Arrays.asList(item,note));
             ReaderDocument reader=new ReaderDocument();bookmarkId=reader.addBookmark(2,"自定义书签").id;
             reader.addMarkup(1,0xff112233,"original quote",Collections.singletonList(new ReaderDocument.Box(.1f,.2f,.3f,.4f)));
+            File photos=ReaderStore.photoDirectory(root,id);
+            check(photos.mkdirs(),"create image directory");
+            String image=UUID.randomUUID()+".png";
+            java.awt.image.BufferedImage pixels=new java.awt.image.BufferedImage(13,9,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            pixels.setRGB(0,0,0x88991100);javax.imageio.ImageIO.write(pixels,"png",new File(photos,image));
+            Files.write(new File(photos,UUID.randomUUID()+".jpg").toPath(),new byte[]{1,2,3});
+            reader.replacePhotos(Collections.singletonList(new ReaderDocument.Photo(image,1,new ReaderDocument.Box(.1f,.15f,.4f,.35f))));
             reader.addTextBox(2,"旧页文字",0xff000000,.2f,.3f,.04f);ReaderStore.save(root,id,reader);
             InkStore.save(root,id+"-1",STROKES);InkStore.prepareClear(id+"-1",STROKES);InkStore.save(root,id+"-1",STROKES);
             OcrSidecar.saveVerified(context,id,1,originalHash,originalHash,"保存的 OCR 修订");
@@ -65,6 +72,7 @@ public final class PdfPageInsertionTest {
         LibraryItem item=f.item();check(item.pages==4&&item.page==moved(2,index),"index pages/reading position");check(item.hash.equals(f.originalHash),"import identity changed");
         check(new File(LibraryStore.attachmentsDirectory(f.context),item.attachment).isFile(),"original attachment lost");
         ReaderDocument reader=ReaderStore.load(f.root,f.id);check(reader.bookmarks().get(0).page==moved(2,index)&&reader.bookmarks().get(0).id.equals(f.bookmarkId),"bookmark identity/page");
+        check(reader.photos().get(0).page==moved(1,index)&&reader.photos().get(0).bounds.left==.1f,"image did not follow original page");
         check(reader.markups().get(0).page==moved(1,index)&&reader.textBoxes().get(0).page==moved(2,index),"reader annotation page");
         check(InkStore.load(f.root,f.id+"-"+moved(1,index)).size()==1,"ink lost");check(InkStore.loadClearRecovery(f.root,f.id+"-"+moved(1,index)).size()==1,"clear recovery lost");
         check(InkStore.load(f.root,f.id+"-"+index).isEmpty(),"new blank inherited old ink");
@@ -77,12 +85,23 @@ public final class PdfPageInsertionTest {
             // The inserted page remains a normal writable page after closing and reopening.
             InkStore.save(f.root,f.id+"-"+index,STROKES);check(InkStore.load(f.root,f.id+"-"+index).size()==1,"new page not writable");
             if(index==1){
-                File exported=new File(f.root,"inserted-annotated.pdf");try(OutputStream output=new FileOutputStream(exported)){PdfAnnotationExporter.Report report=PdfAnnotationExporter.exportPdf(f.context,f.pdf,f.root,f.id,ReaderStore.load(f.root,f.id),PdfAnnotationExporter.PageRange.all(4),output,()->false,null);check(report.pages==4&&report.inkStrokes==2,"annotated export page/ink count");}
+                File exported=new File(f.root,"inserted-annotated.pdf");try(OutputStream output=new FileOutputStream(exported)){PdfAnnotationExporter.Report report=PdfAnnotationExporter.exportPdf(f.context,f.pdf,f.root,f.id,ReaderStore.load(f.root,f.id),PdfAnnotationExporter.PageRange.all(4),output,()->false,null);check(report.pages==4&&report.inkStrokes==2&&report.photos==1,"annotated export page/ink count");}
                 try(PDDocument doc=PDDocument.load(exported)){check(doc.getNumberOfPages()==4&&doc.getPage(1).hasContents(),"export lost writable inserted page");check(doc.getPage(2).getCOSObject().getInt("OriginalPage")==1&&doc.getPage(2).hasContents(),"export moved old page/annotation incorrectly");}
                 File archive=new File(f.root,"inserted.qyb");BackupManager.createSnapshot(f.context,LibraryStore.load(f.context).items,archive,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
                 File restored=Files.createTempDirectory("qingyue-insert-restored-").toFile();Context context=new Context(restored);BackupManager.restore(context,archive,BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
                 try(PDDocument pdf=PDDocument.load(new File(restored,f.id+".pdf"))){check(pdf.getNumberOfPages()==4,"backup restored stale PDF");}
                 check(ReaderStore.load(restored,f.id).bookmarks().get(0).page==3,"backup restored old bookmark");check(InkStore.load(restored,f.id+"-1").size()==1,"backup lost new page ink");
+                ReaderDocument.Photo savedPhoto=ReaderStore.load(restored,f.id).photos().get(0);
+                File images=ReaderStore.photoDirectory(restored,f.id);
+                check(images.list().length==1&&savedPhoto.page==2,"backup must include only referenced images");
+                check(Arrays.equals(Files.readAllBytes(new File(images,savedPhoto.file).toPath()),
+                        Files.readAllBytes(new File(ReaderStore.photoDirectory(f.root,f.id),savedPhoto.file).toPath())),"restored image bytes");
+                BackupManager.restore(context,archive,BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+                boolean copied=false;
+                for(LibraryItem duplicate:LibraryStore.load(context).items)if(!duplicate.isNote()&&!duplicate.id.equals(f.id)){
+                    copied=ReaderStore.load(restored,duplicate.id).photos(2).size()==1&&new File(ReaderStore.photoDirectory(restored,duplicate.id),savedPhoto.file).isFile();
+                }
+                check(copied,"ID remapping lost images");
                 check(ReaderSourceLink.parse(NoteStore.load(context,f.noteId).items().get(0).image).page==3,"backup source link reverted");
             }
         }

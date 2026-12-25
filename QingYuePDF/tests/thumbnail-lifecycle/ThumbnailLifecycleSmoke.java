@@ -31,6 +31,15 @@ public final class ThumbnailLifecycleSmoke {
             }
             for(Bitmap bitmap:attached){check(!bitmap.isRecycled(),"close recycled a delivered bitmap");bitmap.draw();}
 
+            int[] overlays={0};
+            try(PdfThumbnailProvider provider=new PdfThumbnailProvider(valid,(page,bitmap)->overlays[0]++)){
+                Bitmap one=request(provider,1),two=request(provider,2);
+                provider.invalidatePage(1);
+                check(request(provider,1)!=one&&!one.isRecycled(),"photo edit must refresh only its page");
+                Bitmap[] cached={null};
+                provider.request(2,320,(page,image,error)->cached[0]=image);
+                check(cached[0]==two&&overlays[0]==3,"unmodified thumbnail should stay cached");
+            }
             File missing=new File(valid.getParentFile(),"missing-thumbnail-"+System.nanoTime()+".pdf");
             try(PdfThumbnailProvider provider=new PdfThumbnailProvider(missing)) {
                 final int[] calls={0};

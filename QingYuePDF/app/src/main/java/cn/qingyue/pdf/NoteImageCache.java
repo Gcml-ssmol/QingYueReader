@@ -29,6 +29,7 @@ final class NoteImageCache {
     }
     private final View view;
     private final String noteId;
+    private final java.io.File imageFolder;
     private final LinkedHashMap<String,Integer> visible=new LinkedHashMap<>();
     private final NoteImageLoader.Failures failures=new NoteImageLoader.Failures();
     private final int limit;
@@ -38,8 +39,12 @@ final class NoteImageCache {
     private volatile int generation;
 
     NoteImageCache(View view,String noteId){this(view,noteId,false);}
-    NoteImageCache(View view,String noteId,boolean thumbnail){
-        this.view=view;this.noteId=noteId;
+    NoteImageCache(View view,String noteId,boolean thumbnail){this(view,noteId,null,thumbnail);}
+    static NoteImageCache forFolder(View view,java.io.File folder,boolean thumbnail){
+        return new NoteImageCache(view,null,folder,thumbnail);
+    }
+    private NoteImageCache(View view,String noteId,java.io.File folder,boolean thumbnail){
+        this.view=view;this.noteId=noteId;this.imageFolder=folder;
         worker=thumbnail?PREVIEWS:DECODER;
         limit=thumbnail?320*1024:budget(Runtime.getRuntime().maxMemory());
         bitmaps=new LruCache<String,Entry>(limit){
@@ -95,7 +100,8 @@ final class NoteImageCache {
         pending=true;
         worker.execute(()->{
             if(ticket!=generation)return;
-            Bitmap bitmap=NoteImageLoader.decode(app,noteId,file,edge);
+            Bitmap bitmap=imageFolder==null?NoteImageLoader.decode(app,noteId,file,edge)
+                    :NoteImageLoader.decode(new java.io.File(imageFolder,file),edge);
             if(ticket!=generation){if(bitmap!=null)bitmap.recycle();return;}
             view.post(()->{
                 if(ticket!=generation){if(bitmap!=null)bitmap.recycle();return;}

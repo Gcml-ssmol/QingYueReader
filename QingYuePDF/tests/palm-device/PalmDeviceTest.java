@@ -101,6 +101,12 @@ public final class PalmDeviceTest extends Instrumentation {
             ui(() -> { startHorizontalSwipe(); return null; });
             awaitPage(2);
             ui(() -> { finishHorizontalChecks(); return null; });
+            awaitPage(0);
+            ui(()->{
+                new cn.qingyue.pdf.PdfPhotoChecks(reader,this::require,
+                        (action,tool,x,y,elapsed,palm)->event(action,tool,new float[]{x},new float[]{y},elapsed,palm)).run();
+                return null;
+            });
             code = Activity.RESULT_OK;
         } catch (Throwable problem) {
             java.io.StringWriter trace = new java.io.StringWriter();

@@ -6,6 +6,59 @@ import java.util.*;
 public final class ReaderModuleTest {
     private static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
     private static void invalid(byte[] bytes)throws Exception{try{ReaderDocument.read(new ByteArrayInputStream(bytes));throw new AssertionError("invalid reader data accepted");}catch(IOException expected){}}
+    private static void photos()throws Exception{
+        String name=UUID.randomUUID()+".png";
+        ReaderDocument.Box visible=new ReaderDocument.Box(.12f,.2f,.75f,.9f);
+        ReaderDocument.Photo original=ReaderDocument.Photo.fit(name,2,640,400,visible);
+        ReaderDocument.Box b=original.bounds;
+        check(b.left>visible.left&&b.top>visible.top&&b.right<visible.right&&b.bottom<visible.bottom,"fit outside viewport");
+        for(boolean left:new boolean[]{false,true})for(boolean top:new boolean[]{false,true}){
+            for(float drag:new float[]{-5,-.02f,.02f,5}){
+                ReaderDocument.Box changed=original.resized(left,top,left?-drag:drag,top?-drag:drag,.05f,1.25f).bounds;
+                check(changed.left>=0&&changed.top>=0&&changed.right<=1&&changed.bottom<=1.25f,"resize overflow");
+                check(Math.abs((changed.right-changed.left)/(changed.bottom-changed.top)-1.6)<.00002,"distorted ratio");
+                check((left?changed.right==b.right:changed.left==b.left)&&(top?changed.bottom==b.bottom:changed.top==b.top),"opposite corner moved");
+            }
+        }
+        ReaderDocument.Photo moved=original.moved(5,-5,1.25f);
+        check(moved.bounds.right==1&&moved.bounds.top==0,"drag not clipped");
+        ReaderDocument doc=new ReaderDocument();
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();doc.write(bytes);
+        check(bytes.toByteArray()[7]==2&&ReaderDocument.read(new ByteArrayInputStream(bytes.toByteArray())).photos().isEmpty(),"v2 compatibility");
+        doc.replacePhotos(Collections.singletonList(original));
+        ReaderDocument copied=doc.copy();
+        doc.replacePhotos(Collections.emptyList());bytes.reset();copied.write(bytes);
+        byte[] raw=bytes.toByteArray();
+        check(raw[7]==3,"photo version");
+        ReaderDocument after=ReaderDocument.read(new ByteArrayInputStream(raw));
+        check(after.insertingPage(1,3).photos(3).get(0).file.equals(name)&&after.photos(2).get(0).bounds.top==b.top,"page insert anchor");
+        invalid(Arrays.copyOf(raw,raw.length-1));
+        raw[raw.length-21]=(byte)'/';invalid(raw);
+        for(String bad:Arrays.asList("../"+name,"/sdcard/"+name,"test.png",name+".png",name+"\n")){
+            try{new ReaderDocument.Photo(bad,0,b);throw new AssertionError("unsafe filename");}catch(IllegalArgumentException expected){}
+        }
+        try{doc.replacePhotos(Arrays.asList(original,moved));throw new AssertionError("duplicate image");}catch(IllegalArgumentException expected){}
+        PdfPhotoHistory history=new PdfPhotoHistory();
+        history.setWriter(next->{doc.replacePhotos(next);return true;});
+        InkPage ink=new InkPage(Collections.emptyList());
+        check(history.change(null,original,ink),"insert");
+        ink.add(new InkPage.Stroke(0xff222222,.006f,new float[]{.2f,.2f}));
+        check(history.undoOrder(2)<ink.undoOrder(),"ink order");
+        check(history.change(original,moved,ink)&&history.undoOrder(2)>ink.undoOrder(),"move order");
+        check(history.replay(2,false)&&ink.undo()&&history.redoOrder(2)>ink.redoOrder(),"mixed redo order");
+        check(history.change(original,null,ink)&&!ink.canRedo()&&history.redoOrder(2)==Long.MAX_VALUE,"redo branch invalidation");
+        check(history.replay(2,false)&&doc.photos().get(0)==original,"undo delete");
+        ReaderDocument.Photo other=ReaderDocument.Photo.fit(UUID.randomUUID()+".jpg",0,4,3,visible);
+        check(history.change(null,other,null)&&history.replay(2,false)&&doc.photos().get(0)==other,"cross-page undo");
+        check(history.replay(2,true)&&doc.photos().size()==2,"cross-page redo");
+        history.setWriter(next->false);
+        check(!history.change(original,null,null)&&history.page(2).size()==1,"stale window edit must not publish");
+        history.setWriter(next->{doc.replacePhotos(next);return true;});
+        for(int i=0;i<150;i++)history.change(i%2==0?original:moved,i%2==0?moved:original,null);
+        int depth=0;while(history.replay(2,false))depth++;
+        check(depth==128,"unbounded undo history");
+        System.out.println("PASS: PDF photo placement, four corners, storage v2/v3, path validation, history and stale edits");
+    }
     private static void chunkedInkStorage() throws IOException {
         int[] reads={0},writes={0};
         ByteArrayOutputStream bytes=new ByteArrayOutputStream(){
@@ -41,6 +94,7 @@ public final class ReaderModuleTest {
     }
     public static void main(String[] args)throws Exception {
         chunkedInkStorage();
+        photos();
         sharedInkHistory();
         File root=new File(System.getProperty("reader.test.root"));check(root.mkdirs()||root.isDirectory(),"test root");
         ReaderDocument document=new ReaderDocument();ReaderDocument.Bookmark bookmark=document.addBookmark(8,"定理 3");document.addMarkup(8,0xfff6c343,"随机变量",Arrays.asList(new ReaderDocument.Box(.1f,.2f,.3f,.24f),new ReaderDocument.Box(.32f,.2f,.5f,.24f)));

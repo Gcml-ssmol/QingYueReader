@@ -7,5 +7,8 @@ public class Bitmap {
     public static Bitmap createBitmap(int width,int height,Config config){return lastCreated=new Bitmap(width,height);}
     public void eraseColor(int color){} public int getWidth(){return width;} public int getHeight(){return height;}
     public boolean compress(CompressFormat format,int quality,OutputStream output){return true;}
+    java.awt.image.BufferedImage pixels;
+    public boolean hasAlpha(){return pixels!=null&&pixels.getColorModel().hasAlpha();}
+    public void getPixels(int[] buffer,int offset,int stride,int x,int y,int w,int h){pixels.getRGB(x,y,w,h,buffer,offset,stride);}
     public boolean isRecycled(){return recycled;} public void recycle(){recycled=true;}
 }

@@ -4,9 +4,10 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Small, forward-rejecting sidecar for bookmarks and selectable-text highlights. */
+/** Small, forward-rejecting sidecar for bookmarks, highlights, text and placed images. */
 public final class ReaderDocument {
-    private static final int MAGIC=0x51524452, VERSION=2;
+    private static final int MAGIC=0x51524452, VERSION=3;
+    static final int MAX_PHOTOS=5000;
     private static final int MAX_BOOKMARKS=5000, MAX_MARKUPS=20000, MAX_BOXES=200000;
 
     public static final class Box {
@@ -45,11 +46,65 @@ public final class ReaderDocument {
             this.page=page;this.text=cleanText(text);if(this.text.isEmpty())throw new IllegalArgumentException("Empty text box");this.color=color;this.x=x;this.y=y;this.size=size;this.createdAt=Math.max(0,createdAt);
         }
     }
+    /** Immutable placement. The file is local and its unique name survives page insertion and restore. */
+    public static final class Photo {
+        private static final java.util.regex.Pattern NAME=java.util.regex.Pattern.compile(
+                "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png)");
+        public final String file;
+        public final int page;
+        public final Box bounds;
+        public static boolean validName(String name){return name!=null&&NAME.matcher(name).matches();}
+        public Photo(String file,int page,Box bounds){
+            if(!validName(file)||page<0||bounds==null||bounds.left>=bounds.right||bounds.top>=bounds.bottom)
+                throw new IllegalArgumentException("Invalid PDF photo");
+            this.file=file;this.page=page;this.bounds=bounds;
+        }
+        static Photo fit(String file,int page,int pixelsWide,int pixelsHigh,Box visible){
+            if(pixelsWide<=0||pixelsHigh<=0)throw new IllegalArgumentException("Image dimensions");
+            float scale=Math.min(.68f*(visible.right-visible.left)/pixelsWide,.68f*(visible.bottom-visible.top)/pixelsHigh);
+            float halfW=pixelsWide*scale*.5f,halfH=pixelsHigh*scale*.5f;
+            float x=(visible.left+visible.right)*.5f,y=(visible.top+visible.bottom)*.5f;
+            return new Photo(file,page,new Box(x-halfW,y-halfH,x+halfW,y+halfH));
+        }
+        Photo moved(float dx,float dy,float pageHeight){
+            Box b=bounds;
+            dx=Math.max(-b.left,Math.min(dx,1-b.right));
+            dy=Math.max(-b.top,Math.min(dy,pageHeight-b.bottom));
+            return new Photo(file,page,new Box(Math.max(0,b.left+dx),Math.max(0,b.top+dy),
+                    Math.min(1,b.right+dx),Math.min(pageHeight,b.bottom+dy)));
+        }
+        /** Project the drag onto the original diagonal. A corner never crosses its fixed opposite. */
+        Photo resized(boolean left,boolean top,float dx,float dy,float minEdge,float pageHeight){
+            Box b=bounds;
+            float w=b.right-b.left,h=b.bottom-b.top,anchorX=left?b.right:b.left,anchorY=top?b.bottom:b.top;
+            float limit=Math.min((left?anchorX:1-anchorX)/w,(top?anchorY:pageHeight-anchorY)/h);
+            float ratio=1+((left?-dx:dx)*w+(top?-dy:dy)*h)/(w*w+h*h);
+            float scale=Math.min(limit,Math.max(Math.min(1,minEdge/Math.max(w,h)),ratio));
+            return new Photo(file,page,new Box(left?Math.max(0,anchorX-w*scale):anchorX,
+                    top?Math.max(0,anchorY-h*scale):anchorY,left?anchorX:Math.min(1,anchorX+w*scale),
+                    top?anchorY:Math.min(pageHeight,anchorY+h*scale)));
+        }
+    }
+
     private static String cleanText(String value){if(value==null)return "";String result=value.replace("\r\n","\n").replace('\r','\n').replace('\u0000',' ').replace("\t","    ");if(result.length()>8192)throw new IllegalArgumentException("文字框最多 8192 个字符（制表符按四个空格计算）");return result;}
 
     private final ArrayList<Bookmark> bookmarks=new ArrayList<>();
     private final ArrayList<Markup> markups=new ArrayList<>();
     private final ArrayList<TextBox> textBoxes=new ArrayList<>();
+
+    private final ArrayList<Photo> photos=new ArrayList<>();
+    public List<Photo> photos(){return Collections.unmodifiableList(new ArrayList<>(photos));}
+    public List<Photo> photos(int page){
+        ArrayList<Photo> result=new ArrayList<>();
+        for(Photo p:photos)if(p.page==page)result.add(p);
+        return result;
+    }
+    void replacePhotos(List<Photo> values){
+        if(values==null||values.size()>MAX_PHOTOS)throw new IllegalArgumentException("Too many PDF photos");
+        HashSet<String> names=new HashSet<>();
+        for(Photo item:values)if(item==null||!names.add(item.file))throw new IllegalArgumentException("Duplicate PDF photo");
+        photos.clear();photos.addAll(values);
+    }
 
     public List<Bookmark> bookmarks(){return Collections.unmodifiableList(new ArrayList<>(bookmarks));}
     public List<Markup> markups(){return Collections.unmodifiableList(new ArrayList<>(markups));}
@@ -60,7 +115,7 @@ public final class ReaderDocument {
     public TextBox addTextBox(int page,String text,int color,float x,float y,float size){if(textBoxes.size()>=5000)throw new IllegalStateException("Too many text boxes");TextBox item=new TextBox(UUID.randomUUID().toString(),page,text,color,x,y,size,System.currentTimeMillis());textBoxes.add(item);return item;}
     public TextBox updateTextBox(TextBox old,String text,int color,float x,float y,float size){if(old==null)throw new IllegalArgumentException("text box");for(int i=0;i<textBoxes.size();i++)if(textBoxes.get(i).id.equals(old.id)){TextBox item=new TextBox(old.id,old.page,text,color,x,y,size,old.createdAt);textBoxes.set(i,item);return item;}throw new IllegalArgumentException("Unknown text box");}
     /** Detached snapshot suitable for worker-thread persistence/export. Items are immutable. */
-    public ReaderDocument copy(){ReaderDocument result=new ReaderDocument();result.bookmarks.addAll(bookmarks);result.markups.addAll(markups);result.textBoxes.addAll(textBoxes);return result;}
+    public ReaderDocument copy(){ReaderDocument result=new ReaderDocument();result.bookmarks.addAll(bookmarks);result.markups.addAll(markups);result.textBoxes.addAll(textBoxes);result.photos.addAll(photos);return result;}
     /** Preserve stable IDs and coordinates while their original pages move. */
     public ReaderDocument insertingPage(int index,int oldCount)throws IOException {
         if(index<0||index>oldCount)throw new IOException("插页位置无效");
@@ -68,6 +123,7 @@ public final class ReaderDocument {
         for(Bookmark b:bookmarks)result.bookmarks.add(new Bookmark(b.id,shift(b.page,index,oldCount),b.label,b.createdAt));
         for(Markup m:markups)result.markups.add(new Markup(m.id,shift(m.page,index,oldCount),m.color,m.quote,m.boxes,m.createdAt));
         for(TextBox t:textBoxes)result.textBoxes.add(new TextBox(t.id,shift(t.page,index,oldCount),t.text,t.color,t.x,t.y,t.size,t.createdAt));
+        for(Photo p:photos)result.photos.add(new Photo(p.file,shift(p.page,index,oldCount),p.bounds));
         return result;
     }
     private static int shift(int page,int index,int oldCount)throws IOException {if(page<0||page>=oldCount)throw new IOException("批注页码超出原文档，已取消插页");return page>=index?page+1:page;}
@@ -109,6 +165,14 @@ public final class ReaderDocument {
                 result.markups.add(new Markup(id,page,color,quote,boxes,created));
             }
             if(version>=2){int count=in.readInt();if(count<0||count>5000)throw new IOException("Invalid text box count");for(int i=0;i<count;i++)result.textBoxes.add(new TextBox(readString(in,80),in.readInt(),readString(in,8192),in.readInt(),in.readFloat(),in.readFloat(),in.readFloat(),in.readLong()));}
+            if(version>=3){
+                int count=in.readInt();
+                if(count<0||count>MAX_PHOTOS)throw new IOException("Invalid photo count");
+                ArrayList<Photo> entries=new ArrayList<>(count);
+                for(int i=0;i<count;i++)entries.add(new Photo(readString(in,40),in.readInt(),
+                        new Box(in.readFloat(),in.readFloat(),in.readFloat(),in.readFloat())));
+                result.replacePhotos(entries);
+            }
         }catch(IllegalArgumentException problem){throw new IOException("Invalid reader sidecar",problem);}
         if(in.read()!=-1)throw new IOException("Trailing reader data");return result;
     }
@@ -116,10 +180,18 @@ public final class ReaderDocument {
     public void write(OutputStream destination)throws IOException {
         int total=0;for(Markup item:markups)total+=item.boxes.size();
         if(bookmarks.size()>MAX_BOOKMARKS||markups.size()>MAX_MARKUPS||total>MAX_BOXES||textBoxes.size()>5000)throw new IOException("Reader sidecar is too large");
-        DataOutputStream out=new DataOutputStream(new BufferedOutputStream(destination));out.writeInt(MAGIC);out.writeInt(VERSION);
+        DataOutputStream out=new DataOutputStream(new BufferedOutputStream(destination));out.writeInt(MAGIC);out.writeInt(photos.isEmpty()?2:VERSION);
         out.writeInt(bookmarks.size());for(Bookmark item:bookmarks){writeString(out,item.id);out.writeInt(item.page);writeString(out,item.label);out.writeLong(item.createdAt);}
         out.writeInt(markups.size());for(Markup item:markups){writeString(out,item.id);out.writeInt(item.page);out.writeInt(item.color);out.writeLong(item.createdAt);writeString(out,item.quote);out.writeInt(item.boxes.size());for(Box box:item.boxes){out.writeFloat(box.left);out.writeFloat(box.top);out.writeFloat(box.right);out.writeFloat(box.bottom);}}
         out.writeInt(textBoxes.size());for(TextBox item:textBoxes){writeString(out,item.id);out.writeInt(item.page);writeString(out,item.text);out.writeInt(item.color);out.writeFloat(item.x);out.writeFloat(item.y);out.writeFloat(item.size);out.writeLong(item.createdAt);}
+        if(!photos.isEmpty()){
+            out.writeInt(photos.size());
+            for(Photo p:photos){
+                writeString(out,p.file);out.writeInt(p.page);
+                Box b=p.bounds;
+                out.writeFloat(b.left);out.writeFloat(b.top);out.writeFloat(b.right);out.writeFloat(b.bottom);
+            }
+        }
         out.flush();
     }
 

@@ -14,7 +14,12 @@ final class NoteImageLoader {
 
     static Bitmap decode(Context app,String noteId,String name,int edge){
         try{
-            String path=new File(NoteStore.imagesDirectory(app,noteId),name).getAbsolutePath();
+            return decode(new File(NoteStore.imagesDirectory(app,noteId),name),edge);
+        }catch(IOException|RuntimeException|OutOfMemoryError unavailable){return null;}
+    }
+    static Bitmap decode(File image,int edge){
+        try{
+            String path=image.getAbsolutePath();
             BitmapFactory.Options options=new BitmapFactory.Options();
             options.inJustDecodeBounds=true;
             BitmapFactory.decodeFile(path,options);
@@ -30,7 +35,7 @@ final class NoteImageLoader {
                 options.inSampleSize=sample(dimension,Math.max(1,edge/2),0);
                 return BitmapFactory.decodeFile(path,options);
             }
-        }catch(IOException|RuntimeException|OutOfMemoryError unavailable){return null;}
+        }catch(RuntimeException|OutOfMemoryError unavailable){return null;}
     }
 
     // Subsampling a whole screenshot straight to a thumbnail can make one-pixel strokes

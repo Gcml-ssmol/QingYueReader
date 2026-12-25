@@ -34,8 +34,57 @@ public final class ReaderActions implements AutoCloseable {
     private boolean metadataWriteFailed;
     private Runnable refreshStatus;
 
+    private NoteImageImport.ImageCopy preparingPhoto;
+    private boolean photoReady,photoSavePending;
+    boolean importingPhoto(){return preparingPhoto!=null;}
+    boolean savingPhoto(){return photoSavePending;}
+    void preparePhoto(Uri uri,Runnable onReady){
+        if(closed||preparingPhoto!=null)return;
+        final Context app=owner.getApplicationContext();
+        final File folder=ReaderStore.photoDirectory(directory,documentId);
+        NoteImageImport.ImageCopy job=new NoteImageImport.ImageCopy(){
+            @Override void publish(Context context,File encoded,String name)throws IOException {
+                if(cancelled||!pdf.isFile())throw new IOException("原 PDF 已关闭，请重新选择图片");
+                if((!folder.isDirectory()&&!folder.mkdirs()&&!folder.isDirectory())
+                        ||!encoded.renameTo(new File(folder,name)))throw new IOException("无法保存图片，请检查存储空间");
+            }
+        };
+        preparingPhoto=job;photoReady=false;statusChanged();
+        // Closing waits for this serial queue before releasing the PDF's lease.
+        io.execute(()->{
+            job.read(app,uri);
+            main.post(()->{
+                if(closed||preparingPhoto!=job)return;
+                photoReady=true;onReady.run();
+            });
+        });
+    }
+    boolean photoReady(){return photoReady;}
+    void finishPhoto(int page,ReaderDocument.Box visible,Runnable prepareTools){
+        NoteImageImport.ImageCopy job=preparingPhoto;
+        if(job==null||closed||!photoReady)return;
+        preparingPhoto=null;photoReady=false;statusChanged();
+        if(job.error!=null){toast(job.error);return;}
+        if(!requireWritableMetadata())return;
+        if(document.photos().size()>=ReaderDocument.MAX_PHOTOS){toast("当前 PDF 的插图数量已达上限");return;}
+        try{
+            ReaderDocument.Photo photo=ReaderDocument.Photo.fit(job.filename,page,job.width,job.height,visible);
+            prepareTools.run();
+            if(!view.placePhoto(photo)&&metadataWritable)toast("图片无法插入，请检查原页面后重试");
+        }catch(IllegalArgumentException bad){toast("图片或原页尺寸无效，请更换图片重试");}
+    }
+    private boolean savePhotos(java.util.List<ReaderDocument.Photo> next){
+        if(!requireWritableMetadata())return false;
+        java.util.List<ReaderDocument.Photo> original=document.photos();
+        document.replacePhotos(next);
+        photoSavePending=true;
+        saveMetadata();
+        if(!metadataWritable){document.replacePhotos(original);photoSavePending=false;return false;}
+        return true;
+    }
+
     public ReaderActions(Activity owner,PdfReaderView view,File pdf,File directory,String documentId,String documentName,int pageCount){
-        if(owner==null||view==null||pdf==null||directory==null)throw new IllegalArgumentException("Reader actions input");this.owner=owner;this.view=view;this.pdf=pdf;this.directory=directory;this.documentId=documentId;this.documentName=documentName==null?"":documentName;this.pageCount=pageCount;this.searchSession=PdfSearchDialog.retainedSession(pdf);view.setTextBoxListener(new PdfReaderView.TextBoxListener(){public void selected(ReaderDocument.TextBox box){editText(box,null);}public void moved(ReaderDocument.TextBox box,float x,float y){if(!requireWritableMetadata())return;try{recordTextUndo();document.updateTextBox(box,box.text,box.color,x,y,box.size);textChanged();}catch(RuntimeException problem){toast("文字框移动失败，请重试");}}public void placed(int page,float x,float y){if(pendingText!=null&&requireWritableMetadata()){try{ReaderDocument.TextBox preview=new ReaderDocument.TextBox("preview",page,pendingText,pendingColor,0,0,pendingSize,0);float maxX=Math.max(0,1-PdfTextBoxes.estimatedWidth(preview)),maxY=Math.max(0,view.pageHeight(page)-PdfTextBoxes.lines(pendingText).size()*PdfTextBoxes.lineHeight(preview));recordTextUndo();document.addTextBox(page,pendingText,pendingColor,Math.min(x,maxX),Math.min(y,maxY),pendingSize);if(PdfTextBoxes.estimatedWidth(preview)>1)toast("文字行过长，可点击文字框编辑并换行");pendingText=null;textChanged();}catch(RuntimeException problem){toast("文字框数量已达上限或内容无效");}}}});loadMetadata();
+        if(owner==null||view==null||pdf==null||directory==null)throw new IllegalArgumentException("Reader actions input");this.owner=owner;this.view=view;this.pdf=pdf;this.directory=directory;this.documentId=documentId;this.documentName=documentName==null?"":documentName;this.pageCount=pageCount;this.searchSession=PdfSearchDialog.retainedSession(pdf);view.photoWriter(this::savePhotos);view.setTextBoxListener(new PdfReaderView.TextBoxListener(){public void selected(ReaderDocument.TextBox box){editText(box,null);}public void moved(ReaderDocument.TextBox box,float x,float y){if(!requireWritableMetadata())return;try{recordTextUndo();document.updateTextBox(box,box.text,box.color,x,y,box.size);textChanged();}catch(RuntimeException problem){toast("文字框移动失败，请重试");}}public void placed(int page,float x,float y){if(pendingText!=null&&requireWritableMetadata()){try{ReaderDocument.TextBox preview=new ReaderDocument.TextBox("preview",page,pendingText,pendingColor,0,0,pendingSize,0);float maxX=Math.max(0,1-PdfTextBoxes.estimatedWidth(preview)),maxY=Math.max(0,view.pageHeight(page)-PdfTextBoxes.lines(pendingText).size()*PdfTextBoxes.lineHeight(preview));recordTextUndo();document.addTextBox(page,pendingText,pendingColor,Math.min(x,maxX),Math.min(y,maxY),pendingSize);if(PdfTextBoxes.estimatedWidth(preview)>1)toast("文字行过长，可点击文字框编辑并换行");pendingText=null;textChanged();}catch(RuntimeException problem){toast("文字框数量已达上限或内容无效");}}}});loadMetadata();
     }
     public void setSourceConsumer(SourceConsumer consumer){sourceConsumer=consumer;}
     public void setPageInsertion(ReaderNavigationDialog.Selection callback){pageInsertion=callback;}
@@ -67,7 +116,7 @@ public final class ReaderActions implements AutoCloseable {
                 main.post(()->{
                     if(closed||token!=metadataLoadToken)return;
                     metadataReady=true;metadataWritable=false;statusChanged();
-                    toast("书签与文字高亮读取失败。点顶部状态重试，原数据不会被覆盖。");
+                    toast("书签与批注读取失败。点顶部状态重试，原数据不会被覆盖。");
                     deliverMetadataCallbacks();
                 });
             }
@@ -77,7 +126,7 @@ public final class ReaderActions implements AutoCloseable {
         if(closed)return;
         boolean published=ReaderStore.runIfCurrent(directory,documentId,loaded.revision,()->{if(documentRevision!=loaded.revision)textUndo.clear();document=loaded.document;documentRevision=loaded.revision;metadataReady=true;metadataWritable=true;view.setReaderDocument(document);});
         if(!published){loadMetadata();return;}
-        metadataWriteFailed=loaded.writeFailed;statusChanged();
+        metadataWriteFailed=loaded.writeFailed;photoSavePending=false;statusChanged();
         if(loaded.writeFailed)toast("书签或批注未保存，请检查存储空间后点顶部状态重试。");
         deliverMetadataCallbacks();
     }
@@ -96,7 +145,12 @@ public final class ReaderActions implements AutoCloseable {
     }
     private void openNavigator(){
         if(closed||owner.isFinishing()||owner.isDestroyed()||!requireWritableMetadata())return;
-        try{navigationDialog=ReaderNavigationDialog.show(owner,pdf,directory,documentId,pageCount,view.page(),document,page->{if(!closed)view.jumpTo(page);},updated->{if(closed)return;document=updated;view.setReaderDocument(document);saveMetadata();});navigationDialog.setPageInsertion(pageInsertion);if(navigationPagesRequested)navigationDialog.showPages();}
+        try{navigationDialog=ReaderNavigationDialog.show(owner,pdf,directory,documentId,pageCount,view.page(),document,page->{if(!closed)view.jumpTo(page);},updated->{
+            if(closed)return;
+            // The navigator owns bookmark changes only. An import can finish while it is open.
+            updated.replacePhotos(document.photos());
+            document=updated;view.setReaderDocument(document);saveMetadata();
+        });navigationDialog.setPageInsertion(pageInsertion);if(navigationPagesRequested)navigationDialog.showPages();}
         catch(RuntimeException|LinkageError problem){CrashDiagnostics.markStage("导航创建");CrashDiagnostics.record(owner,"导航打开失败",problem);toast("导航未能打开，可在首页工具中查看故障记录");}
     }
     public void toggleBookmark(){if(!requireWritableMetadata()||actionDialog!=null)return;final int page=view.page();actionDialog=ReaderNavigationDialog.editBookmarkName(owner,page,"第 "+(page+1)+" 页",false,label->{if(!requireWritableMetadata())return;try{document.addBookmark(page,label);saveMetadata("已添加书签");}catch(IllegalStateException limit){toast("书签数量已达上限");}});actionDialog.setOnDismissListener(v->actionDialog=null);}
@@ -172,9 +226,10 @@ public final class ReaderActions implements AutoCloseable {
     public void exportPdf(Uri destination,PdfAnnotationExporter.PageRange range,ExportListener listener){exportPdf(destination,range,false,listener);}
     /** Set allowSignatureInvalidation only after an explicit warning/confirmation in the host UI. */
     public void exportPdf(Uri destination,PdfAnnotationExporter.PageRange range,boolean allowSignatureInvalidation,ExportListener listener){
-        if(closed||destination==null||range==null)return;if(!metadataReady){fail(listener,"书签与高亮仍在读取，请稍后再导出");return;}if(!metadataWritable){fail(listener,"书签与高亮数据无法读取；为避免遗漏，本次未导出");return;}AtomicBoolean token=beginExport(listener);if(token==null)return;ReaderDocument snapshot=document.copy();
+        if(closed||destination==null||range==null)return;if(!metadataReady){fail(listener,"书签与批注仍在读取，请稍后再导出");return;}if(!metadataWritable){fail(listener,"书签与批注数据无法读取；为避免遗漏，本次未导出");return;}AtomicBoolean token=beginExport(listener);if(token==null)return;ReaderDocument snapshot=document.copy();
         io.execute(()->{PdfAnnotationExporter.Report report=null;String failure=null;try{if(token.get())throw new PdfAnnotationExporter.ExportCancelled();if(PdfAnnotationExporter.sourceHasSignatures(owner.getApplicationContext(),pdf)&&!allowSignatureInvalidation)throw new SignatureWarning();if(token.get())throw new PdfAnnotationExporter.ExportCancelled();try(OutputStream output=owner.getContentResolver().openOutputStream(destination,"w")){if(output==null)throw new IOException("Cannot open destination");report=PdfAnnotationExporter.exportPdf(owner.getApplicationContext(),pdf,directory,documentId,snapshot,range,output,token::get,(done,total)->main.post(()->{if(!closed&&listener!=null)listener.progress(done,total);}));}}
             catch(SignatureWarning warning){failure="原 PDF 含数字签名；导出副本会使签名失效，请确认后重试";}
+            catch(PdfPhotoExport.Unavailable missing){failure=missing.getMessage();}
             catch(PdfAnnotationExporter.ExportCancelled cancelled){failure="导出已取消；目标位置可能保留未完成文件";}
             catch(OutOfMemoryError problem){failure="内存不足，导出未完成；请减少导出页数后重试";}
             catch(IOException|RuntimeException problem){failure="导出失败，请确认 PDF 完整且允许修改";}
@@ -182,8 +237,9 @@ public final class ReaderActions implements AutoCloseable {
     }
     public void exportCurrentPagePng(Uri destination,int width,ExportListener listener){exportPagePng(destination,view.page(),width,listener);}
     public void exportPagePng(Uri destination,int page,int width,ExportListener listener){
-        if(closed||destination==null)return;if(page<0||page>=pageCount){fail(listener,"导出页码不存在");return;}if(!metadataReady){fail(listener,"书签与高亮仍在读取，请稍后再导出");return;}if(!metadataWritable){fail(listener,"书签与高亮数据无法读取；为避免遗漏，本次未导出");return;}AtomicBoolean token=beginExport(listener);if(token==null)return;ReaderDocument snapshot=document.copy();
+        if(closed||destination==null)return;if(page<0||page>=pageCount){fail(listener,"导出页码不存在");return;}if(!metadataReady){fail(listener,"书签与批注仍在读取，请稍后再导出");return;}if(!metadataWritable){fail(listener,"书签与批注数据无法读取；为避免遗漏，本次未导出");return;}AtomicBoolean token=beginExport(listener);if(token==null)return;ReaderDocument snapshot=document.copy();
         io.execute(()->{PdfAnnotationExporter.Report report=null;String failure=null;try{if(token.get())throw new PdfAnnotationExporter.ExportCancelled();try(OutputStream output=owner.getContentResolver().openOutputStream(destination,"w")){if(output==null)throw new IOException("Cannot open destination");report=PdfAnnotationExporter.exportPagePng(pdf,directory,documentId,snapshot,page,width,output,token::get);}}
+            catch(PdfPhotoExport.Unavailable missing){failure=missing.getMessage();}
             catch(PdfAnnotationExporter.ExportCancelled cancelled){failure="导出已取消；目标位置可能保留未完成文件";}
             catch(IOException|RuntimeException problem){failure="当前页图片导出失败";}
             final PdfAnnotationExporter.Report ready=report;final String message=failure;main.post(()->{try{if(!closed&&listener!=null){if(message==null)listener.complete(ready);else listener.failed(message);}}finally{finishExport(token);}});});
@@ -198,14 +254,16 @@ public final class ReaderActions implements AutoCloseable {
         if(!metadataWritable)return;
         // stageIfCurrent takes its own detached copy, including revision validation.
         final long revision=ReaderStore.stageIfCurrent(directory,documentId,document,documentRevision);
-        if(revision<0){dismissNavigation();metadataReady=false;metadataWritable=false;toast("书签与高亮已在另一窗口更新，正在重新读取");loadMetadata();return;}
+        if(revision<0){dismissNavigation();metadataReady=false;metadataWritable=false;toast("书签与批注已在另一窗口更新，正在重新读取");loadMetadata();return;}
         documentRevision=revision;
+        final boolean includesPhotos=photoSavePending;
         io.execute(()->{
             try{
                 boolean committed=ReaderStore.saveStaged(directory,documentId,revision);
+                if(committed&&includesPhotos)view.notifyInkSaved();
                 if(committed)main.post(()->{
                     if(closed||documentRevision!=revision)return;
-                    if(metadataWriteFailed){metadataWriteFailed=false;statusChanged();}
+                    if(metadataWriteFailed||photoSavePending){metadataWriteFailed=false;photoSavePending=false;statusChanged();}
                     if(success!=null)toast(success);
                 });
             }catch(IOException|RuntimeException problem){reportWriteFailure(revision);}
@@ -215,15 +273,15 @@ public final class ReaderActions implements AutoCloseable {
         main.post(()->{
             if(closed||documentRevision!=revision)return;
             metadataWriteFailed=true;statusChanged();
-            toast("书签、高亮或文字框尚未保存。请检查存储空间，点顶部状态或重新打开目录重试。");
+            toast("书签或批注尚未保存。请检查存储空间，点顶部状态或重新打开目录重试。");
         });
     }
-    private boolean requireWritableMetadata(){if(closed)return false;if(!metadataReady){toast("正在读取书签与高亮，请稍后再试");return false;}if(!metadataWritable){toast("原书签数据无法读取，本次不会覆盖它");return false;}return true;}
+    private boolean requireWritableMetadata(){if(closed)return false;if(!metadataReady){toast("正在读取书签与批注，请稍后再试");return false;}if(!metadataWritable){toast("书签或批注无法读取，本次不会覆盖它");return false;}return true;}
     private synchronized AtomicBoolean beginExport(ExportListener listener){if(activeExport!=null){fail(listener,"已有导出任务正在进行");return null;}activeExport=new AtomicBoolean();return activeExport;}
     private synchronized void finishExport(AtomicBoolean token){if(activeExport==token)activeExport=null;}
     private void fail(ExportListener listener,String message){if(listener!=null)main.post(()->{if(!closed)listener.failed(message);});}
     private static final class SignatureWarning extends IOException {}
-    public boolean handleBack(){if(view.isPlacingText()){view.cancelTextPlacement();pendingText=null;return true;}if(view.isSelectingText()||selectionActionMode!=null){cancelTextSelection();return true;}if(actionDialog!=null&&actionDialog.isShowing()){dismissAction();return true;}if(searchDialog!=null&&searchDialog.isShowing()){dismissSearch();return true;}if(navigationDialog!=null&&navigationDialog.isShowing()){dismissNavigation();return true;}return false;}
+    public boolean handleBack(){if(view.endPhotoSelection())return true;if(view.isPlacingText()){view.cancelTextPlacement();pendingText=null;return true;}if(view.isSelectingText()||selectionActionMode!=null){cancelTextSelection();return true;}if(actionDialog!=null&&actionDialog.isShowing()){dismissAction();return true;}if(searchDialog!=null&&searchDialog.isShowing()){dismissSearch();return true;}if(navigationDialog!=null&&navigationDialog.isShowing()){dismissNavigation();return true;}return false;}
     public void pauseDialogs(){view.cancelTextPlacement();pendingText=null;cancelTextSelection();dismissSearch();dismissNavigation();dismissAction();}
     private void dismissSearch(){if(searchDialog!=null){searchDialog.dismiss();searchDialog=null;}}
     private void dismissNavigation(){navigationRequested=false;if(navigationDialog!=null){navigationDialog.dismiss();navigationDialog=null;}}
@@ -236,5 +294,25 @@ public final class ReaderActions implements AutoCloseable {
         while(!io.isTerminated())try{io.awaitTermination(1,java.util.concurrent.TimeUnit.DAYS);}catch(InterruptedException ignored){interrupted=true;}
         if(interrupted)Thread.currentThread().interrupt();
     }
-    @Override public void close(){if(closed)return;cancelExport();closed=true;metadataCallbacks.clear();pauseDialogs();view.cancelTextSelection();view.setTextBoxListener(null);main.removeCallbacksAndMessages(null);io.shutdown();}
+    /** Only the last reader may prune files once all exports and writes are complete. */
+    void prunePhotos(){
+        File folder=ReaderStore.photoDirectory(directory,documentId);
+        if(!folder.isDirectory())return;
+        synchronized(BackupManager.TRANSACTION_LOCK){
+            try(DocumentEditLease.Reservation unused=DocumentEditLease.reserve(owner.getApplicationContext(),documentId)){
+                if(ReaderStore.hasPending(directory,documentId)||!pdf.isFile())return;
+                ReaderDocument saved=ReaderStore.load(directory,documentId);
+                java.util.HashSet<String> live=new java.util.HashSet<>();
+                for(ReaderDocument.Photo photo:saved.photos())live.add(photo.file);
+                File[] images=folder.listFiles();
+                if(images!=null)for(File file:images){
+                    if(ReaderDocument.Photo.validName(file.getName())&&!live.contains(file.getName()))file.delete();
+                }
+                folder.delete(); // Only succeeds if the directory is empty.
+            }catch(IOException|RuntimeException busy){/* Another reader or an unreadable sidecar: keep all originals. */}
+        }
+    }
+    @Override public void close(){if(closed)return;cancelExport();closed=true;
+        if(preparingPhoto!=null){preparingPhoto.cancelled=true;preparingPhoto=null;}
+        view.photoWriter(null);metadataCallbacks.clear();pauseDialogs();view.cancelTextSelection();view.setTextBoxListener(null);main.removeCallbacksAndMessages(null);io.shutdown();}
 }

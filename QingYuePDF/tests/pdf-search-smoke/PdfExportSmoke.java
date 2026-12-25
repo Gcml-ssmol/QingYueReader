@@ -27,8 +27,69 @@ public final class PdfExportSmoke {
         page.setRotation(180);point=PdfAnnotationExporter.toPdf(page,.25f,.5f);near(point[0],160,"r180 x");near(point[1],120,"r180 y");
         page.setRotation(270);point=PdfAnnotationExporter.toPdf(page,.25f,.5f);near(point[0],60,"r270 x");near(point[1],245,"r270 y");
     }
+    private static void photoExport(File root,File ink)throws Exception{
+        File source=new File(root,"rotations.pdf"),folder=ReaderStore.photoDirectory(ink,"pictures");
+        check(folder.mkdirs(),"photo folder");
+        ReaderDocument metadata=new ReaderDocument();
+        ArrayList<ReaderDocument.Photo> entries=new ArrayList<>();
+        try(PDDocument doc=new PDDocument()){
+            doc.setVersion(1.3f);
+            for(int i=0;i<4;i++){
+                PDPage page=new PDPage(PDRectangle.LETTER);page.setRotation(i*90);
+                page.setCropBox(new PDRectangle(10,20,200,300));doc.addPage(page);
+                boolean png=(i%2==0);
+                String name=UUID.randomUUID()+(png?".png":".jpg");
+                java.awt.image.BufferedImage image=new java.awt.image.BufferedImage(35,22,png?2:1);
+                image.setRGB(4,8,0x68721aff);
+                javax.imageio.ImageIO.write(image,png?"png":"jpg",new File(folder,name));
+                entries.add(new ReaderDocument.Photo(name,i,new ReaderDocument.Box(.1f,.16f,.45f,.38f)));
+            }
+            doc.save(source);
+        }
+        metadata.replacePhotos(entries);
+        byte[] before=digest(source);
+        File result=new File(root,"placed-images.pdf");
+        try(OutputStream output=new FileOutputStream(result)){
+            PdfAnnotationExporter.Report report=PdfAnnotationExporter.exportPdf(new Context(),source,ink,"pictures",metadata,
+                    PdfAnnotationExporter.PageRange.all(4),output,()->false,null);
+            check(report.photos==4&&report.pages==4&&report.inkStrokes==0,"image-only export report");
+        }
+        check(Arrays.equals(before,digest(source)),"image export mutated original PDF");
+        float[][] expected={{70,0,0,44,30,244},{0,105,-66,0,124,50},{-70,0,0,-44,190,96},{0,-105,66,0,96,290}};
+        try(PDDocument pdf=PDDocument.load(result)){
+            check(pdf.getVersion()>=1.4f,"PNG transparency requires PDF 1.4");
+            for(int i=0;i<4;i++){
+                PDPage p=pdf.getPage(i);
+                List<String> tokens=contentTokens(p);
+                int matrix=tokens.indexOf("cm");
+                check(matrix>=6&&Collections.frequency(tokens,"Do")==1,"missing image command");
+                for(int j=0;j<6;j++)near(Float.parseFloat(tokens.get(matrix-6+j)),expected[i][j],"photo matrix "+i+" axis "+j);
+                PDXObject picture=p.getResources().getXObject(p.getResources().getXObjectNames().iterator().next());
+                check(picture.getCOSObject().getInt("Width")==35&&picture.getCOSObject().getInt("Height")==22,"lost full image size");
+                check((picture.getCOSObject().getDictionaryObject("SMask")!=null)==(i%2==0),"photo transparency mask");
+            }
+        }
+        android.graphics.Canvas.imageDraws=0;
+        check(PdfAnnotationExporter.exportPagePng(source,ink,"pictures",metadata,0,1024,new ByteArrayOutputStream(),()->false).photos==1
+                &&android.graphics.Canvas.imageDraws==1,"omitted photo from current page PNG");
+        check(new File(folder,entries.get(1).file).delete(),"remove fixture JPEG");
+        try{
+            PdfAnnotationExporter.exportPdf(new Context(),source,ink,"pictures",metadata,PdfAnnotationExporter.PageRange.all(4),
+                    new ByteArrayOutputStream(),()->false,null);
+            throw new AssertionError("silently skipped missing JPEG");
+        }catch(PdfPhotoExport.Unavailable expectedError){check(expectedError.getMessage().contains("2"),"image page feedback");}
+        ByteArrayOutputStream range=new ByteArrayOutputStream();
+        PdfAnnotationExporter.Report filtered=PdfAnnotationExporter.exportPdf(new Context(),source,ink,"pictures",metadata,
+                new PdfAnnotationExporter.PageRange(2,4),range,()->false,null);
+        check(filtered.photos==2&&filtered.pages==2,"out of range missing image must not block export");
+        try(PDDocument pdf=PDDocument.load(range.toByteArray())){
+            check(pdf.getNumberOfPages()==2&&pdf.getPage(0).getRotation()==180&&xObjects(pdf)==2,"range images shifted");
+        }
+        System.out.println("PASS: photo-only PDF, cropped rotations 0/90/180/270, transparency, range, PNG, missing file");
+    }
     public static void main(String[] args)throws Exception {
         File source=new File(System.getProperty("smoke.fixtures"),"sample.pdf"),root=new File(System.getProperty("smoke.root")),ink=new File(root,"ink");check(ink.mkdirs()||ink.isDirectory(),"ink directory");byte[] before=digest(source);
+        photoExport(root,ink);
         InkStore.save(ink,"export-0",Collections.singletonList(new InkPage.Stroke(0xffd97718,.008f,new float[]{.1f,.1f,.8f,.3f})));
         ReaderDocument metadata=new ReaderDocument();metadata.addMarkup(0,0xfff6c343,"PDF",Collections.singletonList(new ReaderDocument.Box(.1f,.1f,.25f,.14f)));metadata.addTextBox(0,"Hello 世界\n第二行",0xff123456,.18f,.2f,.027f);
         int originalXObjects;try(PDDocument original=PDDocument.load(source)){originalXObjects=xObjects(original);}

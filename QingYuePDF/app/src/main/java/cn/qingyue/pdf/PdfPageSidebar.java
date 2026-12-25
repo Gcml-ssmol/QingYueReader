@@ -19,12 +19,14 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
     private final BaseAdapter adapter;
     private final TextView insertButton;
     private PdfThumbnailProvider provider;
+    private final PdfPhotoThumbnails photos;
+    private final android.util.SparseIntArray revisions=new android.util.SparseIntArray();
     private int currentPage, bindingGeneration;
     private boolean closed;
 
-    PdfPageSidebar(Context context, File file, int pageCount, int currentPage,
+    PdfPageSidebar(Context context, File file, String docId, int pageCount, int currentPage,
                    Selection selection, Selection insert, Runnable navigate, Runnable collapse) {
-        super(context); this.file=file; this.pageCount=pageCount; this.currentPage=currentPage; this.selection=selection;this.insertion=insert;
+        super(context); photos=new PdfPhotoThumbnails(context.getFilesDir(),docId);this.file=file; this.pageCount=pageCount; this.currentPage=currentPage; this.selection=selection;this.insertion=insert;
         setOrientation(VERTICAL); setBackgroundColor(AppColors.SURFACE); setPadding(dp(6),0,dp(6),0);
         LinearLayout title=new LinearLayout(context);title.setGravity(Gravity.CENTER_VERTICAL);
         TextView label=text("页面",12);label.setMinHeight(dp(48));title.addView(label,new LayoutParams(0,-2,1));
@@ -35,7 +37,8 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
             public int getCount(){return pageCount;}public Object getItem(int p){return p;}public long getItemId(int p){return p;}
             public View getView(int page,View recycled,ViewGroup parent){
                 Row row=recycled==null?new Row():(Row)recycled.getTag();
-                if(row.page!=page){row.image.setImageDrawable(null);row.binding.clear();}row.page=page;
+                if(row.page!=page||row.revision!=revisions.get(page)){row.image.setImageDrawable(null);row.binding.clear();}
+                row.page=page;row.revision=revisions.get(page);
                 int width=Math.max(72,getWidth()-dp(24));int height=Math.round(width*1.35f);
                 if(row.image.getLayoutParams().height!=height)row.image.setLayoutParams(new LayoutParams(-1,height));
                 row.image.setContentDescription("第 "+(page+1)+" 页缩略图");updateRow(row);requestThumbnail(row,width);
@@ -47,7 +50,7 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
     }
     private final class Row {
         final LinearLayout card=new LinearLayout(getContext());final ImageView image=new ImageView(getContext());
-        final TextView number=text("",12);final GradientDrawable border=new GradientDrawable();final ThumbnailBinding binding=new ThumbnailBinding();int page=-1;
+        final TextView number=text("",12);final GradientDrawable border=new GradientDrawable();final ThumbnailBinding binding=new ThumbnailBinding();int page=-1,revision;
         Row(){card.setTag(this);card.setOrientation(VERTICAL);card.setPadding(dp(5),dp(5),dp(5),dp(3));border.setCornerRadius(dp(9));card.setBackground(border);
             image.setBackgroundColor(Color.WHITE);image.setScaleType(ImageView.ScaleType.FIT_CENTER);card.addView(image,new LayoutParams(-1,dp(120)));number.setMinHeight(dp(30));card.addView(number,new LayoutParams(-1,-2));
             card.setOnClickListener(v->{if(!closed&&page>=0)selection.selected(page);});card.setOnLongClickListener(v->{if(!closed&&page>=0)insertion.selected(page);return true;});}
@@ -60,8 +63,24 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
         final long token=row.binding.bind(page,generation);
         source.request(page,width,(ready,bitmap,error)->{if(!closed&&bindingGeneration==generation&&provider==source&&row.binding.accepts(ready,generation,token)&&bitmap!=null&&!bitmap.isRecycled())row.image.setImageBitmap(bitmap);});
     }
+    void setPhotos(java.util.List<ReaderDocument.Photo> entries){
+        java.util.Set<Integer> changed=photos.update(entries);
+        for(int page:changed){
+            revisions.put(page,revisions.get(page)+1);
+            if(provider!=null)provider.invalidatePage(page);
+        }
+        if(provider==null||changed.isEmpty())return;
+        for(int i=0;i<list.getChildCount();i++){
+            Row row=(Row)list.getChildAt(i).getTag();
+            if(changed.contains(row.page)){
+                row.revision=revisions.get(row.page);
+                row.image.setImageDrawable(null);row.binding.clear();
+                requestThumbnail(row,Math.max(72,getWidth()-dp(24)));
+            }
+        }
+    }
     void trimMemory(){if(provider!=null)provider.trimMemory();}
-    void activate(){if(closed||provider!=null)return;bindingGeneration++;provider=new PdfThumbnailProvider(file);adapter.notifyDataSetChanged();list.post(()->{if(!closed&&provider!=null)list.setSelection(currentPage);});}
+    void activate(){if(closed||provider!=null)return;bindingGeneration++;provider=new PdfThumbnailProvider(file,photos);adapter.notifyDataSetChanged();list.post(()->{if(!closed&&provider!=null)list.setSelection(currentPage);});}
     void deactivate(){if(provider==null)return;bindingGeneration++;provider.close();provider=null;adapter.notifyDataSetChanged();}
     private void refreshVisible(){if(provider!=null&&!closed)for(int i=0;i<list.getChildCount();i++){Row row=(Row)list.getChildAt(i).getTag();if(row.image.getDrawable()==null)requestThumbnail(row,Math.max(72,getWidth()-dp(24)));}}
     void setCurrentPage(int page){if(closed||page<0||page>=pageCount||currentPage==page)return;currentPage=page;updateInsertionLabel();for(int i=0;i<list.getChildCount();i++)updateRow((Row)list.getChildAt(i).getTag());if(provider!=null&&(page<list.getFirstVisiblePosition()||page>list.getLastVisiblePosition()))list.setSelection(page);}
