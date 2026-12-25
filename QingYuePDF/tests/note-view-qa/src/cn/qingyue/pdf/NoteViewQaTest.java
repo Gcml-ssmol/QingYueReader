@@ -905,6 +905,14 @@ public final class NoteViewQaTest {
                 check(edge>0&&edge<=2048&&4L*edge*edge*n<=bytes,"visible bitmap group fits heap "+heap+" "+n);
             }
         }
+        check(NoteImageLoader.sample(1280,256,192L<<20)==2,"preserve fine lines before filtered reduction");
+        check(NoteImageLoader.sample(1280,256,64L<<20)==4,"smaller preview scratch budget for compact heap");
+        check(NoteImageLoader.sample(1280,256,0)==8,"low-memory fallback");
+        Bitmap source=new Bitmap(640,400),preview=NoteImageLoader.downscale(source,256);
+        check(source.isRecycled()&&!preview.isRecycled()&&preview.getWidth()==256&&preview.getHeight()==160,"bounded filtered thumbnail");
+        Bitmap slim=NoteImageLoader.downscale(new Bitmap(1,923),16);
+        check(slim.getWidth()==1&&slim.getHeight()==16,"preserve thin images");
+        check(preview==NoteImageLoader.downscale(preview,512)&&!preview.isRecycled(),"never upsample a small original");
         check(NoteImageCache.bucket(89)==128&&NoteImageCache.bucket(511)==512&&NoteImageCache.bucket(1100)==2048,"decode in stable size steps");
         Fixture f=new Fixture("infinite",1);
         long pen=f.doc.newId(),marker=f.doc.newId(),other=f.doc.newId();
