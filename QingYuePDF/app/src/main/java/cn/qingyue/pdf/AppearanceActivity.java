@@ -107,7 +107,9 @@ public final class AppearanceActivity extends ThemedActivity {
         if (pad != null) pad.finishStroke();
         return sample;
     }
+    private CardDialog inkOptions;
     @Override protected void onDestroy() {
+        if(inkOptions!=null)inkOptions.dismiss();
         if (pad != null) pad.close();
         super.onDestroy();
     }
@@ -433,6 +435,12 @@ public final class AppearanceActivity extends ThemedActivity {
         ui.rule(body);
     }
     private void writing(LinearLayout body) {
+        android.widget.Button feel=NoteDialogs.button(this,"压感、防抖与笔尖预览",false);
+        feel.setOnClickListener(v->inkOptions=InkOptions.writing(this));body.addView(feel,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(body,8);
+        android.widget.Button erase=NoteDialogs.button(this,"橡皮筛选与自动切笔",false);
+        erase.setOnClickListener(v->inkOptions=InkOptions.eraser(this,new int[0]));body.addView(erase,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(body,10);
         toggle(body,"仅手写笔绘制","开启后，手指只移动画布。","stylusOnly",true);
         Switch undo = toggle(body,"双指轻点撤销","两根手指同时轻点画布，撤销上一步编辑。","twoFingerUndo",true);
         Switch twice = toggle(body,"连点两下才撤销","连续两次双指轻点才撤销，避免误触。","twoFingerUndoTwice",false);

@@ -21,7 +21,7 @@ import java.util.UUID;
 
 
 public final class NoteBenchmark {
-    static final File dir = new File("/data/local/tmp/qyperf");
+    static File dir = new File("/data/local/tmp/qyperf");
     // This headless guest has no WindowManager. Supply the framework's documented resource override for the (absent) hardware menu key.
     static final class ScreenResources extends Resources {
         final int menu;
@@ -109,6 +109,30 @@ public final class NoteBenchmark {
         }
         doc.add(new NoteDocument.Item(doc.newId(),NoteDocument.STROKE,0xff161617,1.8f,xy,"","",factors,NoteDocument.STYLE_PEN));
     }
+    // Android's hardware display-list recording time, excluding GPU submission and presentation.
+    static final class Recorder29 {
+        static void run(NoteCanvasView view,int width,int height)throws Exception{
+            android.graphics.RenderNode list=new android.graphics.RenderNode("Dense ink recording");
+            list.setPosition(0,0,width,height);
+            Job record=i->{
+                Canvas target=list.beginRecording();
+                try{view.draw(target);}finally{list.endRecording();}
+                require(list.hasDisplayList(),"no display list");
+            };
+            try{
+                for(int i=0;i<6;i++)record.run(i);
+                measure("record328",80,record);
+                time=SystemClock.uptimeMillis();
+                event(0,pen,24,540,200);
+                try{
+                    measure("record328_with_live_input",32,i->{
+                        event(2,pen,4,540+(float)Math.sin(i*.44)*26,200+i*12);
+                        record.run(i);
+                    });
+                }finally{event(3,pen,4,540,572);}
+            }finally{list.discardDisplayList();}
+        }
+    }
     static void run()throws Exception{
         TestContext context=new TestContext();
         String id="benchmark_"+UUID.randomUUID().toString();
@@ -151,6 +175,8 @@ public final class NoteBenchmark {
         view.fit();view.save();
         for(int i=0;i<4;i++)view.draw(target);
         measure("dense_draw328",16,i->view.draw(target));
+        if(android.os.Build.VERSION.SDK_INT>=29)Recorder29.run(view,width,height);
+        require(doc.pageItems(0).size()==328,"cancelled preview changed note");
         collect();
         time=SystemClock.uptimeMillis();
         measure("pen_24_samples",12,i->{

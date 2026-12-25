@@ -7,7 +7,42 @@ import java.util.*;
 public final class NoteEditorTest {
     private static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
     private static NoteDocument.Item ink(NoteDocument d,int color,double x,double y){return new NoteDocument.Item(d.newId(),NoteDocument.STROKE,color,3,new double[]{x,y,x+10,y+10},"");}
+    private static void multiPage()throws Exception{
+        NoteDocument doc=NoteDocument.create("grid","A4");
+        String[] original=new String[6];
+        for(int i=0;i<6;i++){
+            if(i>0)doc.addPage();
+            original[i]=doc.pageToken(i);
+            doc.add(ink(doc,0xff123456,i+10,20));
+        }
+        doc.selectPage(2);long id=doc.items().get(0).id;
+        doc.changePages(NoteDocument.PageChange.MOVE,new int[]{4,1,2},0);
+        int[] expected={1,2,4,0,3,5};
+        for(int i=0;i<6;i++)check(doc.pageToken(i).equals(original[expected[i]]),"multi move preserves source order and identity "+i);
+        check(doc.currentPage()==1&&doc.undo()&&doc.items().isEmpty(),"undo follows the active sheet");
+        check(doc.redo()&&doc.items().get(0).id==id,"redo targets same ID");
+        doc.changePages(NoteDocument.PageChange.COPY,new int[]{2,1},0);
+        check(doc.pageCount()==8&&doc.currentPage()==0&&doc.items().get(0).id!=id,"copies inserted before current with fresh item IDs");
+        check(!doc.canUndo()&&doc.items().get(0).left()==12,"fresh copy does not steal history");
+        doc.clearPage();check(doc.pageItems(3).size()==1,"copy is independent");
+        doc.changePages(NoteDocument.PageChange.DELETE,new int[]{1,0},0);
+        check(doc.pageCount()==6&&doc.currentPage()==0&&doc.pageToken(0).equals(original[1]),"next surviving page after deletion");
+        for(int[] bad:new int[][]{{1,1},{0,1,2,3,4,5},{6},{-1},{}}){
+            try{doc.changePages(NoteDocument.PageChange.DELETE,bad,0);throw new AssertionError("bad selection accepted");}
+            catch(IllegalArgumentException|IllegalStateException ok){}
+            check(doc.pageCount()==6&&doc.pageToken(1).equals(original[2]),"invalid batch must be atomic");
+        }
+        doc.selectPage(1);check(doc.canUndo()&&doc.items().get(0).id==id,"surviving history preserved");
+        while(doc.pageCount()<499)doc.addPage();
+        try{doc.changePages(NoteDocument.PageChange.COPY,new int[]{0,1},0);throw new AssertionError("over 500 pages");}
+        catch(IllegalStateException ok){}
+        check(doc.pageCount()==499,"no partial insert on page limit");
+        doc.changePages(NoteDocument.PageChange.COPY,new int[]{0},499);check(doc.pageCount()==500,"insert at exact limit");
+        doc.changePages(NoteDocument.PageChange.MOVE,new int[]{499},0);check(doc.currentPage()==0,"reorder at capacity");
+        doc.changePages(NoteDocument.PageChange.DELETE,new int[]{0,499},0);check(doc.pageCount()==498,"remove both edges");
+    }
     public static void main(String[] args)throws Exception{
+        multiPage();
         NoteDocument doc=NoteDocument.create("grid","A4");
         NoteDocument.Item marker=ink(doc,0x66336699,30,30);
         NoteDocument.Item pen=ink(doc,0xff221100,300,300);

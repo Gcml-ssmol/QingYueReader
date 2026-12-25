@@ -126,6 +126,7 @@ public final class LibraryThumbnailLoader implements Closeable {
         }
     }
 
+    void trimMemory() {cache.evictAll();}
     @Override public void close() {
         closed = true;
         synchronized (pendingLock) {

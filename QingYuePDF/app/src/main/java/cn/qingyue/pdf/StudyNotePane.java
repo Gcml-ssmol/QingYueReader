@@ -25,19 +25,23 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
     private final Executor io;
     private final SharedPreferences prefs,gestures;
     private final NoteCanvasView canvas;
+    private final AdaptiveToolbar strip;
     private final NoteDocument doc;
     private final TextView status,back;
-    private final IconButton undo,redo,palette,stylus;
+    private final IconButton undo,redo,palette,stylus,imageButton;
     private EditText draft;
     private String draftToken;
     private long draftId;
     private final LinkedHashMap<String,IconButton> tools=new LinkedHashMap<>();
-    private String tool="pen",lastState="已保存";
+    private String tool="pen",lastState="已保存",lastPen="pen";
+    private int penInk=ToolPreferences.BLACK;
+    private float penWidth=2;
     private int color;
     private float width;
     private boolean closed,failed,penOnly;
     private int syncedCount,syncedPage;
     private AlertDialog dialog;
+    private NotePageManager manager;
     private final UndoNotice undoNotice=new UndoNotice();
 
     StudyNotePane(Activity activity,StudyWorkspace workspace,StudyWorkspace.Session session,Executor io,Bundle state) {
@@ -69,7 +73,9 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         redo=icon("redo","重做笔记操作",v->canvas.redo());
         IconButton pages=icon(doc.infinite()?"fit":"sidebar",doc.infinite()?"回到画布原点":"笔记页面",v->pages());
         pages.setVisualLabel(doc.infinite()?"定位":"页面");undo.setVisualLabel("撤销");redo.setVisualLabel("重做");
-        AdaptiveToolbar strip=new AdaptiveToolbar(activity,"note",h,pages,undo,redo);
+        strip=new AdaptiveToolbar(activity,h,pages,undo,redo);
+        strip.setPaste(this::pasteSelection);
+        strip.setInkPalette(()->InkOptions.colors(doc.items(),null));
         String[] ids={"pen","ballpoint","pencil","marker","eraser","hand","lasso","select","line","circle","rectangle","arrow"};
         String[] labels={"钢笔","圆珠笔","铅笔","荧光笔","橡皮","移动","套索","选择","直线","圆形","矩形","箭头"};
         for(int i=0;i<ids.length;i++){
@@ -85,7 +91,9 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         add(strip,"width","粗细",this::size);
         add(strip,"penbox","笔盒",this::pens);
         add(strip,"text","文本",this::text);
-        add(strip,"image","图片",()->workspace.beginImage(session.item.id,doc.pageToken(doc.currentPage())));
+        if(session.images==null)session.images=new NoteImageImport(activity,session.item.id);
+        imageButton=add(strip,"image","图片",()->pickImage(false));
+        strip.setFilePicker(()->pickImage(true));
         stylus=add(strip,"stylus","仅手写笔",()->{
             penOnly=!penOnly;
             gestures.edit().putBoolean("stylusOnly",penOnly).apply();
@@ -100,8 +108,10 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         addView(strip,new LayoutParams(-1,dp(h)));
         LayoutParams paper=new LayoutParams(-1,0,1);paper.setMargins(0,dp(6),dp(5),dp(6));
         addView(canvas,paper);
+        attachImages();
         if(state==null)select("pen");
         else{
+            lastPen=state.getString("lastPen","pen");penInk=state.getInt("penInk",ToolPreferences.BLACK);penWidth=state.getFloat("penWidth",2);
             tool=state.getString("tool","pen");width=state.getFloat("width",2);color=state.getInt("color",ToolPreferences.BLACK);
             penOnly=state.getBoolean("penOnly",penOnly);apply();
             if(state.containsKey("draft"))canvas.post(()->{
@@ -129,14 +139,7 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
     private void pages(){
         boolean infinite=doc.infinite();
         if(infinite&&doc.pageCount()==1){canvas.resetOrigin();return;}
-        int n=doc.pageCount();
-        String[] rows=new String[n+(infinite?2:1)];
-        for(int i=0;i<n;i++)rows[i]=(i==doc.currentPage()?"当前 · ":"")+(infinite?"画布 "+(i+1):"第 "+(i+1)+" 页");
-        rows[n]=infinite?"在当前画布后新建":"在当前页后插入空白页";
-        if(infinite)rows[n+1]="回到画布原点";
-        choices(infinite?"画布管理":"笔记页面",rows,i->{
-            if(i==n)addPage();else if(i>n)canvas.resetOrigin();else canvas.selectPage(i);
-        });
+        manager=NotePageManager.open(activity,doc,canvas,false);
     }
     private interface Pick {void accept(int which);}
     private void choices(String title,String[] rows,Pick pick){
@@ -153,7 +156,13 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         }
         apply();
     }
+    @Override public void eraserFinished(){
+        if(!closed&&"eraser".equals(tool)&&InkOptions.returnPen(gestures)){
+            tool=lastPen;color=penInk;width=penWidth;apply();
+        }
+    }
     private void apply(){
+        if(InkOptions.pen(tool)){lastPen=tool;penInk=color;penWidth=width;}
         NoteEditorController.configure(canvas,false,tool,color,width,penOnly,gestures.getBoolean("twoFingerUndo",true),
             gestures.getBoolean("twoFingerUndoTwice",false),prefs.getBoolean("wholeStrokeEraser",false),
             prefs.getFloat("eraser",30),prefs.getBoolean("lassoFreeform",true),prefs.getInt("lassoFilter",NoteCanvasView.LASSO_ALL));
@@ -185,10 +194,16 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         String[] names=new String[list.size()];for(int i=0;i<names.length;i++)names[i]=list.get(i).title();
         choices("常用笔盒",names,i->use(list.get(i)));
     }
+    private void pasteSelection(){NotePaste.start(canvas,()->select("lasso"));}
     private void selection(){
-        choices("选区操作",new String[]{"复制","剪切","粘贴","删除选区"},i->{
-            if(i==0)canvas.copySelection();else if(i==1)canvas.cutSelection();
-            else if(i==2){if(canvas.pasteSelection())select("lasso");}else canvas.deleteSelected();
+        choices("选区操作",new String[]{"复制","剪切","粘贴","对齐","向右旋转 90° · 笔迹和图形","向左旋转 90° · 笔迹和图形","置顶","置底","删除选区"},i->{
+            if(i<2)NotePaste.copy(canvas,i==1);
+            else if(i==2)pasteSelection();
+            else if(i==3)choices("对齐到选区",new String[]{"左对齐","水平居中","右对齐","顶端对齐","垂直居中","底端对齐"},canvas::alignSelection);
+            else if(i<6)canvas.rotateSelection(i==4);
+            else if(i==6)canvas.bringSelectionForward();
+            else if(i==7)canvas.sendSelectionBackward();
+            else canvas.deleteSelected();
         });
     }
     private void text(){
@@ -205,21 +220,23 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
             }
         });
     }
-    void image(String page,Uri uri){
-        Context app=activity.getApplicationContext();
-        NoteActivity.ImageJob job=new NoteActivity.ImageJob(session.item.id,page);
-        io.execute(()->{
-            try{NoteActivity.prepareImage(app,uri,job);}
-            catch(IOException|RuntimeException|OutOfMemoryError problem){job.error="图片未能插入，请检查格式和可用空间";}
-            activity.runOnUiThread(()->{
-                int index=doc.pageIndex(page);
-                if(!closed&&index>=0&&job.error==null){
-                    if(index!=doc.currentPage())canvas.selectPage(index);
-                    if(canvas.insertImage(job.filename,job.width,job.height)){select("select");return;}
-                }
-                io.execute(()->NoteActivity.discardImage(app,job));
-                if(!closed)error(job.error==null?"目标页面已改变，请重试":job.error);
-            });
+    private void pickImage(boolean files){
+        if(closed||session.images.busy())return;
+        canvas.finishGesture();
+        workspace.beginImage(session.item.id,doc.pageToken(doc.currentPage()),files);
+    }
+    void image(String page,Uri uri){session.images.start(uri,page);}
+    void attachImages(){
+        if(closed)return;
+        session.images.attach(canvas,new NoteImageImport.Host(){
+            public void progress(boolean busy){
+                imageButton.setEnabled(!busy);
+                imageButton.setContentDescription(busy?"正在导入图片":NoteImageImport.LABEL);
+            }
+            public void inserted(){
+                select("select");workspace.notifyUser("已插入图片，拖动可移动，拖动四角可缩放");
+            }
+            public void failed(String reason){error(reason);}
         });
     }
     void insert(ReaderSourceLink link){
@@ -240,6 +257,7 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
     @Override public void changed(){
         if(closed||canvas==null)return;
         undo.setEnabled(canvas.canUndo());redo.setEnabled(canvas.canRedo());
+        strip.selectionTools(canvas.hasSelection());
         status.setText((doc.infinite()?"无限画布":(doc.currentPage()+1)+" / "+doc.pageCount())+" · "+lastState);
     }
     @Override public void viewportPageChanged(int page){changed();}
@@ -275,8 +293,10 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         if(draft!=null){
             b.putString("draft",draft.getText().toString());b.putString("draftToken",draftToken);b.putLong("draftId",draftId);
         }
+        b.putString("lastPen",lastPen);b.putInt("penInk",penInk);b.putFloat("penWidth",penWidth);
         b.putString("tool",tool);b.putInt("color",color);b.putFloat("width",width);b.putBoolean("penOnly",penOnly);}
-    void pause(){canvas.retrySave();NoteEditorController.remember(canvas,session.item.id);}
+    void pause(){session.images.detach();canvas.retrySave();NoteEditorController.remember(canvas,session.item.id);}
     boolean flush(){return canvas.save();}
-    void close(){NoteEditorController.remember(canvas,session.item.id);undoNotice.dismiss();if(dialog!=null)dialog.dismiss();canvas.dispose();closed=true;}
+    void trimMemory(){canvas.trimMemory();}
+    void close(){if(manager!=null)manager.dismiss();session.images.detach();NoteEditorController.remember(canvas,session.item.id);undoNotice.dismiss();if(dialog!=null)dialog.dismiss();canvas.dispose();closed=true;}
 }

@@ -9,7 +9,7 @@ import android.widget.*;
 
 /** Visible rows only; page tools never sit above the editor's toolbar. */
 final class NotePageSidebar extends LinearLayout {
-    interface Actions { void select(int page); void move(int from,int to); void insert(int page); void append(); void close(); default void manage(int page){insert(page);} }
+    interface Actions { void select(int page); void move(int from,int to); void insert(int page); void append(); void close(); void overview(); default void manage(int page){insert(page);} }
     private final NoteDocument document;
     private final String noteId;
     private final Actions actions;
@@ -21,7 +21,10 @@ final class NotePageSidebar extends LinearLayout {
     private boolean editingEnabled=true;
     NotePageSidebar(Context context,NoteDocument document,String noteId,Actions actions){
         super(context);this.document=document;this.noteId=noteId;this.actions=actions;setOrientation(VERTICAL);setPadding(dp(6),0,dp(6),0);setBackgroundColor(AppColors.SURFACE);
-        LinearLayout heading=new LinearLayout(context);heading.setGravity(Gravity.CENTER_VERTICAL);title=label("页面",12);title.setMinHeight(dp(48));heading.addView(title,new LayoutParams(0,-2,1));IconButton close=new IconButton(context,"close","收起页面栏");close.setOnClickListener(v->actions.close());heading.addView(close,new LayoutParams(dp(48),dp(48)));addView(heading);
+        LinearLayout heading=new LinearLayout(context);heading.setGravity(Gravity.CENTER_VERTICAL);title=label("页面",12);title.setMinHeight(dp(48));heading.addView(title,new LayoutParams(0,-2,1));
+        IconButton overview=new IconButton(context,"grid",document.infinite()?"画布管理，预览与多选":"页面管理，预览与多选");
+        overview.setOnClickListener(v->actions.overview());heading.addView(overview,new LayoutParams(dp(48),dp(48)));
+        IconButton close=new IconButton(context,"close","收起页面栏");close.setOnClickListener(v->actions.close());heading.addView(close,new LayoutParams(dp(48),dp(48)));addView(heading);
         list=new ListView(context);list.setDivider(null);list.setDividerHeight(dp(8));list.setFastScrollEnabled(false);list.setPadding(0,dp(4),0,dp(4));
         adapter=new BaseAdapter(){public int getCount(){return document.pageCount();}public Object getItem(int p){return p;}public long getItemId(int p){return p;}
             public View getView(int page,View recycled,ViewGroup parent){
@@ -53,7 +56,8 @@ final class NotePageSidebar extends LinearLayout {
         int page=document.currentPage(),count=document.pageCount();
         boolean newSelection=page!=previousPage;
         if(force||count!=previousCount||newSelection){
-            title.setText((document.infinite()?"独立画布 · ":"页面 · ")+count);
+            title.setText((document.infinite()?"画布 ":"页面 ")+count);
+            if(getWidth()>0&&getWidth()<dp(182))title.setText(page+1+"/"+count);
             insertButton.setContentDescription((document.infinite()?"独立画布 "+(page+1):"当前第 "+(page+1)+" 页")+"的插入、复制、清空和删除等操作");
             if(appendButton!=null){
                 appendButton.setContentDescription("新建独立画布，不与当前画布拼接");

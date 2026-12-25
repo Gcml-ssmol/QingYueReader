@@ -13,6 +13,7 @@ final class NoteEditorController {
 
     static NoteCanvasView create(Context context,NoteDocument document,String id,NoteCanvasView.Host host) {
         NoteCanvasView view=new NoteCanvasView(context,document,id,host);
+        InkOptions.bind(view);
         SharedPreferences prefs=context.getSharedPreferences("note_tools",Context.MODE_PRIVATE);
         view.setMotionEnabled(NoteMotion.enabled(context));
         view.setHorizontalPages(prefs.getBoolean("horizontalPages",false));

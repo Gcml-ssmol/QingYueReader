@@ -20,7 +20,9 @@ final class NoteImageLoader {
             BitmapFactory.decodeFile(path,options);
             if(options.outWidth<=0||options.outHeight<=0)return null;
             options.inSampleSize=1;
-            while(Math.max(options.outWidth,options.outHeight)/options.inSampleSize>edge)options.inSampleSize*=2;
+            int dimension=Math.max(options.outWidth,options.outHeight);
+            if(edge<=0||dimension>65536)return null;
+            while(dimension>(long)edge*options.inSampleSize)options.inSampleSize*=2;
             options.inJustDecodeBounds=false;
             options.inPreferredConfig=Bitmap.Config.ARGB_8888;
             try{return BitmapFactory.decodeFile(path,options);}

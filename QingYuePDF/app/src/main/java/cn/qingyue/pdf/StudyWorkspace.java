@@ -24,7 +24,7 @@ final class StudyWorkspace extends LinearLayout {
         void libraryChanged(String id);
         void jump(ReaderSourceLink source);
         ReaderSourceLink currentSource();
-        void imagePicker(String id,String page);
+        void imagePicker(String id,String page,boolean files);
     }
 
     static final class Session {
@@ -32,6 +32,8 @@ final class StudyWorkspace extends LinearLayout {
         final LibraryItem item;
         final NoteDocument document;
         final DocumentEditLease lease;
+        NoteImageImport images;
+        void release(){if(images!=null)images.cancel();lease.close();}
         Session(String pdf,LibraryItem item,NoteDocument document,DocumentEditLease lease){
             this.pdf=pdf;this.item=item;this.document=document;this.lease=lease;
         }
@@ -125,9 +127,9 @@ final class StudyWorkspace extends LinearLayout {
         if(editor==null||wide||!noteVisible)return false;
         showNote(false);return true;
     }
-    void beginImage(String note,String page){host.imagePicker(note,page);}
+    void beginImage(String note,String page,boolean files){host.imagePicker(note,page,files);}
     void image(String note,String page,Uri uri){
-        if(session!=null&&session.item.id.equals(note))editor.image(page,uri);
+        if(session!=null&&session.item.id.equals(note)){showNote(true);editor.image(page,uri);}
         else notifyUser("笔记已切换，未插入图片");
     }
     private void start(){
@@ -236,7 +238,9 @@ final class StudyWorkspace extends LinearLayout {
     }
     void saved(String note){if(!disposed)host.libraryChanged(note);}
     boolean flush(){return editor==null||editor.flush();}
+    void trimMemory(){if(editor!=null)editor.trimMemory();}
     void pause(){if(editor!=null)editor.pause();}
+    void resume(){if(editor!=null)editor.attachImages();}
     void store(Bundle out){
         if(session==null&&pendingId==null)return;
         Bundle b=pendingState==null?new Bundle():new Bundle(pendingState);
@@ -248,7 +252,7 @@ final class StudyWorkspace extends LinearLayout {
     }
     Session retain(){retained=session!=null;return session;}
     void restore(Bundle state,Session previous){
-        if(previous!=null&&!id.equals(previous.pdf)){previous.lease.close();previous=null;}
+        if(previous!=null&&!id.equals(previous.pdf)){previous.release();previous=null;}
         if(state!=null&&id.equals(state.getString("pdf")))pendingState=state;
         if(previous!=null){attach(previous);return;}
         if(pendingState!=null){
@@ -259,7 +263,7 @@ final class StudyWorkspace extends LinearLayout {
     private void detachNote(){
         if(editor==null)return;
         editor.close();removeView(editor);
-        if(!retained)session.lease.close();
+        if(!retained)session.release();
         host.libraryChanged(session.item.id);
         editor=null;session=null;noteVisible=false;requestLayout();
     }

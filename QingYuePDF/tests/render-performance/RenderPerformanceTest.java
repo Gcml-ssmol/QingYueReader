@@ -12,7 +12,42 @@ public final class RenderPerformanceTest {
         for(int i=0;i<points;i++){vertices[i*2]=.1f+.8f*i/Math.max(1,points-1);vertices[i*2+1]=y;if(pressure)pressures[i]=.6f+i%6*.1f;}
         return new InkPage.Stroke(0x55ffcc00,.01f,vertices,0,pressures);
     }
+    private static void incremental(){
+        for(boolean variable:new boolean[]{true,false}){
+            InkStrokeRenderer.Live input=new InkStrokeRenderer.Live(variable,false);
+            int color=variable?0xff1b1b1b:0x55ffcc00;
+            float width=.004f;
+            Path.verbs=Path.created=0;
+            for(int i=0;i<240;i++){
+                input.add(.05f+i*.003f,.12f+(i%3)*.002f,.4f+(i%6)*.08f);
+                input.draw(canvas,paint,color,width);
+                if(i%4==0){
+                    input.add(.05f+i*.003f,.12f+(i%3)*.002f,.55f);
+                    input.draw(canvas,paint,color,width);
+                }
+            }
+            check(Path.created==0&&Path.verbs<8500,"live strokes must not rebuild or allocate a full path per frame");
+            long drawn=canvas.path.fingerprint;
+            check(canvas.color==color,"alpha passed to live stroke unchanged");
+            InkPage.Stroke committed=input.stroke(color,width);
+            InkStrokeRenderer.draw(canvas,paint,committed);
+            check(canvas.path.fingerprint==drawn,"final geometry must exactly match the live draft");
+        }
+        InkStrokeRenderer.Live lasso=new InkStrokeRenderer.Live(false,true);
+        for(int i=0;i<8000;i++)lasso.add((i%875)/900f,i/9000f,1f);
+        check(lasso.size()<=512&&lasso.x(0)==0&&lasso.y(lasso.size()-1)==7999/9000f,"long lasso remains bounded with first and last samples intact");
+        InkPage.Stroke plain=new InkPage.Stroke(0xffcc6611,.01f,new float[]{0,.5f,.9f,.5f});
+        InkPage.Stroke marker=new InkPage.Stroke(0x55cc6611,.01f,new float[]{0,.5f,.9f,.5f});
+        InkPage paper=new InkPage(Arrays.asList(plain,marker));
+        check(!paper.erasePartial(.2f,.1f,.2f,.3f,.02f,true,null,true),"out-of-range eraser misses");
+        check(paper.erasePartial(.4f,.1f,.4f,.6f,.02f,true,null,true),"filter erases highlighter");
+        check(paper.strokes().get(0)==plain&&!paper.canUndo(),"eraser previews leave other inks alone and allocate no undo entry");
+        check(!paper.erasePartial(.7f,.1f,.7f,.6f,.02f,false,0xffaa1133,true),"different color is protected");
+        check(paper.erasePartial(.7f,.1f,.7f,.6f,.02f,false,0xffcc6611,false)&&paper.canUndo(),"same RGB irrespective of alpha");
+        System.out.println("PASS: incremental PDF stroke equivalence, bounded lasso and filtered PDF erasing.");
+    }
     public static void main(String[] args){
+        incremental();
         repeatedDrawing();overflow();boundsAndEdits();notePrecision();tilePriority();tileBudget();
         System.out.println("PASS: bounded frame-stable cache, geometry identity/edit/undo, alpha/draw equivalence, viewport culling, far-coordinate note precision, visible-tile priority. Desktop counters only; no device FPS claim.");
     }
@@ -75,6 +110,10 @@ public final class RenderPerformanceTest {
         long expected=400+59L*(400-256);check(cache.builds()==expected,"sequential overflow thrashed retained paths: "+cache.builds());
         check(cache.size()<=256&&cache.retainedPoints()<=60000,"cache limit exceeded");
         System.out.println("400 short strokes (over 256-entry cap) x 60 frames: Path builds 24000 -> "+cache.builds());
+        InkStrokeRenderer.Cache notebook=new InkStrokeRenderer.Cache(60000,512);
+        for(int frame=0;frame<60;frame++){notebook.beginFrame();for(InkPage.Stroke s:strokes)notebook.draw(canvas,paint,s);}
+        check(notebook.builds()==400&&notebook.retainedPoints()<=60000,"dense note rebuilt short strokes");
+        System.out.println("400 short strokes x 60 frames on note canvas: Path builds "+cache.builds()+" -> "+notebook.builds());
         InkStrokeRenderer.Cache weighted=new InkStrokeRenderer.Cache(1000,256);List<InkPage.Stroke> longStrokes=new ArrayList<>();for(int n=0;n<5;n++)longStrokes.add(stroke(300,.2f,false));
         for(int f=0;f<30;f++){weighted.beginFrame();for(InkPage.Stroke s:longStrokes)weighted.draw(canvas,paint,s);check(weighted.retainedPoints()<=1000,"point budget exceeded");}
         check(weighted.builds()==5+29*2,"point-budget overflow thrashed");

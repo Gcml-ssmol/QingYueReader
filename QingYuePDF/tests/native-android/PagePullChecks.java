@@ -16,7 +16,7 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 
 public final class PagePullChecks {
-    static final File dir = new File("/data/local/tmp/qy176r38");
+    static File dir = new File("/data/local/tmp/qy176r38");
     // This headless guest has no WindowManager. Supply the framework's documented resource override for the (absent) hardware menu key.
     static final class ScreenResources extends Resources {
         final int menu;
@@ -382,6 +382,11 @@ public final class PagePullChecks {
         Thread.setDefaultUncaughtExceptionHandler((t,e)->{e.printStackTrace();System.exit(1);});
         Looper.prepareMainLooper();
         if(android.graphics.Typeface.DEFAULT==null)android.graphics.Typeface.class.getMethod("loadPreinstalledSystemFontMap").invoke(null);
+        runChecks();
+        System.exit(failures==0?0:1);
+    }
+    static void runChecks() throws Exception {
+        failures=0;
         new Fixture(true,"A4").pair();
         new Fixture(true,"A4").savedZoom();
         for(boolean horizontal:new boolean[]{false,true}) {
@@ -398,6 +403,5 @@ public final class PagePullChecks {
             check(infinite.doc.pageCount()==1&&infinite.added==0,infinite.axis+" infinite canvas stays continuous without new page");
             infinite.view.dispose();
         }
-        System.exit(failures==0?0:1);
     }
 }

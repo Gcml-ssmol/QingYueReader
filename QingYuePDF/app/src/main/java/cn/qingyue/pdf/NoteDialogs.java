@@ -171,8 +171,8 @@ public final class NoteDialogs {
         return card;
     }
 
-    private interface Toggled { void changed(boolean checked); }
-    private static LinearLayout toggle(CardDialog card, String title, String detail, boolean checked, Toggled callback) {
+    interface Toggled { void changed(boolean checked); }
+    static LinearLayout toggle(CardDialog card, String title, String detail, boolean checked, Toggled callback) {
         LinearLayout group = row(card.owner);
         group.setPadding(dp(card.owner, 14), dp(card.owner, 12), dp(card.owner, 12), dp(card.owner, 12));
         group.setBackground(shape(card.owner, AppColors.BACKGROUND, 14));
@@ -194,7 +194,7 @@ public final class NoteDialogs {
         return group;
     }
 
-    private static void header(CardDialog card, String title, String subtitle, String kind) {
+    static void header(CardDialog card, String title, String subtitle, String kind) {
         LinearLayout header = row(card.owner);
         IconButton icon = new IconButton(card.owner, kind, "");
         icon.setTint(AppColors.ACCENT_DARK);
@@ -227,14 +227,14 @@ public final class NoteDialogs {
         return background;
     }
     static void gap(LinearLayout parent, int size) { parent.addView(new View(parent.getContext()), new LinearLayout.LayoutParams(1, dp(parent.getContext(), size))); }
-    private static void selected(View view, boolean selected) {
+    static void selected(View view, boolean selected) {
         if (view == null) return;
         GradientDrawable background = shape(view.getContext(), selected ? (AppColors.isClassic() ? 0xffffedde : AppColors.SOFT) : AppColors.BACKGROUND, 13);
         background.setStroke(dp(view.getContext(), 1), selected ? AppColors.ACCENT : AppColors.BORDER);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22ad4a14), background, null));
         view.setSelected(selected); view.setFocusable(true);
     }
-    private static Button button(Activity owner, String title, boolean primary) {
+    static Button button(Activity owner, String title, boolean primary) {
         Button button = new Button(owner); button.setText(title); button.setTextSize(14); button.setAllCaps(false);
         button.setTextColor(primary ? AppColors.ON_ACCENT : AppColors.ACCENT_DARK);
         button.setPadding(dp(owner, 14), dp(owner, 12), dp(owner, 14), dp(owner, 12));

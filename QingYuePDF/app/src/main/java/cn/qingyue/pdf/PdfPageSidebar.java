@@ -60,6 +60,7 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
         final long token=row.binding.bind(page,generation);
         source.request(page,width,(ready,bitmap,error)->{if(!closed&&bindingGeneration==generation&&provider==source&&row.binding.accepts(ready,generation,token)&&bitmap!=null&&!bitmap.isRecycled())row.image.setImageBitmap(bitmap);});
     }
+    void trimMemory(){if(provider!=null)provider.trimMemory();}
     void activate(){if(closed||provider!=null)return;bindingGeneration++;provider=new PdfThumbnailProvider(file);adapter.notifyDataSetChanged();list.post(()->{if(!closed&&provider!=null)list.setSelection(currentPage);});}
     void deactivate(){if(provider==null)return;bindingGeneration++;provider.close();provider=null;adapter.notifyDataSetChanged();}
     private void refreshVisible(){if(provider!=null&&!closed)for(int i=0;i<list.getChildCount();i++){Row row=(Row)list.getChildAt(i).getTag();if(row.image.getDrawable()==null)requestThumbnail(row,Math.max(72,getWidth()-dp(24)));}}

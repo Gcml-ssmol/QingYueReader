@@ -2,13 +2,11 @@ package cn.qingyue.pdf;
 
 import android.content.Context;
 import android.graphics.*;
-import android.util.LruCache;
 import android.os.SystemClock;
 import android.view.*;
 import android.widget.OverScroller;
 import java.io.*;
 import java.util.*;
-import java.util.concurrent.*;
 
 /** A viewport over vector paper, including an unbounded two-dimensional canvas. */
 public final class NoteCanvasView extends View {
@@ -19,6 +17,7 @@ public final class NoteCanvasView extends View {
         void error(String message);
         default void gestureUndone(){}
         default void readingScrolled(){}
+        default void eraserFinished(){}
         default void pageAdded(){}
         default void pageAdded(int page){pageAdded();}
         default void pageChanged(){}
@@ -26,17 +25,15 @@ public final class NoteCanvasView extends View {
         default void viewportSettled(){}
         default void saveStateChanged(boolean saving,String error){if(error!=null)error(error);}
     }
-    private static final ExecutorService imageWorker=Executors.newSingleThreadExecutor();
+    private final NoteImageCache images;
     private final NoteDocument document;
     private final String noteId;
     private final boolean temporary;
     private final Host host;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-    private final InkStrokeRenderer.Cache strokeCache=new InkStrokeRenderer.Cache();
+    private final InkStrokeRenderer.Cache strokeCache=new InkStrokeRenderer.Cache(60000,512);
+    private final NoteInkLayer inkLayer=new NoteInkLayer();
     private final TwoFingerTap twoFinger;
-    private final Set<String> loading=new HashSet<>();
-    private final NoteImageLoader.Failures failedImages=new NoteImageLoader.Failures();
-    private final LruCache<String,Bitmap> bitmaps=new LruCache<String,Bitmap>(20*1024*1024){@Override protected int sizeOf(String k,Bitmap b){return b.getAllocationByteCount();}};
     private String tool="pen";
     private int color=0xff36302b;
     private float width=2;
@@ -64,6 +61,7 @@ public final class NoteCanvasView extends View {
     private final NotePageLayout pageLayout;
     private int renderPage, gesturePage=-1;
     private float gestureStartX,gestureStartY;
+    private long lastDragTime;
     private static final float APPEND_DP = 96;
     private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private boolean canPullPage, hintShown, showDirection;
@@ -96,7 +94,7 @@ public final class NoteCanvasView extends View {
     private final LinkedHashSet<Long> selection=new LinkedHashSet<>();
     private final ArrayList<double[]> lassoPath=new ArrayList<>();
     private final LinkedHashMap<Long,NoteDocument.Item> groupOriginal=new LinkedHashMap<>(),groupPreview=new LinkedHashMap<>();
-    private final ArrayList<NoteDocument.Item> clipboard=new ArrayList<>();
+    boolean pastePending;
     private boolean lassoFreeform=true,wholeStrokeEraser;
     private int lassoFilter=LASSO_ALL;
     private double[] groupBounds;
@@ -111,7 +109,10 @@ public final class NoteCanvasView extends View {
     private long sampleTime,inkTime;
     private boolean samplePen,sampleButton;
     // One Euro smoothing (screen pixels): steady when slow, no trailing when fast.
-    private final OneEuroFilter smoothing=new OneEuroFilter(2.0,.05,1.0);
+    private OneEuroFilter smoothing=OneEuroFilter.forStrength(2);
+    private int pressureCurve,stabilization=2;
+    private boolean showNib=true,hoverEraser,allowPrediction=true,automaticShapes=true,onlyMarker;
+    private Integer eraseColor;
     private PenDynamics dynamics=new PenDynamics(NoteInk.PLAIN);
     private double pressureSum,tiltSum,inkX,inkY;
     private int inkSamples;
@@ -143,8 +144,11 @@ public final class NoteCanvasView extends View {
     }
     private NoteCanvasView(Context context,NoteDocument document,String noteId,Host host,boolean temporary){
         super(context);
+        // Let the window handle hardware acceleration. A second, full-view texture would
+        // need recomposition on every pen sample, even when the page beneath is stable.
         this.temporary=temporary;
-        this.document=document;this.noteId=noteId;this.host=host;pageLayout=document.infinite()?null:new NotePageLayout(document.width,document.height,24);twoFinger=new TwoFingerTap(dp(7));palmEvents=new PalmEvents(getResources().getDisplayMetrics());pinch=new TouchNavigation.Pinch(getResources().getDisplayMetrics().density);prediction=new InkPrediction(context);scroller=new OverScroller(context);setFocusable(true);setContentDescription("笔记画布，单指拖动画布，双指缩放；选择图片后可拖动与缩放");setLayerType(View.LAYER_TYPE_HARDWARE,null);}
+        images=new NoteImageCache(this,noteId);
+        this.document=document;this.noteId=noteId;this.host=host;pageLayout=document.infinite()?null:new NotePageLayout(document.width,document.height,24);twoFinger=new TwoFingerTap(dp(7));palmEvents=new PalmEvents(getResources().getDisplayMetrics());pinch=new TouchNavigation.Pinch(getResources().getDisplayMetrics().density);prediction=new InkPrediction(context);scroller=new OverScroller(context);setFocusable(true);setContentDescription("笔记画布，单指拖动画布，双指缩放；选择图片后可拖动与缩放");}
     public void setNightPageDisplay(boolean enabled){if(nightPageDisplay!=enabled){nightPageDisplay=enabled;invalidate();}}
     public boolean isNightPageDisplayEnabled(){return nightPageDisplay;}
     public void setTool(String tool,int color,float widthPt,boolean stylusOnly){
@@ -162,11 +166,28 @@ public final class NoteCanvasView extends View {
     private float eraserWidth(){return "eraser".equals(tool)?width:eraserSize;}
     public void setLassoFreeform(boolean freeform){finishGesture();lassoFreeform=freeform;invalidate();}
     public void setLassoFilter(int filter){filter&=LASSO_ALL;if(lassoFilter==filter)return;finishGesture();lassoFilter=filter;selection.clear();invalidate();}
+    void tuneInk(int pressure,int stabilizer,boolean nib,boolean predict,boolean shapes,
+                 boolean markers,Integer onlyColor){
+        pressureCurve=pressure;
+        if(stabilization!=stabilizer){
+            stabilization=stabilizer;smoothing=OneEuroFilter.forStrength(stabilizer);
+        }
+        showNib=nib;allowPrediction=predict;automaticShapes=shapes;
+        onlyMarker=markers;eraseColor=onlyColor;
+        if(!predict){prediction.reset();predictedCount=0;}
+        if(!showNib&&!hoverEraser)hovering=false;
+        invalidate();
+    }
     public void setWholeStrokeEraser(boolean whole){finishGesture();wholeStrokeEraser=whole;}
     public int selectionCount(){return selection.size();}
-    public boolean hasClipboard(){return !clipboard.isEmpty();}
+    public boolean hasClipboard(){return !temporary&&NoteClipboard.get()!=null;}
+    String noteId(){return noteId;}
+    String pasteTarget(){
+        return temporary||disposed||readOnly||actionMode!=0?null:document.pageToken(document.currentPage());
+    }
     public void setTwoFingerUndoEnabled(boolean enabled){twoFingerEnabled=enabled;twoFinger.reset();palmEvents.resetRepeat();}
     public void setTwoFingerUndoTwice(boolean twice){twoFingerTwice=twice;palmEvents.resetRepeat();}
+    boolean isReadOnly(){return readOnly;}
     public void setReadOnly(boolean enabled){if(readOnly==enabled)return;cancelGesture();readOnly=enabled;selected=0;selection.clear();invalidate();}
     private boolean continuous(){return pageLayout!=null&&!horizontalPages;}
     public void setHorizontalPages(boolean horizontal){if(horizontalPages==horizontal)return;finishGesture();slideItems=null;syncViewport();if(initialized&&pageLayout!=null)cy+=horizontal?-pageLayout.top(document.currentPage()):pageLayout.top(document.currentPage());horizontalPages=horizontal;hintShown=false;baseZoom=fittedScale();constrainViewport();syncViewport();invalidate();}
@@ -219,7 +240,28 @@ public final class NoteCanvasView extends View {
             onSizeChanged(getWidth(),getHeight(),getWidth(),getHeight());
         }
     }
-    public void movePage(int from,int to){if(readOnly)return;finishGesture();syncViewport();int before=document.currentPage();document.movePage(from,to);if(continuous()&&initialized)cy+=(document.currentPage()-before)*pageLayout.stride();persistPageChange();}
+    public void movePage(int from,int to){changePages(NoteDocument.PageChange.MOVE,new int[]{from},to);}
+    boolean changePages(NoteDocument.PageChange change,int[] indices,int destination){
+        if(readOnly||disposed)return false;
+        finishGesture();syncViewport();
+        int before=document.currentPage();
+        String token=document.pageToken(before);
+        try{
+            document.changePages(change,indices,destination);
+            slideItems=null;paperTransition=null;carry=null;
+            if(!token.equals(document.pageToken(document.currentPage()))){
+                selected=0;selection.clear();focusNewPage();
+            }else if(continuous()&&initialized){
+                cy+=(document.currentPage()-before)*pageLayout.stride();
+                constrainViewport();syncViewport();
+            }
+            if(change==NoteDocument.PageChange.COPY)persistAddedPage();
+            else persistPageChange();
+            return true;
+        }catch(IllegalArgumentException|IllegalStateException error){
+            host.error(error.getMessage());return false;
+        }
+    }
     private void persistAddedPage(){
         pendingAddedPage=document.pageToken(document.currentPage());
         persistPageChange();
@@ -270,26 +312,78 @@ public final class NoteCanvasView extends View {
     public void setZoomPercent(int percent){finishGesture();zoom=limitZoom(baseZoom*percent/100.0);constrainViewport();syncViewport();invalidate();}
     private double limitZoom(double requested){return document.infinite()?ZoomLimits.noteInfiniteScale(requested,baseZoom):ZoomLimits.noteScale(requested,baseZoom);}
     public void deleteSelected(){if(readOnly)return;finishGesture();if(!selection.isEmpty()){deleteSelection();return;}if(hasSelection()){document.remove(selected);selected=0;changed();}}
-    public void copySelection(){finishGesture();Set<Long> ids=selectedIds();if(ids.isEmpty())return;clipboard.clear();for(NoteDocument.Item item:document.items())if(ids.contains(item.id))clipboard.add(item);}
-    public void cutSelection(){if(readOnly)return;copySelection();deleteSelection();}
-    public boolean pasteSelection(){
-        if(readOnly||disposed||clipboard.isEmpty())return false;
+    public boolean copySelection(){
+        if(disposed||temporary)return false;
         finishGesture();
-        for(NoteDocument.Item item:clipboard)if(item.type==NoteDocument.IMAGE&&!NoteStore.imageExists(getContext(),noteId,item.image)){host.error("原图片已丢失，无法粘贴");return false;}
-        double l=Double.POSITIVE_INFINITY,t=l,r=Double.NEGATIVE_INFINITY,b=r;
-        for(NoteDocument.Item item:clipboard){l=Math.min(l,item.left());t=Math.min(t,item.top());r=Math.max(r,item.right());b=Math.max(b,item.bottom());}
-        double dx=cx-(l+r)/2,dy=localCenterY()-(t+b)/2;
-        if(!document.infinite()){dx=clamp(dx,-l,document.width-r);dy=clamp(dy,-t,document.height-b);}
-        ArrayList<NoteDocument.Item> next=new ArrayList<>(document.items());LinkedHashSet<Long> pasted=new LinkedHashSet<>();
+        try{NoteClipboard.copy(noteId,document.items(),selectedIds());return true;}
+        catch(IllegalArgumentException e){host.error(e.getMessage());return false;}
+    }
+    public boolean cutSelection(){
+        if(readOnly||!copySelection())return false;
+        deleteSelection();
+        return true;
+    }
+    public boolean pasteSelection(){
+        NoteClipboard clip=NoteClipboard.get();
+        if(readOnly||disposed||temporary||clip==null)return false;
+        if(clip.images){
+            if(!noteId.equals(clip.owner))return false; // Cross-note files require the asynchronous transfer.
+            for(NoteDocument.Item item:clip.items)if(item.type==NoteDocument.IMAGE&&!NoteStore.imageExists(getContext(),noteId,item.image)){
+                host.error("原图片已丢失，无法粘贴");return false;
+            }
+        }
+        return pasteItems(clip.items);
+    }
+    boolean pasteItems(List<NoteDocument.Item> input){
+        if(readOnly||disposed||temporary||input.isEmpty())return false;
+        finishGesture();
+        if(document.items().size()+input.size()>NoteDocument.MAX_ITEMS){host.error("当前页对象数量已达上限，请换一页粘贴");return false;}
         try{
+            List<NoteDocument.Item> clipboard=input;
+            double[] box=NoteEditorOps.bounds(clipboard,null);
+            if(!document.infinite()){
+                double scale=Math.min((document.width-2)/Math.max(1,box[2]-box[0]),(document.height-2)/Math.max(1,box[3]-box[1]));
+                if(scale<1){
+                    clipboard=new ArrayList<>(input.size());
+                    for(NoteDocument.Item item:input)clipboard.add(scaledItem(item,box[0],box[1],scale));
+                    box=NoteEditorOps.bounds(clipboard,null);
+                    if(box[2]-box[0]>document.width||box[3]-box[1]>document.height){
+                        host.error("选区超出纸张，请分批粘贴或改用无限草稿");return false;
+                    }
+                }
+            }
+            double dx=cx-(box[0]+box[2])/2,dy=localCenterY()-(box[1]+box[3])/2;
+            if(!document.infinite()){dx=clamp(dx,-box[0],document.width-box[2]);dy=clamp(dy,-box[1],document.height-box[3]);}
+            ArrayList<NoteDocument.Item> next=new ArrayList<>(document.items());
+            LinkedHashSet<Long> pasted=new LinkedHashSet<>();
             for(NoteDocument.Item item:clipboard){
                 NoteDocument.Item moved=NoteEditorOps.translated(item,dx,dy);
                 if(!fitsFiniteText(moved)){host.error("文本超出当前纸张，请先调整文本框");return false;}
                 long id=document.newId();next.add(moved.withId(id));pasted.add(id);
             }
-            document.applyItems(next);selection.clear();selection.addAll(pasted);selected=0;tool="lasso";changed();
+            document.applyItems(next);
+            selection.clear();selection.addAll(pasted);selected=0;tool="lasso";changed();
             return true;
         }catch(IllegalArgumentException|IllegalStateException error){host.error(error.getMessage());return false;}
+    }
+    void alignSelection(int edge){
+        if(readOnly||disposed)return;
+        finishGesture();
+        try{
+            List<NoteDocument.Item> next=NoteEditorOps.align(document.items(),selectedIds(),edge);
+            if(!next.equals(document.items())){document.applyItems(next);changed();}
+        }catch(IllegalArgumentException e){host.error(e.getMessage());}
+    }
+    boolean canRotateSelection(){return NoteEditorOps.canRotate(document.items(),selectedIds());}
+    void rotateSelection(boolean clockwise){
+        if(readOnly||disposed)return;
+        finishGesture();
+        try{
+            Set<Long> ids=selectedIds();
+            if(ids.isEmpty())return;
+            List<NoteDocument.Item> next=NoteEditorOps.rotate(document.items(),ids,clockwise,document.width,document.height);
+            document.applyItems(next);changed();
+        }catch(IllegalArgumentException e){host.error(e.getMessage());}
     }
     public void deleteSelection(){if(readOnly)return;finishGesture();Set<Long> ids=selectedIds();if(ids.isEmpty())return;ArrayList<NoteDocument.Item> next=new ArrayList<>();for(NoteDocument.Item item:document.items())if(!ids.contains(item.id))next.add(item);document.applyItems(next);selection.clear();selected=0;changed();}
     public void recolorSelection(int rgb){if(readOnly)return;finishGesture();Set<Long> ids=selectedIds();if(ids.isEmpty())return;ArrayList<NoteDocument.Item> next=new ArrayList<>();for(NoteDocument.Item item:document.items())next.add(ids.contains(item.id)?NoteEditorOps.recolored(item,rgb):item);if(!next.equals(document.items())){document.applyItems(next);changed();}}
@@ -327,9 +421,9 @@ public final class NoteCanvasView extends View {
         }catch(IllegalArgumentException error){host.error(error.getMessage());}
     }
     private Set<Long> selectedIds(){if(!selection.isEmpty())return new LinkedHashSet<>(selection);if(selected!=0&&document.find(selected)!=null)return Collections.singleton(selected);return Collections.emptySet();}
-    public void duplicatePage(){if(readOnly||disposed)return;finishGesture();syncViewport();try{document.duplicatePage();selected=0;selection.clear();focusNewPage();persistAddedPage();}catch(IllegalStateException|IllegalArgumentException error){host.error(error.getMessage());}}
+    public void duplicatePage(){int page=document.currentPage();changePages(NoteDocument.PageChange.COPY,new int[]{page},page+1);}
     public void clearPage(){if(readOnly)return;finishGesture();if(document.items().isEmpty())return;document.clearPage();selected=0;selection.clear();changed();}
-    public void deletePage(){if(readOnly)return;finishGesture();syncViewport();try{document.deletePage();selected=0;selection.clear();focusNewPage();persistPageChange();}catch(IllegalStateException error){host.error(error.getMessage());}}
+    public void deletePage(){changePages(NoteDocument.PageChange.DELETE,new int[]{document.currentPage()},0);}
     public void resetOrigin(){finishGesture();if(!document.infinite()){fit();return;}cx=cy=0;syncViewport();invalidate();}
     public void undo(){if(readOnly)return;cancelGesture();if(document.undo()){selected=0;selection.clear();changed();}}
     public void redo(){if(readOnly)return;cancelGesture();if(document.redo()){selected=0;selection.clear();changed();}}
@@ -382,7 +476,10 @@ public final class NoteCanvasView extends View {
     void releaseAfterSave(){
         disposed=true;removeCallbacks(hideDirection);removeCallbacks(flingStep);removeCallbacks(saveViewport);
         removeCallbacks(snapCheck);recycleVelocity();slideItems=null;paperTransition=null;carry=null;
-        bitmaps.evictAll();loading.clear();strokeCache.clear();
+        trimMemory();
+    }
+    void trimMemory(){
+        images.clear();strokeCache.clear();inkLayer.clear();
     }
     private void changed(){
         if(disposed)return;
@@ -424,15 +521,45 @@ public final class NoteCanvasView extends View {
         constrainViewport();syncViewport();invalidate();
     }
     public void fit(){finishGesture();if(getWidth()==0||getHeight()==0){document.clearViewport();initialized=false;return;}baseZoom=fittedScale();zoom=baseZoom;cx=document.infinite()?0:document.width/2;cy=document.infinite()?0:(continuous()?pageLayout.top(document.currentPage())+Math.min(document.height/2,getHeight()/(2*zoom)):document.height/2);constrainViewport();syncViewport();invalidate();}
-    public boolean insertImage(String name,int pixelWidth,int pixelHeight){if(readOnly)return false;finishGesture();if(disposed||getWidth()<=0||getHeight()<=0||pixelWidth<=0||pixelHeight<=0){host.error("画布尚未准备好，请稍后再插入图片");return false;}double w=Math.min(360,Math.max(80,getWidth()*.65/zoom)),h=w*pixelHeight/(double)pixelWidth;if(h>getHeight()*.7/zoom){h=getHeight()*.7/zoom;w=h*pixelWidth/(double)pixelHeight;}if(!document.infinite()){double scale=Math.min(1,Math.min(document.width*.85/w,document.height*.85/h));w*=scale;h*=scale;}double x=cx-w/2,y=localCenterY()-h/2;if(!document.infinite()){x=clamp(x,0,document.width-w);y=clamp(y,0,document.height-h);}try{NoteDocument.Item item=new NoteDocument.Item(document.newId(),NoteDocument.IMAGE,Color.WHITE,1,new double[]{x,y,x+w,y+h},name);document.add(item);selected=item.id;tool="select";changed();return true;}catch(IllegalArgumentException e){host.error(e.getMessage());return false;}}
+    public boolean insertImage(String name,int pixelWidth,int pixelHeight){
+        if(readOnly)return false;
+        finishGesture();
+        if(disposed||getWidth()<=0||getHeight()<=0||pixelWidth<=0||pixelHeight<=0){
+            host.error("画布尚未准备好，请稍后再插入图片");return false;
+        }
+        // When two pages share a viewport, place the four handles inside the visible
+        // part of the selected sheet. Do not change its zoom or the original aspect ratio.
+        double left=wx(0),right=wx(getWidth());
+        double top=localCenterY()-getHeight()/(2*zoom),bottom=localCenterY()+getHeight()/(2*zoom);
+        double availableW=(right-left)*.65,availableH=(bottom-top)*.70;
+        if(!document.infinite()){
+            left=Math.max(0,left);right=Math.min(document.width,right);
+            top=Math.max(0,top);bottom=Math.min(document.height,bottom);
+            if(right<=left||bottom<=top){
+                host.error("当前页面不可见，请回到目标页面后重试");return false;
+            }
+            availableW=Math.min(availableW,(right-left)*.85);
+            availableH=Math.min(availableH,(bottom-top)*.85);
+        }
+        double factor=Math.min(Math.min(360,availableW)/pixelWidth,availableH/pixelHeight);
+        double w=pixelWidth*factor,h=pixelHeight*factor;
+        double x=(left+right-w)*.5,y=(top+bottom-h)*.5;
+        try{
+            NoteDocument.Item item=new NoteDocument.Item(document.newId(),NoteDocument.IMAGE,Color.WHITE,1,
+                    new double[]{x,y,x+w,y+h},name);
+            document.add(item);selected=item.id;selection.clear();tool="select";changed();return true;
+        }catch(IllegalArgumentException e){host.error(e.getMessage());return false;}
+    }
 
     @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);strokeCache.beginFrame();canvas.drawColor(AppColors.CANVAS);if(!initialized)return;
+        images.begin();
         int animated=canvas.save();
         if(carry!=null)drawCarry(canvas);
         if (pagePull > 0 || paperTransition != null) drawPagePull(canvas);
         else if (slideItems != null) drawSlide(canvas);
         else drawVisiblePages(canvas, document.pageCount());
         canvas.restoreToCount(animated);
+        images.end();
         renderPage=document.currentPage();
         if(carry==null&&paperTransition==null&&slideItems==null&&pagePull==0){
             NoteDocument.Item selectedItem=imagePreview!=null?imagePreview:selected==0?null:document.find(selected);
@@ -440,7 +567,13 @@ public final class NoteCanvasView extends View {
             if("lasso".equals(tool)){drawGroupSelection(canvas);drawLassoPath(canvas);}
         }
         if(actionMode==2){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));paint.setColor(AppColors.ACCENT);canvas.drawCircle(sx(lastWorldX),sy(lastWorldY),(float)(eraserWidth()*zoom*.5),paint);}
-        else if(hovering&&actionMode==0){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));paint.setColor(AppColors.ACCENT);canvas.drawCircle(hoverX,hoverY,(float)(eraserWidth()*zoom*.5),paint);}
+        else if(hovering&&actionMode==0){
+            float radius=hoverEraser?(float)(eraserWidth()*zoom*.5):Math.max(dp(2),(float)(width*zoom*.5));
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(3));paint.setColor(Color.WHITE);
+            canvas.drawCircle(hoverX,hoverY,radius,paint);
+            paint.setStrokeWidth(dp(1.5f));paint.setColor(hoverEraser?AppColors.ACCENT:color);
+            canvas.drawCircle(hoverX,hoverY,radius,paint);
+        }
         zoomBadge.draw(canvas,getWidth(),getResources().getDisplayMetrics().density,zoom/baseZoom);
         drawPageHint(canvas);
     }
@@ -668,11 +801,25 @@ public final class NoteCanvasView extends View {
         if(document.infinite())canvas.drawColor(nightPageDisplay?NightPageDisplay.PAPER:AppColors.PAPER);
         else{float l=sx(0),t=sy(0),r=sx(document.width),b=sy(document.height);paint.setColor(0x17000000);paint.setStyle(Paint.Style.FILL);canvas.drawRect(l-dp(2),t+dp(3),r+dp(2),b+dp(5),paint);paint.setColor(nightPageDisplay?NightPageDisplay.PAPER:AppColors.PAPER);canvas.drawRect(l,t,r,b,paint);canvas.clipRect(l,t,r,b);}
         drawPaper(canvas);
-        double vl=wx(0),vt=wyGlobal(0)-pageOffset(page),vr=wx(getWidth()),vb=wyGlobal(getHeight())-pageOffset(page);
         List<NoteDocument.Item> items=frozen!=null?frozen:current&&erasePreview!=null?erasePreview:document.pageItems(page);
         boolean liveMarker = current && live.active() && live.style() == NoteInk.MARKER;
+        int painted=0;
+        if(current&&erasePreview==null&&imagePreview==null&&groupPreview.isEmpty()&&!liveMarker
+                &&pagePull==0&&paperTransition==null&&slideItems==null&&carry==null){
+            painted=inkLayer.draw(canvas,items,document.pageToken(page),document.pageRevision(page),
+                getWidth(),getHeight(),cx,renderCenterY(),zoom,nightPageDisplay,
+                target->drawObjects(target,items,true,false));
+        }
+        if(painted==0)drawObjects(canvas,items,current,liveMarker);
+        else if(painted<items.size())drawObjects(canvas,items.subList(painted,items.size()),true,false);
+        if(current&&preview!=null)drawItem(canvas,preview);
+        if(current && live.active() && !liveMarker) drawLive(canvas);
+        canvas.restoreToCount(clip);
+    }
+    private void drawObjects(Canvas canvas,List<NoteDocument.Item> items,boolean current,boolean liveMarker){
+        double vl=wx(0),vt=wyGlobal(0)-pageOffset(renderPage),vr=wx(getWidth()),vb=wyGlobal(getHeight())-pageOffset(renderPage);
         NoteStrokes.paintPage(items, item -> {
-            NoteDocument.Item shown = current ? groupPreview.get(item.id) : null;
+            NoteDocument.Item shown = current && !groupPreview.isEmpty() ? groupPreview.get(item.id) : null;
             if (shown == null) shown = current && imagePreview != null && item.id == imagePreview.id ? imagePreview : item;
             double extra = shown.width * 2 + 20;
             if (shown.right() + extra < vl || shown.left() - extra > vr
@@ -680,9 +827,6 @@ public final class NoteCanvasView extends View {
             if (shown.type == NoteDocument.TEXT) drawText(canvas, shown);
             else drawItem(canvas, shown);
         }, liveMarker ? () -> drawLive(canvas) : null);
-        if(current&&preview!=null)drawItem(canvas,preview);
-        if(current && live.active() && !liveMarker) drawLive(canvas);
-        canvas.restoreToCount(clip);
     }
     private void drawLive(Canvas canvas){
         for(int i=0;i<predictedCount;i++){predictedWorld[i*2]=(float)(wx(predictedScreen[i*2])-live.originX());predictedWorld[i*2+1]=(float)(wy(predictedScreen[i*2+1])-live.originY());}
@@ -733,20 +877,24 @@ public final class NoteCanvasView extends View {
         else if(item.type==NoteDocument.CIRCLE)canvas.drawOval(sx(item.left()),sy(item.top()),sx(item.right()),sy(item.bottom()),paint);
         else{canvas.drawLine(sx(p[0]),sy(p[1]),sx(p[2]),sy(p[3]),paint);if(item.type==NoteDocument.ARROW){double[] a=NoteDocument.arrowHeads(p,item.width);canvas.drawLine(sx(p[2]),sy(p[3]),sx(a[0]),sy(a[1]),paint);canvas.drawLine(sx(p[2]),sy(p[3]),sx(a[2]),sy(a[3]),paint);}}
     }
-    private void drawImage(Canvas canvas,NoteDocument.Item item){RectF rect=new RectF(sx(item.left()),sy(item.top()),sx(item.right()),sy(item.bottom()));Bitmap bitmap=bitmaps.get(item.image);paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);paint.setAlpha(255);if(bitmap!=null&&!bitmap.isRecycled()){canvas.drawBitmap(bitmap,null,rect,paint);return;}paint.setColor(AppColors.SOFT);canvas.drawRect(rect,paint);paint.setColor(AppColors.MUTED);paint.setTextSize(dp(13));canvas.drawText(failedImages.blocked(item.image)?"图片无法读取":"加载图片…",rect.left+dp(10),rect.top+dp(24),paint);if(!loading.contains(item.image)&&!failedImages.blocked(item.image))loadImage(item.image);}
-    private void drawText(Canvas canvas,NoteDocument.Item item){int save=canvas.save();canvas.translate(sx(item.left()),sy(item.top()));canvas.scale((float)zoom,(float)zoom);canvas.translate((float)-item.left(),(float)-item.top());NoteTextLayout.draw(canvas,item,nightPageDisplay?NightPageDisplay.ink(item.color):item.color);canvas.restoreToCount(save);}
-    private void loadImage(String name){
-        loading.add(name);
-        Context app=getContext().getApplicationContext();
-        imageWorker.execute(()->{
-            Bitmap bitmap=NoteImageLoader.decode(app,noteId,name,2048);
-            post(()->{
-                loading.remove(name);
-                if(disposed){if(bitmap!=null)bitmap.recycle();return;}
-                if(bitmap==null)failedImages.record(name);else bitmaps.put(name,bitmap);
-                invalidate();
-            });
-        });
+    private void drawText(Canvas canvas,NoteDocument.Item item){
+        int save=canvas.save();
+        canvas.translate(sx(item.left()),sy(item.top()));canvas.scale((float)zoom,(float)zoom);
+        canvas.translate((float)-item.left(),(float)-item.top());
+        NoteTextLayout.draw(canvas,item,nightPageDisplay?NightPageDisplay.ink(item.color):item.color);
+        canvas.restoreToCount(save);
+    }
+    private void drawImage(Canvas canvas,NoteDocument.Item item){
+        RectF rect=new RectF(sx(item.left()),sy(item.top()),sx(item.right()),sy(item.bottom()));
+        int desired=(int)Math.ceil(Math.max(rect.right-rect.left,rect.bottom-rect.top));
+        Bitmap bitmap=images.request(item.image,desired);
+        paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);paint.setAlpha(255);
+        if(bitmap!=null&&!bitmap.isRecycled()){canvas.drawBitmap(bitmap,null,rect,paint);return;}
+        paint.setColor(AppColors.SOFT);canvas.drawRect(rect,paint);
+        if(rect.right-rect.left>dp(86)&&rect.bottom-rect.top>dp(30)){
+            paint.setColor(AppColors.MUTED);paint.setTextSize(dp(13));
+            canvas.drawText(images.failed(item.image)?"图片无法读取":"加载图片…",rect.left+dp(10),rect.top+dp(24),paint);
+        }
     }
     private void drawSelection(Canvas canvas,NoteDocument.Item item){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));paint.setColor(AppColors.ACCENT);canvas.drawRect(sx(item.left()),sy(item.top()),sx(item.right()),sy(item.bottom()),paint);for(int i=0;i<4;i++){float x=sx(i%2==0?item.left():item.right()),y=sy(i<2?item.top():item.bottom());paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);canvas.drawCircle(x,y,dp(6),paint);paint.setStyle(Paint.Style.STROKE);paint.setColor(AppColors.ACCENT);canvas.drawCircle(x,y,dp(6),paint);}}
     private void drawGroupSelection(Canvas canvas){double[] box=groupPreview.isEmpty()?NoteEditorOps.bounds(document.items(),selection):NoteEditorOps.bounds(new ArrayList<>(groupPreview.values()),selection);if(box==null)return;paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));paint.setColor(AppColors.ACCENT);canvas.drawRect(sx(box[0]),sy(box[1]),sx(box[2]),sy(box[3]),paint);paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);canvas.drawCircle(sx(box[2]),sy(box[3]),dp(7),paint);paint.setStyle(Paint.Style.STROKE);paint.setColor(AppColors.ACCENT);canvas.drawCircle(sx(box[2]),sy(box[3]),dp(7),paint);}
@@ -801,7 +949,7 @@ public final class NoteCanvasView extends View {
             canPullPage = !panOnly && document.canAddPage() && event.getToolType(index) == MotionEvent.TOOL_TYPE_FINGER
                     && fingerNavigates() && (horizontalPages ? document.currentPage() == document.pageCount() - 1
                     : wyGlobal(getHeight()) >= pageLayout.top(document.pageCount() - 1));
-            gestureStartX=event.getX(index);gestureStartY=event.getY(index);
+            gestureStartX=event.getX(index);gestureStartY=event.getY(index);lastDragTime=event.getEventTime();
             active=changed;activePen=isPen(event.getToolType(index));hovering=false;
             if(panOnly)beginPan(gestureStartX,gestureStartY);
             else {
@@ -818,7 +966,7 @@ public final class NoteCanvasView extends View {
             if(lift||action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP)
                 moveSamples(event,i);
             if(lift){
-                finishGesture();recycleVelocity();
+                finishInput();recycleVelocity();
                 multi=action==MotionEvent.ACTION_POINTER_UP;
             }
             return true;
@@ -842,15 +990,21 @@ public final class NoteCanvasView extends View {
             return true;
         }
         if(active<0)return true;int i=event.findPointerIndex(active);if(i<0){cancelGesture();return true;}
-        if(action==MotionEvent.ACTION_MOVE)moveSamples(event,i);
-        else if(action==MotionEvent.ACTION_UP){
+        if(action==MotionEvent.ACTION_MOVE){
+            moveSamples(event,i);lastDragTime=event.getEventTime();
+        }else if(action==MotionEvent.ACTION_UP){
+            // VelocityTracker on some Android releases ignores UP and preserves the
+            // last fast MOVE even after the user has stopped to cancel a turn.
+            int history=event.getHistorySize();
+            boolean rested=history==0&&event.getEventTime()-lastDragTime>=34
+                    &&Math.hypot(event.getX(i)-lastX,event.getY(i)-lastY)<=dp(3);
             moveSamples(event,i);
-            float speed=releaseSpeed(changed);
+            float speed=rested?0:releaseSpeed(changed);
             int turn=!panOnly&&actionMode==3&&!document.infinite()&&!continuous()?pageTurn(event.getX(i),event.getY(i),speed):0;
             boolean add = turnDirection == 0 && canPullPage && pagePull >= dp(APPEND_DP);
             boolean previewing = pagePull > 0;
             PaperTransition transition = previewing && motionEnabled ? new PaperTransition() : null;
-            boolean scrolled=scrollNotified,coast=actionMode==3&&panStarted;finishGesture();
+            boolean scrolled=scrollNotified,coast=actionMode==3&&panStarted&&!rested;finishInput();
             int target=document.currentPage()+turn;
             if (previewing) {
                 if (add) appendPage(false);
@@ -873,12 +1027,21 @@ public final class NoteCanvasView extends View {
         }
         return true;
     }
+    private void finishInput(){
+        boolean erasing=actionMode==2&&"eraser".equals(tool);
+        int page=document.currentPage();
+        long before=document.pageRevision(page);
+        finishGesture();
+        if(erasing&&page==document.currentPage()&&before!=document.pageRevision(page))host.eraserFinished();
+    }
     @Override public boolean onHoverEvent(MotionEvent event){
         // The eraser shows its reach before it touches the paper.
         boolean eraser=!readOnly&&!disposed&&isPen(event.getToolType(0))&&event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT
                 &&("eraser".equals(tool)||event.getToolType(0)==MotionEvent.TOOL_TYPE_ERASER||((event.getButtonState()&MotionEvent.BUTTON_STYLUS_PRIMARY)!=0&&drawingTool()));
-        if(eraser){hoverX=event.getX();hoverY=event.getY();}
-        if(eraser||hovering){hovering=eraser;invalidate();}
+        boolean show=eraser||(!readOnly&&!disposed&&showNib&&drawingTool()&&event.getToolType(0)==MotionEvent.TOOL_TYPE_STYLUS
+                &&event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT);
+        if(show){hoverX=event.getX();hoverY=event.getY();hoverEraser=eraser;}
+        if(show||hovering){hovering=show;invalidate();}
         if(isPen(event.getToolType(0)) && palmEvents.hover(event)){pinch.reset();if(!palmEvents.canTrackTap())twoFinger.reject();if(!activePen){cancelGesture();multi=false;}}
         return super.onHoverEvent(event);
     }
@@ -928,7 +1091,7 @@ public final class NoteCanvasView extends View {
         sample(event,index);move(x,y);
         if(!live.active())return;
         predictedCount=0;
-        if(event.getActionMasked()==MotionEvent.ACTION_MOVE){
+        if(allowPrediction&&event.getActionMasked()==MotionEvent.ACTION_MOVE){
             prediction.record(event,index);
             predictedCount=prediction.predict(predictedScreen);
         }
@@ -948,13 +1111,16 @@ public final class NoteCanvasView extends View {
     private boolean drawingTool(){return !"hand".equals(tool)&&!"select".equals(tool)&&!"lasso".equals(tool);}
     private int inkStyle(){switch(tool){case "pen":return NoteInk.PEN;case "ballpoint":return NoteInk.BALLPOINT;case "pencil":return NoteInk.PENCIL;case "marker":return NoteInk.MARKER;default:return NoteInk.PLAIN;}}
     /** Lift-off often reports zero pressure; the last real value stands in for it. */
-    private float pressure(){if(samplePressure>0&&samplePressure==samplePressure)lastPressure=Math.min(1f,samplePressure);return lastPressure;}
+    private float pressure(){
+        if(samplePressure>0&&NoteDocument.finite(samplePressure))lastPressure=Math.min(1f,samplePressure);
+        return samplePen?InkInput.pressure(lastPressure,pressureCurve):lastPressure;
+    }
     private void beginInk(float x,float y){
         int style=inkStyle();dynamics=new PenDynamics(style);lastPressure=1;
         smoothing.reset();smoothing.filter(sampleTime,x,y);inkX=x;inkY=y;inkTime=sampleTime;
         float p=pressure();pressureSum=p;tiltSum=sampleTilt;inkSamples=1;
         live.begin(startX,startY,dynamics.next(p,samplePen,sampleTilt,0),inkColor(),width,style,PenDynamics.variable(style));
-        snapType=0;holdX=x;holdY=y;removeCallbacks(snapCheck);postDelayed(snapCheck,SNAP_HOLD_MS);
+        snapType=0;holdX=x;holdY=y;removeCallbacks(snapCheck);if(automaticShapes)postDelayed(snapCheck,SNAP_HOLD_MS);
     }
     /** One raw screen sample of the stroke being written. */
     private void ink(float x,float y){
@@ -969,7 +1135,7 @@ public final class NoteCanvasView extends View {
             live.add(worldX,worldY,dynamics.next(p,samplePen,sampleTilt,speed));
             if(live.style()==NoteInk.PENCIL)live.setColor((color&0x00ffffff)|PenDynamics.pencilAlpha((float)(pressureSum/inkSamples),samplePen,(float)(tiltSum/inkSamples))<<24);
         }
-        if(Math.hypot(x-holdX,y-holdY)>dp(5)){holdX=x;holdY=y;removeCallbacks(snapCheck);postDelayed(snapCheck,SNAP_HOLD_MS);}
+        if(Math.hypot(x-holdX,y-holdY)>dp(5)){holdX=x;holdY=y;removeCallbacks(snapCheck);if(automaticShapes)postDelayed(snapCheck,SNAP_HOLD_MS);}
     }
     /** The pen has rested: replace a stroke that is clearly a line or an ellipse with the clean shape. */
     private void trySnap(){
@@ -982,7 +1148,7 @@ public final class NoteCanvasView extends View {
         try{preview=new NoteDocument.Item(1,snapType,ink,size,shape.points,"");}catch(IllegalArgumentException invalid){preview=null;snapType=0;return;}
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);invalidate();
     }
-    private void startInk(MotionEvent event,int index){requestLowLatency(event);if(live.active())prediction.begin(event,index);}
+    private void startInk(MotionEvent event,int index){requestLowLatency(event);if(allowPrediction&&live.active())prediction.begin(event,index);}
     /** Writing and erasing receive samples as they arrive instead of once per display frame. */
     private void requestLowLatency(MotionEvent event){
         if(unbufferedRequested||(actionMode!=1&&actionMode!=2))return;
@@ -1067,7 +1233,7 @@ public final class NoteCanvasView extends View {
     /** Shape tools only: two points, rebuilt per sample. Freehand ink lives in {@link #live}. */
     private void updatePreview(double x,double y){int type=shapeType();if(type==NoteDocument.STROKE)return;if(type==NoteDocument.CIRCLE){double side=Math.min(Math.abs(x-startX),Math.abs(y-startY));x=startX+Math.copySign(side,x-startX);y=startY+Math.copySign(side,y-startY);}preview=new NoteDocument.Item(1,type,inkColor(),width,new double[]{startX,startY,x,y},"");}
     private void eraseAt(double x,double y){eraseSweep(x,y,x,y);}
-    private void eraseSweep(double ax,double ay,double bx,double by){if(eraseFailed)return;try{List<NoteDocument.Item> source=erasePreview==null?document.items():erasePreview;erasePreview=wholeStrokeEraser?NoteEditorOps.wholeStrokeErase(source,ax,ay,bx,by,eraserWidth()/2):NoteDocument.eraseSweep(source,ax,ay,bx,by,eraserWidth()/2);}catch(IllegalArgumentException problem){erasePreview=null;eraseFailed=true;host.error("这次橡皮轨迹产生的笔迹过多，未修改笔记");}}
+    private void eraseSweep(double ax,double ay,double bx,double by){if(eraseFailed)return;try{List<NoteDocument.Item> source=erasePreview==null?document.items():erasePreview;erasePreview=NoteDocument.eraseSweep(source,ax,ay,bx,by,eraserWidth()/2,wholeStrokeEraser,onlyMarker,eraseColor);}catch(IllegalArgumentException problem){erasePreview=null;eraseFailed=true;host.error("这次橡皮轨迹产生的笔迹过多，未修改笔记");}}
     private void previewGroup(double x,double y){
         if(groupBounds==null||groupOriginal.isEmpty())return;
         double dx=0,dy=0,factor=1;

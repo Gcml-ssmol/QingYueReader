@@ -32,6 +32,18 @@ final class InkHistoryRegistry {
         pages.keySet().removeIf(key->key.startsWith(prefix));
         evicted.keySet().removeIf(key->key.startsWith(prefix));
     }
+    /** Drop only clean, history-free sessions. Open windows retain their own reference. */
+    static synchronized void trimMemory(){
+        evicted.values().removeIf(reference->reference.get()==null);
+        Iterator<Map.Entry<String,InkPage>> it=pages.entrySet().iterator();
+        while(it.hasNext()){
+            Map.Entry<String,InkPage> entry=it.next();
+            InkPage page=entry.getValue();
+            if(page.canUndo()||page.canRedo())continue;
+            evicted.put(entry.getKey(),new WeakReference<>(page));
+            it.remove();
+        }
+    }
     private static void trim(){
         if(pages.size()<=MAX_PAGES)return;
         String key=pages.keySet().iterator().next();

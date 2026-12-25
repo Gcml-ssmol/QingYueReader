@@ -19,7 +19,37 @@ import java.util.Map;
 final class AdaptiveToolbar extends LinearLayout {
     interface UsePen { void use(NotePenPresets.Preset pen); }
     private final SharedPreferences preferences;
-    private final String key;
+    private static final String ORDER = "global_v1";
+    private Runnable browseFiles,paste;
+    private boolean selectionActive;
+    private final SharedPreferences.OnSharedPreferenceChangeListener inkListener=(p,key)->{
+        if(key==null||key.startsWith("ink."))updateEraser(p);
+    };
+    void selectionTools(boolean active){
+        if(active==selectionActive)return;
+        selectionActive=active;
+        IconButton selected=buttons.get("lassoActions");
+        if(selected!=null)selected.setActive(active);
+        requestLayout();
+    }
+    private void updateEraser(SharedPreferences prefs){
+        String filter=InkOptions.filterTitle(prefs);
+        for(String id:new String[]{"eraser","eraserActions"}){
+            IconButton eraser=buttons.get(id);
+            if(eraser==null)continue;
+            String title=names.get(id);
+            eraser.setVisualLabel(filter==null||"eraserActions".equals(id)?title:filter);
+            eraser.setContentDescription(title+(filter==null?"":("，"+filter))+"，再次点按调整");
+        }
+    }
+    void setPaste(Runnable paste){this.paste=paste;}
+    interface InkPalette { int[] colors(); }
+    private InkPalette palette;
+    private CardDialog options;
+    void setInkPalette(InkPalette palette){ this.palette=palette; }
+    private final SharedPreferences.OnSharedPreferenceChangeListener orderListener=(prefs,name)->{
+        if (ORDER.equals(name) || name == null) bind();
+    };
     private final Map<String,IconButton> buttons = new LinkedHashMap<>();
     private final Map<String,String> names = new LinkedHashMap<>();
     private final IconButton left, undo, redo, more;
@@ -33,14 +63,17 @@ final class AdaptiveToolbar extends LinearLayout {
     };
     private final OnLongClickListener edit = v -> { configure(); return true; };
 
-    AdaptiveToolbar(Context context, String key, int height, IconButton left, IconButton undo, IconButton redo) {
+    AdaptiveToolbar(Context context, int height, IconButton left, IconButton undo, IconButton redo) {
         super(context);
-        this.key = key;
         this.height = dp(height);
         this.left = left;
         this.undo = undo;
         this.redo = redo;
         preferences = context.getSharedPreferences("editor_strips", Context.MODE_PRIVATE);
+        if (!preferences.contains(ORDER)) {
+            String unified=ToolbarOrder.migrate(preferences.getString("note",null),preferences.getString("pdf",null));
+            preferences.edit().putString(ORDER,unified).apply();
+        }
         setGravity(Gravity.CENTER_VERTICAL);
         setBackground(NoteDialogs.shape(context,AppColors.SURFACE,16));
         more = new IconButton(context,"more","更多工具，长按自定义工具栏");
@@ -105,26 +138,35 @@ final class AdaptiveToolbar extends LinearLayout {
             add(id,name,b);
         }
     }
+    void setFilePicker(Runnable browse) { browseFiles=browse; }
     @Override protected void onAttachedToWindow(){
-        super.onAttachedToWindow();noteTools().registerOnSharedPreferenceChangeListener(penListener);
+        super.onAttachedToWindow();
+        noteTools().registerOnSharedPreferenceChangeListener(penListener);
+        preferences.registerOnSharedPreferenceChangeListener(orderListener);
+        SharedPreferences ink=GesturePreferences.open(getContext());
+        ink.registerOnSharedPreferenceChangeListener(inkListener);updateEraser(ink);
+        loadFavorites();
+        bind();
     }
+    private String currentOrder(){return preferences.getString(ORDER,ToolbarOrder.DEFAULT);}
     void bind() {
-        pinned=ToolbarOrder.read(preferences.getString(key,null),buttons.keySet());
+        pinned=ToolbarOrder.read(currentOrder(),buttons.keySet());
         middle.removeAllViews();
         for (String id:pinned) middle.addView(buttons.get(id),new LayoutParams(-2,height));
-        // Keep overflow buttons attached so settings popups still have a window token.
-        for (String id:buttons.keySet()) if (!pinned.contains(id)) {
-            IconButton b=buttons.get(id); b.setVisibility(GONE);
+        // Hidden actions still need a window token for their settings popups.
+        for(String id:buttons.keySet())if(!pinned.contains(id)){
+            IconButton b=buttons.get(id);b.setVisibility(GONE);
             middle.addView(b,new LayoutParams(-2,height));
         }
         requestLayout();
     }
-    private void save(ArrayList<String> ids) {
-        // A compact companion has no standalone-only header or read-mode commands.
-        String saved=preferences.getString(key,"");
-        ids=ToolbarOrder.preserveStandalone(saved,ids,"note".equals(key)&&!buttons.containsKey("header"));
-        preferences.edit().putString(key,ToolbarOrder.encode(ids)).apply();
-        bind();
+    private void save(String opened, String base, ArrayList<String> ids) {
+        if(!opened.equals(currentOrder())){
+            android.widget.Toast.makeText(getContext(),"工具栏已在其他窗口更新，请在最新布局上调整",android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        String updated=ToolbarOrder.merge(base,ids,buttons.keySet());
+        preferences.edit().putString(ORDER,updated).apply();
     }
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
         int room=MeasureSpec.getSize(widthSpec)-getPaddingLeft()-getPaddingRight();
@@ -143,6 +185,14 @@ final class AdaptiveToolbar extends LinearLayout {
             b.setVisibility(fits?VISIBLE:GONE);
             if (fits) room-=w;
         }
+        // Contextual commands occupy spare space only. Pinned tools stay in their original slots.
+        if(pinned!=null)for(String id:new String[]{"lassoActions","trash"}){
+            IconButton b=buttons.get(id);
+            if(b==null||pinned.contains(id))continue;
+            boolean show=selectionActive&&b.isEnabled()&&b.toolWidth()<=room;
+            b.setVisibility(show?VISIBLE:GONE);
+            if(show)room-=b.toolWidth();
+        }
         super.onMeasure(widthSpec,heightSpec);
     }
     static View anchor(View button) {
@@ -153,20 +203,45 @@ final class AdaptiveToolbar extends LinearLayout {
     }
     private void overflow() {
         ArrayList<String> ids=new ArrayList<>(),labels=new ArrayList<>();
+        IconButton image=buttons.get("image");
+        if(image!=null&&image.isEnabled()&&image.getVisibility()!=VISIBLE){
+            ids.add("image");labels.add("从相册插入图片");
+        }
+        if(image!=null&&image.isEnabled()&&browseFiles!=null){
+            ids.add("browseFiles");labels.add("从文件插入图片");
+        }
+        IconButton selection=buttons.get("lassoActions");
+        if(selection!=null&&selection.isEnabled()&&selection.getVisibility()!=VISIBLE){
+            ids.add("lassoActions");labels.add("选区操作");
+        }
+        if(paste!=null&&NoteClipboard.get()!=null&&image!=null&&image.isEnabled()){
+            ids.add("paste");labels.add("粘贴选区");
+        }
+        ids.add("configure");labels.add("自定义工具栏");
+        if(palette!=null){
+            ids.add("writing");labels.add("书写手感与试写");
+            ids.add("eraseFilter");labels.add("橡皮筛选与自动切笔");
+        }
         for(String id:buttons.keySet()) {
+            if("image".equals(id)||"lassoActions".equals(id))continue;
             IconButton b=buttons.get(id);
             if(b.getVisibility()!=VISIBLE&&b.isEnabled()){
                 ids.add(id);labels.add((b.isSelected()?"已选 · ":"")+names.get(id));
             }
         }
-        labels.add("自定义工具栏");
         dialog=new AlertDialog.Builder(getContext()).setTitle("更多工具")
             .setItems(labels.toArray(new String[0]),(d,i)->{
-                if (i==ids.size()) configure();
+                if ("configure".equals(ids.get(i))) configure();
+                else if ("writing".equals(ids.get(i))) options=InkOptions.writing((android.app.Activity)getContext());
+                else if ("eraseFilter".equals(ids.get(i))) options=InkOptions.eraser((android.app.Activity)getContext(),palette.colors());
+                else if ("browseFiles".equals(ids.get(i))) browseFiles.run();
+                else if ("paste".equals(ids.get(i))) paste.run();
                 else {IconButton button=buttons.get(ids.get(i));if(button!=null&&button.isEnabled())button.performClick();}
             }).setNegativeButton("关闭",null).show();
     }
     private void configure() {
+        final String opened=currentOrder();
+        final String[] base={opened};
         ArrayList<String> draft=new ArrayList<>(pinned);
         ScrollView scroll=new ScrollView(getContext());
         LinearLayout rows=NoteDialogs.column(getContext());
@@ -175,19 +250,19 @@ final class AdaptiveToolbar extends LinearLayout {
         fill(rows,draft);
         dialog=new AlertDialog.Builder(getContext()).setTitle("自定义工具栏")
             .setView(scroll).setNegativeButton("取消",null)
-            .setPositiveButton("完成",(d,i)->save(draft))
+            .setPositiveButton("完成",(d,i)->save(opened,base[0],draft))
             .setNeutralButton("恢复布局",null).show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->
             new AlertDialog.Builder(getContext()).setItems(new String[]{"恢复默认","原完整布局"},(d,i)->{
                 draft.clear();
-                if(i==0)draft.addAll(ToolbarOrder.read(null,buttons.keySet()));
-                else for(String id:buttons.keySet()) if(!id.startsWith("quick")&&!id.startsWith("favorite."))draft.add(id);
+                base[0]=i==0?ToolbarOrder.DEFAULT:ToolbarOrder.FULL;
+                draft.addAll(ToolbarOrder.read(base[0],buttons.keySet()));
                 fill(rows,draft);scroll.scrollTo(0,0);
             }).show());
     }
     private void fill(LinearLayout rows,ArrayList<String> draft) {
         rows.removeAllViews();
-        rows.addView(NoteDialogs.label(getContext(),"长按并拖动排序，或用箭头移动。空间不足时其余工具会放进更多。",13,AppColors.MUTED));
+        rows.addView(NoteDialogs.label(getContext(),"应用到所有笔记、草稿和 PDF。长按拖动或点箭头排序。各模式只显示可用工具，放不下的收进更多。",13,AppColors.MUTED));
         ArrayList<String> all=new ArrayList<>(draft);
         for(String id:buttons.keySet()) if(!draft.contains(id))all.add(id);
         for(String id:all) {
@@ -229,8 +304,11 @@ final class AdaptiveToolbar extends LinearLayout {
         }
     }
     @Override protected void onDetachedFromWindow(){
+        if(options!=null){options.dismiss();options=null;}
         if(dialog!=null){dialog.dismiss();dialog=null;}
         noteTools().unregisterOnSharedPreferenceChangeListener(penListener);
+        preferences.unregisterOnSharedPreferenceChangeListener(orderListener);
+        GesturePreferences.open(getContext()).unregisterOnSharedPreferenceChangeListener(inkListener);
         super.onDetachedFromWindow();
     }
 }
