@@ -1,2 +1,4 @@
 build-preview.sh text eol=lf
 third-party/licenses/** -text
+# PDF xref and stream lengths are byte offsets. Keep fixtures unchanged on all platforms.
+*.pdf binary

@@ -1,5 +1,24 @@
 param([Parameter(Mandatory=$true)][string]$BuildDirectory)
 $ErrorActionPreference='Stop'
+# These three fixtures use classic cross-reference tables. PDFBox also repairs
+# damaged xrefs, so reject any line-ending damage before testing the reader.
+foreach ($fixture in @('sample.pdf','empty.pdf','many.pdf')) {
+    $bytes=[IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $fixture))
+    $pdf=[Text.Encoding]::GetEncoding(28591).GetString($bytes)
+    $start=[regex]::Match($pdf,'startxref\s+(\d+)\s+%%EOF\s*$')
+    if (!$start.Success -or $pdf.Substring([int]$start.Groups[1].Value,4) -cne 'xref') {
+        throw "Invalid xref offset in $fixture. Restore the original PDF bytes."
+    }
+    $entries=[regex]::Matches($pdf,'(?m)^(\d{10}) (\d{5}) n\b')
+    if (!$entries.Count) { throw "Missing object offsets in $fixture" }
+    foreach ($entry in $entries) {
+        $offset=[int]$entry.Groups[1].Value
+        if ($pdf.Substring($offset,[Math]::Min(32,$pdf.Length-$offset)) -cnotmatch '^\d+\s+\d+\s+obj\b') {
+            throw "Invalid PDF object at byte $offset in $fixture"
+        }
+    }
+    Write-Output "Verified $($entries.Count) object offsets in $fixture"
+}
 $projectRoot=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 New-Item -ItemType Directory -Force -Path $BuildDirectory | Out-Null
 $BuildDirectory=(Resolve-Path -LiteralPath $BuildDirectory).Path
