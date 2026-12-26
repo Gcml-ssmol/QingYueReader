@@ -13,7 +13,7 @@ public final class PdfThumbnailProvider implements AutoCloseable {
     interface Overlay {void draw(int page,Bitmap bitmap);}
     private final Overlay overlay;
     public interface Callback {void ready(int page,Bitmap bitmap,String error);}
-    private static final int MAX_PENDING=12;
+    private final int maxPending;
     private final File file;private final Handler main=new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor worker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<>(),r->{Thread t=new Thread(r,"qingyue-pdf-thumbnails");t.setPriority(Thread.NORM_PRIORITY-1);return t;});
     private final LinkedHashMap<Integer,Bitmap> cache=new LinkedHashMap<>(16,.75f,true);
@@ -26,13 +26,14 @@ public final class PdfThumbnailProvider implements AutoCloseable {
         Request old=pending.remove(page);
         if(old!=null){worker.getQueue().remove(old);old.callbacks.clear();}
     }
-    PdfThumbnailProvider(File file,Overlay overlay){this.overlay=overlay;this.file=file;budget=Math.min(12L*1024*1024,Math.max(4L*1024*1024,Runtime.getRuntime().maxMemory()/16));}
+    PdfThumbnailProvider(File file,Overlay overlay){this(file,overlay,12);}
+    PdfThumbnailProvider(File file,Overlay overlay,int limit){maxPending=Math.max(1,limit);this.overlay=overlay;this.file=file;budget=Math.min(12L*1024*1024,Math.max(4L*1024*1024,Runtime.getRuntime().maxMemory()/16));}
     public void request(int page,int width,Callback callback){
         if(callback==null)return;width=Math.max(72,Math.min(320,width));Request request;synchronized(this){if(closed)return;Bitmap existing=cache.get(page);if(existing!=null&&!existing.isRecycled()){callback.ready(page,existing,null);return;}Request waiting=pending.get(page);if(waiting!=null){waiting.callbacks.add(callback);return;}evictQueued();request=new Request(page,width,generation,callback);pending.put(page,request);}
         try{worker.execute(request);}catch(RejectedExecutionException ignored){synchronized(this){if(pending.get(page)==request)pending.remove(page);}}
     }
     private void evictQueued(){
-        while(pending.size()>=MAX_PENDING){boolean removed=false;Iterator<Map.Entry<Integer,Request>> iterator=pending.entrySet().iterator();while(iterator.hasNext()){Map.Entry<Integer,Request> entry=iterator.next();if(worker.getQueue().remove(entry.getValue())){iterator.remove();removed=true;break;}}if(!removed)break;}
+        while(pending.size()>=maxPending){boolean removed=false;Iterator<Map.Entry<Integer,Request>> iterator=pending.entrySet().iterator();while(iterator.hasNext()){Map.Entry<Integer,Request> entry=iterator.next();if(worker.getQueue().remove(entry.getValue())){iterator.remove();removed=true;break;}}if(!removed)break;}
     }
     /** Cancel detached/offscreen bindings, including running work before it publishes. */
     public synchronized void cancelOutside(int firstPage,int lastPage){

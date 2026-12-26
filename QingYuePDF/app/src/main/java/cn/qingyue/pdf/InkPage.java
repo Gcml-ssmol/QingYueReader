@@ -59,12 +59,12 @@ public final class InkPage {
     }
 
     private List<Stroke> strokes=Collections.emptyList();
-    // PDF image edits and ink share one chronological order without copying either layer into the other.
+    // Ink, text boxes and placed photos share one chronological order.
     private static final java.util.concurrent.atomic.AtomicLong SEQUENCE=new java.util.concurrent.atomic.AtomicLong();
     static long nextOrder(){return SEQUENCE.incrementAndGet();}
     private static final class Step {
-        final List<Stroke> strokes;final long order;
-        Step(List<Stroke> strokes,long order){this.strokes=strokes;this.order=order;}
+        final List<Stroke> strokes;final long order;final boolean paired;
+        Step(List<Stroke> strokes,long order,boolean paired){this.strokes=strokes;this.order=order;this.paired=paired;}
     }
     private final ArrayDeque<Step> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
     long undoOrder(){return undo.isEmpty()?0:undo.peek().order;}
@@ -72,20 +72,41 @@ public final class InkPage {
     void clearRedo(){redo.clear();}
     public InkPage(List<Stroke> initial){strokes=snapshot(initial);}
     public List<Stroke> strokes(){return strokes;}
-    public boolean canUndo(){return !undo.isEmpty();}
-    public boolean canRedo(){return !redo.isEmpty();}
+    public boolean canUndo(){return permits(false,0);}
+    public boolean canRedo(){return permits(true,0);}
+    // Never undo just the ink half after a combined selection outlives the overlay history.
+    boolean permits(boolean forward,long companion){
+        Step next=(forward?redo:undo).peek();
+        return next!=null&&(next.paired?next.order==companion:companion==0);
+    }
     /** Immutable target of the next redo, shared by every open view of this ink history. */
     List<Stroke> nextRedoSnapshot(){return redo.isEmpty()?null:redo.peek().strokes;}
     public int undoDepth(){return undo.size();}
     public int redoDepth(){return redo.size();}
     public void replace(List<Stroke> next){
         List<Stroke> copy=snapshot(next);if(sameIdentity(strokes,copy))return;
-        undo.push(new Step(strokes,nextOrder()));if(undo.size()>HISTORY_LIMIT)undo.removeLast();redo.clear();strokes=copy;
+        undo.push(new Step(strokes,nextOrder(),false));if(undo.size()>HISTORY_LIMIT)undo.removeLast();redo.clear();strokes=copy;
+    }
+    /** The overlay writer has already committed. Adopt the prevalidated snapshot without reallocation. */
+    void replacePrepared(InkPage prepared,long order){
+        undo.push(new Step(strokes,order,true));
+        if(undo.size()>HISTORY_LIMIT)undo.removeLast();
+        redo.clear();
+        strokes=prepared.strokes;
     }
     public void add(Stroke stroke){List<Stroke> next=new ArrayList<>(strokes);next.add(stroke);replace(next);}
     public boolean clear(){if(strokes.isEmpty())return false;replace(Collections.<Stroke>emptyList());return true;}
-    public boolean undo(){if(!canUndo())return false;Step step=undo.pop();redo.push(new Step(strokes,step.order));strokes=step.strokes;return true;}
-    public boolean redo(){if(!canRedo())return false;Step step=redo.pop();undo.push(new Step(strokes,step.order));strokes=step.strokes;return true;}
+    public boolean undo(){return replay(false,0);}
+    public boolean redo(){return replay(true,0);}
+    boolean replay(boolean forward,long companion){
+        if(!permits(forward,companion))return false;
+        ArrayDeque<Step> from=forward?redo:undo,to=forward?undo:redo;
+        Step step=from.peek();
+        to.push(new Step(strokes,step.order,step.paired));
+        from.pop();
+        strokes=step.strokes;
+        return true;
+    }
 
     /** Keep ink added after a clear, including when the same recovery is delivered twice. */
     void restoreCleared(List<Stroke> recovered){

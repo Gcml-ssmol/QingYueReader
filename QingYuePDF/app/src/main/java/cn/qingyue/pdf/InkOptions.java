@@ -18,7 +18,8 @@ import static cn.qingyue.pdf.NoteDialogs.*;
 
 /** These settings affect new input only. The dialog also feeds a disposable test surface. */
 final class InkOptions {
-    private static final String CURVE="ink.curve",STEADY="ink.steady",NIB="ink.nib",PREDICT="ink.predict",
+    static final String NIB="ink.nib";
+    private static final String CURVE="ink.curve",STEADY="ink.steady",PREDICT="ink.predict",
             SNAP="ink.snap",FILTER="ink.eraseFilter",RGB="ink.eraseRgb",RETURN="ink.returnPen";
 
     private InkOptions(){}
@@ -42,10 +43,10 @@ final class InkOptions {
                 int curve=prefs.getInt(CURVE,0),level=prefs.getInt(STEADY,2),filter=prefs.getInt(FILTER,0);
                 boolean tip=prefs.getBoolean(NIB,true);
                 Integer rgb=filter==2?Integer.valueOf(prefs.getInt(RGB,ToolPreferences.BLACK)):null;
+                boolean predict=prefs.getBoolean(PREDICT,true),snap=prefs.getBoolean(SNAP,true);
                 if(view instanceof NoteCanvasView)
-                    ((NoteCanvasView)view).tuneInk(curve,level,tip,prefs.getBoolean(PREDICT,true),
-                            prefs.getBoolean(SNAP,true),filter==1,rgb);
-                else ((PdfReaderView)view).tuneInk(curve,level,tip,filter==1,rgb);
+                    ((NoteCanvasView)view).tuneInk(curve,level,tip,predict,snap,filter==1,rgb);
+                else ((PdfReaderView)view).tuneInk(curve,level,tip,predict,snap,filter==1,rgb);
             }
         }
         Binding observer=new Binding();view.addOnAttachStateChangeListener(observer);
@@ -115,11 +116,11 @@ final class InkOptions {
         sample.setBackground(shape(a,AppColors.BACKGROUND,12));sample.setClipToOutline(true);
         card.body.addView(sample,new LinearLayout.LayoutParams(-1,dp(a,136)));
         clear.setOnClickListener(v->sample.clearPage());gap(card.body,10);
-        toggle(card,"悬停笔尖","支持悬停的设备上预览笔尖大小",prefs.getBoolean(NIB,true),v->prefs.edit().putBoolean(NIB,v).apply());
+        toggle(card,"显示落笔点","显示笔尖悬停和落笔时的预览，不影响实际笔迹",prefs.getBoolean(NIB,true),v->prefs.edit().putBoolean(NIB,v).apply());
         gap(card.body,6);
-        toggle(card,"笔迹预测","笔记中预览下一小段笔迹，只保存真实采样",prefs.getBoolean(PREDICT,true),v->prefs.edit().putBoolean(PREDICT,v).apply());
+        toggle(card,"笔迹预测","预览笔尖前的一小段笔迹，只保存真实采样",prefs.getBoolean(PREDICT,true),v->prefs.edit().putBoolean(PREDICT,v).apply());
         gap(card.body,6);
-        toggle(card,"停笔修正图形","笔记中画完线条或圆形，停顿后自动修正",prefs.getBoolean(SNAP,true),v->prefs.edit().putBoolean(SNAP,v).apply());
+        toggle(card,"停笔修正图形","画完直线或椭圆后停笔片刻，自动修正图形",prefs.getBoolean(SNAP,true),v->prefs.edit().putBoolean(SNAP,v).apply());
         done(card);return card;
     }
 

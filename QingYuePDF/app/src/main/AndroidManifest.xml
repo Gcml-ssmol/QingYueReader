@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.qingyue.pdf" android:versionCode="42" android:versionName="1.20.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.qingyue.pdf" android:versionCode="43" android:versionName="1.21.0">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Only the optional in-app album browser asks for photo access. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <application android:name=".QingYueApplication" android:label="晴阅" android:icon="@drawable/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -36,6 +40,7 @@
                 <data android:mimeType="application/epub+zip" />
             </intent-filter>
         </activity>
+        <activity android:name=".PhoneGalleryActivity" android:exported="false" />
         <activity android:name=".NoteActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".OcrActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PdfEpubActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />

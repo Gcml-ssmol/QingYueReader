@@ -29,7 +29,19 @@ public final class RenderPerformanceTest {
             check(Path.created==0&&Path.verbs<8500,"live strokes must not rebuild or allocate a full path per frame");
             long drawn=canvas.path.fingerprint;
             check(canvas.color==color,"alpha passed to live stroke unchanged");
+            float[] tail={.79f,.11f,.83f,.14f};
+            for(int i=0;i<12;i++){
+                input.draw(canvas,paint,color,width,tail,2);
+                check(canvas.path.fingerprint!=drawn,"prediction changes the live image");
+                check(input.size()==240&&input.coordinates().length==480,"prediction never changes the input buffer length");
+                check(canvas.color==color,"prediction preserves composited marker opacity");
+            }
+            check(Path.created==0,"prediction reuses geometry");
             InkPage.Stroke committed=input.stroke(color,width);
+            check(committed.points.length==480&&(committed.pressures==null||committed.pressures.length==240),
+                    "predicted samples are absent from saved coordinates and pressure");
+            input.draw(canvas,paint,color,width);
+            check(canvas.path.fingerprint==drawn,"prediction expires cleanly");
             InkStrokeRenderer.draw(canvas,paint,committed);
             check(canvas.path.fingerprint==drawn,"final geometry must exactly match the live draft");
         }

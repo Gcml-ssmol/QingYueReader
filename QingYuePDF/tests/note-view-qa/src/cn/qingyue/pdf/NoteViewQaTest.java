@@ -948,6 +948,15 @@ public final class NoteViewQaTest {
         String original=destination.doc.pageToken(0);
         check(otherNote.changePages(NoteDocument.PageChange.MOVE,new int[]{0},1)&&destination.doc.pageToken(1).equals(original),"active page identity after reorder");
         check(destination.doc.canUndo(),"reorder preserves original history");
+        NoteDocument.Item pdfText=new NoteDocument.Item(1,NoteDocument.TEXT,0xff112233,18,
+                new double[]{3,5,113,14},"","晴阅\n第二行");
+        NoteClipboard.publish(NoteClipboard.pdf("source",java.util.Collections.singletonList(pdfText),new java.io.File("test"),null));
+        check(otherNote.pasteSelection(),"PDF text paste remeasures short source bounds on a finite page");
+        NoteDocument.Item placed=destination.doc.items().get(destination.doc.items().size()-1);
+        check(placed.type==NoteDocument.TEXT&&placed.bottom()-placed.top()+1e-6>=NoteTextLayout.height(
+                placed.text,placed.width,placed.color,placed.right()-placed.left()),"pasted text bounds use note layout");
+        otherNote.undo();
+        check(destination.doc.items().size()==3,"undo cross-editor text paste");
         otherNote.setReadOnly(true);
         check(!otherNote.changePages(NoteDocument.PageChange.DELETE,new int[]{0},0)&&destination.doc.pageCount()==2,"read-only prevents page changes");
         check(!otherNote.pasteSelection(),"read-only prevents shared paste");

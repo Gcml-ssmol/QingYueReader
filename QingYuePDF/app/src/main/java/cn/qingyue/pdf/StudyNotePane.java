@@ -9,7 +9,6 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.IOException;
@@ -29,7 +28,7 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
     private final NoteDocument doc;
     private final TextView status,back;
     private final IconButton undo,redo,palette,stylus,imageButton;
-    private EditText draft;
+    private EditorTextForm draft;
     private String draftToken;
     private long draftId;
     private final LinkedHashMap<String,IconButton> tools=new LinkedHashMap<>();
@@ -75,13 +74,18 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         pages.setVisualLabel(doc.infinite()?"定位":"页面");undo.setVisualLabel("撤销");redo.setVisualLabel("重做");
         strip=new AdaptiveToolbar(activity,h,pages,undo,redo);
         strip.setPaste(this::pasteSelection);
+        strip.addPageManager(doc.infinite(),()->manager=NotePageManager.open(activity,doc,canvas,false));
+        strip.command("eraserActions","eraser","整笔擦","整笔擦除",()->{
+            prefs.edit().putBoolean("wholeStrokeEraser",true).apply();select("eraser");
+        });
         strip.setInkPalette(()->InkOptions.colors(doc.items(),null));
         String[] ids={"pen","ballpoint","pencil","marker","eraser","hand","lasso","select","line","circle","rectangle","arrow"};
         String[] labels={"钢笔","圆珠笔","铅笔","荧光笔","橡皮","移动","套索","选择","直线","圆形","矩形","箭头"};
         for(int i=0;i<ids.length;i++){
             String id=ids[i];
             IconButton button=add(strip,id,labels[i],()->{
-                if(id.equals(tool)&&"lasso".equals(tool))selection();
+                if(id.equals(tool)&&"lasso".equals(tool))lassoOptions();
+                else if(id.equals(tool)&&"eraser".equals(tool))eraserOptions();
                 else if(id.equals(tool)&&adjustable())size();
                 else select(id);
             });
@@ -92,7 +96,7 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         add(strip,"penbox","笔盒",this::pens);
         add(strip,"text","文本",this::text);
         if(session.images==null)session.images=new NoteImageImport(activity,session.item.id);
-        imageButton=add(strip,"image","图片",()->pickImage(false));
+        imageButton=add(strip,"image","相册",()->pickImage(false));
         strip.setFilePicker(()->pickImage(true));
         stylus=add(strip,"stylus","仅手写笔",()->{
             penOnly=!penOnly;
@@ -102,8 +106,8 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         add(strip,"fit","适配",canvas::fit);
         add(strip,"search","缩放",()->choices("缩放",new String[]{"50%","100%","150%","200%","300%"},i->canvas.setZoomPercent(new int[]{50,100,150,200,300}[i])));
         IconButton actions=icon("lasso","选区操作",v->selection());actions.setVisualLabel("选区");strip.add("lassoActions","选区",actions);
-        add(strip,"trash","删除选区",canvas::deleteSelected);
-        strip.addPens(this::use);
+        add(strip,"trash","删除选区",()->{if(canvas.selectionCount()>0)canvas.deleteSelection();else canvas.deleteSelected();});
+        strip.addPens(this::use,()->InkOptions.pen(tool)?new NotePenPresets.Preset(tool,color,width):null);
         strip.bind();
         addView(strip,new LayoutParams(-1,dp(h)));
         LayoutParams paper=new LayoutParams(-1,0,1);paper.setMargins(0,dp(6),dp(5),dp(6));
@@ -122,7 +126,9 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
                     workspace.notifyUser("原页面已变更，已将草稿保留在新文本框中");
                     select("pen");
                 }
-                text();draft.setText(state.getString("draft"));
+                text();draft.content.setText(state.getString("draft"));
+                if(state.containsKey("draftSize"))draft.size.setText(state.getString("draftSize"));
+                if(state.containsKey("draftColor"))draft.color(state.getInt("draftColor"));
             });
         }
     }
@@ -176,6 +182,18 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
             color=values[i];ToolPreferences.saveColor(prefs,tool,color);apply();
         });
     }
+    private void eraserOptions(){
+        boolean whole=prefs.getBoolean("wholeStrokeEraser",false);
+        choices("橡皮设置",new String[]{whole?"局部擦除":"局部擦除 · 当前",
+                whole?"整笔擦除 · 当前":"整笔擦除","调整橡皮大小","筛选与自动切笔"},index->{
+            if(index==2)size();
+            else if(index==3)strip.runAction("eraseFilter");
+            else{
+                prefs.edit().putBoolean("wholeStrokeEraser",index==1).apply();
+                select("eraser");
+            }
+        });
+    }
     private void size(){
         if(!adjustable())select("pen");
         float[] values="marker".equals(tool)?new float[]{6,12,18,26,40,60}:
@@ -188,34 +206,46 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         });
     }
     private void use(NotePenPresets.Preset p){tool=p.tool;color=p.color;width=p.width;apply();}
-    private void pens(){
-        ArrayList<NotePenPresets.Preset> list=NotePenPresets.read(prefs.getString("penBox",null));
-        if(list.isEmpty()){workspace.notifyUser("可在笔记的常用笔盒中收藏画笔");return;}
-        String[] names=new String[list.size()];for(int i=0;i<names.length;i++)names[i]=list.get(i).title();
-        choices("常用笔盒",names,i->use(list.get(i)));
-    }
+    private void pens(){strip.open(ToolPalette.Page.BOX);}
     private void pasteSelection(){NotePaste.start(canvas,()->select("lasso"));}
+    private void lassoOptions(){
+        choices("套索",new String[]{"自由套索","矩形套索","选择哪些对象","选区操作"},i->{
+            if(i==3){selection();return;}
+            if(i==2){
+                dialog=LassoFilterDialog.show(activity,prefs.getInt("lassoFilter",NoteEditorOps.ALL),mask->{
+                    prefs.edit().putInt("lassoFilter",mask).apply();canvas.setLassoFilter(mask);
+                });
+                return;
+            }
+            prefs.edit().putBoolean("lassoFreeform",i==0).apply();select("lasso");
+        });
+    }
     private void selection(){
-        choices("选区操作",new String[]{"复制","剪切","粘贴","对齐","向右旋转 90° · 笔迹和图形","向左旋转 90° · 笔迹和图形","置顶","置底","删除选区"},i->{
+        choices("选区操作",new String[]{"复制","剪切","粘贴","对齐","向右旋转 90° · 笔迹和图形","向左旋转 90° · 笔迹和图形","置顶","置底","缩小至 80%","放大至 125%","修改颜色","删除选区"},i->{
             if(i<2)NotePaste.copy(canvas,i==1);
             else if(i==2)pasteSelection();
             else if(i==3)choices("对齐到选区",new String[]{"左对齐","水平居中","右对齐","顶端对齐","垂直居中","底端对齐"},canvas::alignSelection);
             else if(i<6)canvas.rotateSelection(i==4);
             else if(i==6)canvas.bringSelectionForward();
             else if(i==7)canvas.sendSelectionBackward();
-            else canvas.deleteSelected();
+            else if(i<10)canvas.scaleSelection(i==8?.8f:1.25f);
+            else if(i==10){
+                int[] colors={color,0xff36302b,0xff2464d6,0xffe53935,0xff16805b,0xfff6c343,0xff8e44ad};
+                choices("选区颜色",new String[]{"当前颜色","墨色","蓝色","红色","绿色","黄色","紫色"},n->canvas.recolorSelection(colors[n]));
+            }else if(canvas.selectionCount()>0)canvas.deleteSelection();else canvas.deleteSelected();
         });
     }
     private void text(){
         canvas.finishGesture();
-        EditText field=new EditText(activity);field.setHint("输入笔记内容");
-        NoteDocument.Item old=canvas.selectedText();if(old!=null)field.setText(old.text);
+        NoteDocument.Item old=canvas.selectedText();
+        EditorTextForm field=new EditorTextForm(activity,old==null?"":old.text,
+                String.valueOf(old==null?20:(int)old.width),old==null?color:old.color,false);
         draft=field;draftToken=doc.pageToken(doc.currentPage());draftId=old==null?0:old.id;
         dialog=new AlertDialog.Builder(activity).setTitle("笔记文本").setView(field).setNegativeButton("取消",null)
             .setPositiveButton("完成",null).show();
         dialog.setOnDismissListener(d->{if(draft==field)draft=null;});
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            if(canvas.putText(field.getText().toString(),old==null?20:old.width,old==null?color:old.color)){
+            if(field.valid()&&canvas.putText(field.content.getText().toString(),field.points(),field.color())){
                 select("select");dialog.dismiss();
             }
         });
@@ -291,7 +321,7 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
     }
     void store(Bundle b){
         if(draft!=null){
-            b.putString("draft",draft.getText().toString());b.putString("draftToken",draftToken);b.putLong("draftId",draftId);
+            b.putString("draft",draft.content.getText().toString());b.putString("draftSize",draft.size.getText().toString());b.putInt("draftColor",draft.color());b.putString("draftToken",draftToken);b.putLong("draftId",draftId);
         }
         b.putString("lastPen",lastPen);b.putInt("penInk",penInk);b.putFloat("penWidth",penWidth);
         b.putString("tool",tool);b.putInt("color",color);b.putFloat("width",width);b.putBoolean("penOnly",penOnly);}

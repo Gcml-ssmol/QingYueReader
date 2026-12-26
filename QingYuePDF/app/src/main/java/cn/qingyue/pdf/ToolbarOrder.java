@@ -8,7 +8,7 @@ import java.util.LinkedHashSet;
 /** One order for every editor. The fixed buttons never participate in a draft. */
 final class ToolbarOrder {
     static final String DEFAULT = "pen,marker,image,eraser,lasso,hand,color,width";
-    static final String FULL = "pen,ballpoint,pencil,marker,eraser,eraserActions,hand,lasso,select,line,circle,rectangle,arrow,penbox,color,width,image,stylus,fit,search,lassoActions,trash,text,read,header";
+    static final String FULL = "pen,ballpoint,pencil,marker,eraser,eraserActions,hand,lasso,select,line,circle,rectangle,arrow,penbox,color,width,image,stylus,fit,search,lassoActions,trash,text,read,header,pageManager";
     private ToolbarOrder() {}
 
     static ArrayList<String> read(String value, Collection<String> available) {

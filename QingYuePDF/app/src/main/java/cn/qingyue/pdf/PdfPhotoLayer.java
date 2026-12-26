@@ -10,7 +10,7 @@ import cn.qingyue.pdf.ReaderDocument.Photo;
 
 /** All state here lives on the UI thread. A drag only stages metadata once, at pointer-up. */
 final class PdfPhotoLayer {
-    final PdfPhotoHistory history=new PdfPhotoHistory();
+    final PdfOverlayHistory history=new PdfOverlayHistory();
     private final NoteImageCache images;
     private final View view;
     private final float dp;
@@ -28,8 +28,9 @@ final class PdfPhotoLayer {
         images=NoteImageCache.forFolder(view,directory,false);
     }
     void bind(ReaderDocument document){
-        if(history.bind(document.photos()))deselect();
+        if(history.bind(document))deselect();
     }
+    Photo selection(){return selected;}
     boolean selected(){return selected!=null;}
     int page(){return selected==null?-1:selected.page;}
     boolean dragging(){return pointer!=-1;}
@@ -51,13 +52,16 @@ final class PdfPhotoLayer {
     void trim(){images.clear();}
     void beginFrame(){images.begin();}
     void endFrame(){images.end();}
-    void draw(Canvas canvas,int page,float x,float y,float w){
+    void draw(Canvas canvas,int page,float x,float y,float w,PdfObjectSelection moving,float dx,float dy){
         List<Photo> list=history.page(page);
         if(list.isEmpty())return;
-        for(Photo item:list){
+        for(int index=0;index<list.size();index++){
+            Photo item=list.get(index);
+            boolean shifted=moving!=null&&moving.photos.get(index);
             Box b=(item==selected&&preview!=null?preview:item).bounds;
-            if(!b.intersects(-x/w,-y/w,(view.getWidth()-x)/w,(view.getHeight()-y)/w))continue;
-            dst.set(b.left,b.top,b.right,b.bottom);
+            float shiftX=shifted?dx:0,shiftY=shifted?dy:0;
+            if(!b.intersects(-x/w-shiftX,-y/w-shiftY,(view.getWidth()-x)/w-shiftX,(view.getHeight()-y)/w-shiftY))continue;
+            dst.set(b.left+shiftX,b.top+shiftY,b.right+shiftX,b.bottom+shiftY);
             Bitmap bitmap=images.request(item.file,Math.round(w*Math.max(dst.width(),dst.height())));
             if(bitmap!=null){
                 paint.setColor(Color.WHITE);
@@ -66,8 +70,8 @@ final class PdfPhotoLayer {
                 paint.setStyle(Paint.Style.FILL);paint.setColor(0x30a69a88);canvas.drawRect(dst,paint);
                 if(images.failed(item.file)){
                     paint.setColor(0xffb34d36);paint.setStrokeWidth(dp*2/w);
-                    canvas.drawLine(b.left,b.top,b.right,b.bottom,paint);
-                    canvas.drawLine(b.right,b.top,b.left,b.bottom,paint);
+                    canvas.drawLine(dst.left,dst.top,dst.right,dst.bottom,paint);
+                    canvas.drawLine(dst.right,dst.top,dst.left,dst.bottom,paint);
                 }
             }
         }

@@ -102,11 +102,15 @@ public final class PalmDeviceTest extends Instrumentation {
             awaitPage(2);
             ui(() -> { finishHorizontalChecks(); return null; });
             awaitPage(0);
-            ui(()->{
-                new cn.qingyue.pdf.PdfPhotoChecks(reader,this::require,
-                        (action,tool,x,y,elapsed,palm)->event(action,tool,new float[]{x},new float[]{y},elapsed,palm)).run();
-                return null;
-            });
+            cn.qingyue.pdf.PdfPhotoChecks edits=new cn.qingyue.pdf.PdfPhotoChecks(reader,this::require,
+                    (action,tool,x,y,elapsed,palm)->event(action,tool,new float[]{x},new float[]{y},elapsed,palm));
+            ui(()->{edits.run();return null;});
+            for(int i=0;i<5;i++){
+                final int scenario=i;
+                ui(()->{edits.beginHold(scenario);return null;});
+                SystemClock.sleep(735);
+                ui(()->{edits.endHold(scenario);return null;});
+            }
             code = Activity.RESULT_OK;
         } catch (Throwable problem) {
             java.io.StringWriter trace = new java.io.StringWriter();

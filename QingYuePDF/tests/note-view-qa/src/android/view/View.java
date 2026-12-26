@@ -7,6 +7,7 @@ public class View {
  public View getRootView(){return rootView==null?this:rootView;}
  public View(Context c){context=c;}public Context getContext(){return context;}public Resources getResources(){return context.getResources();}public int getWidth(){return width;}public int getHeight(){return height;}
  public void layout(int l,int t,int r,int b){int ow=width,oh=height;width=r-l;height=b-t;onSizeChanged(width,height,ow,oh);}protected void onSizeChanged(int w,int h,int ow,int oh){}protected void onDraw(Canvas c){}public void draw(Canvas c){onDraw(c);}
+ public PointerIcon onResolvePointerIcon(MotionEvent event,int index){return null;}
  public boolean onTouchEvent(MotionEvent e){return false;}public boolean onHoverEvent(MotionEvent e){return false;}public boolean performClick(){if(listener!=null)listener.onClick(this);return true;}
  public ViewParent getParent(){return null;}public void setFocusable(boolean v){}public void setClickable(boolean v){}public void setEnabled(boolean v){}public void setAlpha(float v){}public void setContentDescription(CharSequence s){description=s;}public CharSequence getContentDescription(){return description;}public void setLayerType(int type,Object p){}public void invalidate(){}public boolean post(Runnable r){r.run();return true;}
  // Frame callbacks are queued, not run inline: tests advance them with runAnimationFrame().

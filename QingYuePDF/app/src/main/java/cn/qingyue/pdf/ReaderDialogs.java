@@ -173,8 +173,14 @@ public final class ReaderDialogs {
     public static Dialog menu(Activity owner,boolean horizontal,Runnable settings,Runnable fit,Runnable zoom,
             Runnable navigate,Runnable advanced,Runnable selectText,Runnable source,Runnable recognize,Runnable export,
             boolean canRestore,Runnable restore,Runnable clear,Runnable help){
-        CardDialog dialog=new CardDialog(owner);title(dialog,"阅读工具","导航、批注整理与可靠导出","settings",false,true);gap(dialog.body,16);
+        return menu(owner,horizontal,settings,fit,zoom,navigate,advanced,selectText,source,recognize,export,canRestore,restore,clear,help,null);
+    }
+    public static Dialog menu(Activity owner,boolean horizontal,Runnable settings,Runnable fit,Runnable zoom,
+            Runnable navigate,Runnable advanced,Runnable selectText,Runnable source,Runnable recognize,Runnable export,
+            boolean canRestore,Runnable restore,Runnable clear,Runnable help,Runnable manage){
+        CardDialog dialog=new CardDialog(owner);title(dialog,"阅读工具","导航、页面管理与批注导出","settings",false,true);gap(dialog.body,16);
         action(dialog,"book","目录、缩略图与书签","浏览原文目录、页缩略图、手动书签和批注",false,navigate);gap(dialog.body,8);
+        if(manage!=null){action(dialog,"sidebar","页面管理","长按拖动排序，多选移动、复制或删除页面",false,manage);gap(dialog.body,8);}
         action(dialog,"pen","批注增强工具","圆珠笔、铅笔、局部橡皮、套索与规则图形",false,advanced);gap(dialog.body,8);
         if(selectText!=null){action(dialog,"select","选择 PDF 文字","拖动文字后复制、标亮或摘录到笔记",false,selectText);gap(dialog.body,8);}
         if(recognize!=null){action(dialog,"text","识别扫描文字（OCR）","离线识别中英文，导出可搜索 PDF 副本",false,recognize);gap(dialog.body,8);}
@@ -207,7 +213,7 @@ public final class ReaderDialogs {
         int[] tools={PdfReaderView.TOOL_BALLPOINT,PdfReaderView.TOOL_PENCIL,PdfReaderView.TOOL_LOCAL_ERASER,PdfReaderView.TOOL_LASSO,PdfReaderView.TOOL_LINE,PdfReaderView.TOOL_RECTANGLE,PdfReaderView.TOOL_ELLIPSE,PdfReaderView.TOOL_ARROW};
         String[] icons={"ballpoint","pencil","eraser","select","line","rectangle","circle","arrow"},names={"圆珠笔","铅笔","局部橡皮","套索选择","直线","矩形","椭圆","箭头"},details={"固定线宽，不随笔压变化","柔和透明笔迹，支持笔压","只擦除笔迹经过的局部，不删除整笔","圈选后再次拖动即可移动","拖动起点与终点绘制","拖动两角绘制","拖动外接框绘制","拖动绘制带箭头直线"};
         for(int i=0;i<tools.length;i++){final int tool=tools[i];action(dialog,icons[i],names[i],details[i],false,()->{if(callback!=null)callback.selected(tool);});if(i+1<tools.length)gap(dialog.body,8);}
-        if(hasSelection){gap(dialog.body,16);section(dialog.body,"当前套索选择","移动由页面拖动完成");gap(dialog.body,8);action(dialog,"plus","复制所选笔迹","复制后轻微偏移，仍可继续移动",false,copy);gap(dialog.body,8);action(dialog,"trash","删除所选笔迹","可使用撤销恢复",true,delete);}
+        if(hasSelection){gap(dialog.body,16);section(dialog.body,"当前套索选择","移动由页面拖动完成");gap(dialog.body,8);action(dialog,"plus","复制选区","可粘贴到另一页、笔记或 PDF",false,copy);gap(dialog.body,8);action(dialog,"trash","删除选区","可使用撤销恢复",true,delete);}
         dialog.show();return dialog;
     }
 

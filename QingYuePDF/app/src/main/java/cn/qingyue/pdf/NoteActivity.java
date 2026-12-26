@@ -87,8 +87,7 @@ public final class NoteActivity extends ThemedActivity {
     private String pendingExport;
     private NoteTextDraft textDraft;
     private EditText draftContent, draftSize;
-    private android.widget.Spinner draftColors;
-    private int[] draftPalette;
+    private EditorTextForm textForm;
     private final NoteTextDialogLifecycle textDialogLifecycle=new NoteTextDialogLifecycle();
     private NoteTextDialogLifecycle.Session textDialogSession;
     private Dialog textEditorDialog;
@@ -315,7 +314,7 @@ public final class NoteActivity extends ThemedActivity {
             toolSettings(tool,v);
         }).addTool(bar,"粗细",toolbarHeight);
         imageButton = icon("image",NoteImageImport.LABEL,v -> pickImage(false));
-        imageButton.addTool(bar,"图片",toolbarHeight);
+        imageButton.addTool(bar,"相册",toolbarHeight);
         stylus = icon("stylus","仅手写笔绘制",v -> {
             stylusOnly = !stylusOnly;
             common.edit().putBoolean("stylusOnly",stylusOnly).apply();
@@ -349,7 +348,12 @@ public final class NoteActivity extends ThemedActivity {
         strip.setInkPalette(()->InkOptions.colors(document.items(),null));
         strip.addAll(bar);
         strip.setFilePicker(()->pickImage(true));
-        strip.addPens(preset -> { if (readOnly) toggleReadOnly(); usePreset(preset); });
+        strip.addPageManager(document.infinite(),this::showOverview);
+        strip.command("eraserActions","eraser","整笔擦","整笔擦除",()->{
+            wholeStrokeEraser=true;preferences.edit().putBoolean("wholeStrokeEraser",true).apply();selectTool("eraser");
+        });
+        strip.addPens(preset -> { if (readOnly) toggleReadOnly(); usePreset(preset); },
+                () -> readOnly || !InkOptions.pen(tool) ? null : new NotePenPresets.Preset(tool,color,size(tool)));
         headerToggle = icon("down","收起标题栏",v -> setCollapsed(!headerCollapsed));
         strip.add("header","展开或收起标题栏",headerToggle);
         strip.bind();
@@ -380,20 +384,16 @@ public final class NoteActivity extends ThemedActivity {
         NoteTextDraft draft=textDraft;
         final NoteTextDialogLifecycle.Session session=textDialogLifecycle.open();
         textDialogSession=session;
-        LinearLayout body=NoteDialogs.column(this);body.setPadding(dp(20),dp(8),dp(20),0);
-        EditText content=new EditText(this);content.setHint("输入文字，可换行");content.setMinLines(3);content.setMaxLines(12);content.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);content.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16000)});content.setText(draft.text);body.addView(content);
-        EditText sizeInput=new EditText(this);sizeInput.setHint("字号 8–72");sizeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);sizeInput.setText(draft.size);body.addView(sizeInput);
-        int[] palette={draft.color,0xff36302b,0xffb75448,0xff236ba0,0xff318263,0xff7a55a3};
-        String[] names={draft.itemId==0?"当前颜色 · "+hex(draft.color):"原色 · "+hex(draft.color),"深色","红色","蓝色","绿色","紫色"};
-        android.widget.Spinner colors=new android.widget.Spinner(this);android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names);colors.setAdapter(adapter);colors.setSelection(0);body.addView(colors);
-        if(draft.resolvePage(document)<0)body.addView(NoteDialogs.label(this,"原页面或文本框已变化，草稿仍可复制；请取消后重新选择位置。",13,AppColors.MUTED));
+        EditorTextForm body=new EditorTextForm(this,draft.text,draft.size,draft.color,false);
+        EditText content=body.content,sizeInput=body.size;
+        if(draft.resolvePage(document)<0)body.fields.addView(NoteDialogs.label(this,"原页面或文本框已变化，草稿仍可复制；请取消后重新选择位置。",13,AppColors.MUTED));
         android.app.AlertDialog editor=new android.app.AlertDialog.Builder(this).setTitle(draft.itemId==0?"插入文本框":"编辑文本框").setView(body).setNegativeButton("取消",(d,which)->{
             if(textDialogLifecycle.cancel(session)){textDraft=null;if(textDialogSession==session){textDialogSession=null;clearTextUi();}}
         }).setPositiveButton("保存",null).create();
         editor.setOnShowListener(v->editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
             if(!textDialogLifecycle.isActive(session))return;
-            captureTextDraft();if(readOnly){toast("当前为只读浏览，请返回编辑后保存草稿");return;}int size;try{size=Integer.parseInt(draft.size.trim());}catch(NumberFormatException e){size=20;}size=Math.max(8,Math.min(72,size));
-            if(draft.text.trim().isEmpty()){content.setError("请输入文字");return;}
+            captureTextDraft();if(readOnly){toast("当前为只读浏览，请返回编辑后保存草稿");return;}if(!body.valid())return;
+            int size=body.points();
             int page=draft.resolvePage(document);if(page<0){toast("原页面或文本框已变化，请复制草稿后重新选择位置");return;}
             if(document.currentPage()!=page)canvas.selectPage(page);
             if(draft.itemId!=0&&!canvas.selectText(draft.itemId)){toast("原文本框已变化，请复制草稿后重新选择");return;}
@@ -407,14 +407,14 @@ public final class NoteActivity extends ThemedActivity {
         }));
         editor.show();showDialog(editor);
         textEditorDialog=editor;
-        draftContent=content;draftSize=sizeInput;draftColors=colors;draftPalette=palette;
+        draftContent=content;draftSize=sizeInput;textForm=body;
         editor.setOnDismissListener(v->{
             if(dialog==editor)dialog=null;
             if(textDialogLifecycle.dismissed(session))textDraft=null;
             if(textDialogSession==session){textDialogSession=null;clearTextUi();}
         });
     }
-    private void clearTextUi(){draftContent=null;draftSize=null;draftColors=null;draftPalette=null;textEditorDialog=null;}
+    private void clearTextUi(){draftContent=null;draftSize=null;textForm=null;textEditorDialog=null;}
     private void discardClosedTextEditor(){
         if(textDialogSession==null||textEditorDialog==null||textEditorDialog.isShowing())return;
         if(textDialogLifecycle.cancel(textDialogSession))textDraft=null;
@@ -423,7 +423,7 @@ public final class NoteActivity extends ThemedActivity {
     private void captureTextDraft(){
         if(textDraft==null||draftContent==null)return;
         textDraft.text=draftContent.getText().toString();textDraft.size=draftSize.getText().toString();
-        int selection=draftColors.getSelectedItemPosition();if(selection>=0&&selection<draftPalette.length)textDraft.color=draftPalette[selection];
+        textDraft.color=textForm.color();
     }
     private static NoteTextDraft readTextDraft(Bundle state){
         if(!state.getBoolean("textDraft.active",false))return null;
@@ -523,14 +523,13 @@ public final class NoteActivity extends ThemedActivity {
                 action("□","矩形套索",!lassoFreeform?"当前使用 · 框选区域":"拖出矩形圈选",()->setLassoMode(false)),
                 action("≡","选择哪些对象","笔迹、图形、文本、图片",this::showLassoFilters),
                 action("⋯","选区操作","复制、剪切、对齐、旋转、缩放和改色",this::showSelectionActions),
-                action("▣","粘贴选区",canvas.hasClipboard()?"粘贴到当前页面":"可从其他笔记复制后粘贴",canvas.hasClipboard()?this::pasteSelection:null));
+                action("▣","粘贴选区",canvas.hasClipboard()?"粘贴到当前页面":"可从笔记或 PDF 复制后粘贴",canvas.hasClipboard()?this::pasteSelection:null));
     }
     private void setLassoMode(boolean freeform){lassoFreeform=freeform;preferences.edit().putBoolean("lassoFreeform",freeform).apply();selectTool("lasso");toast(freeform?"沿轮廓圈选对象，拖动选区可移动":"拖出矩形圈选对象，拖动选区可移动");}
     private void showLassoFilters(){
-        final int[] flags={NoteCanvasView.LASSO_HANDWRITING,NoteCanvasView.LASSO_GRAPHICS,NoteCanvasView.LASSO_TEXT,NoteCanvasView.LASSO_IMAGE};
-        final boolean[] selected=new boolean[4];for(int i=0;i<4;i++)selected[i]=(lassoFilter&flags[i])!=0;
-        Dialog choice=new android.app.AlertDialog.Builder(this).setTitle("套索对象类型").setMultiChoiceItems(new String[]{"笔迹（含荧光笔）","图形","文本框","图片"},selected,(d,index,value)->selected[index]=value)
-                .setNegativeButton("取消",null).setPositiveButton("应用",(d,which)->{int mask=0;for(int i=0;i<4;i++)if(selected[i])mask|=flags[i];if(mask==0){toast("至少选择一种对象类型");return;}lassoFilter=mask;preferences.edit().putInt("lassoFilter",mask).apply();canvas.setLassoFilter(mask);}).create();choice.show();showDialog(choice);
+        showDialog(LassoFilterDialog.show(this,lassoFilter,mask->{
+            lassoFilter=mask;preferences.edit().putInt("lassoFilter",mask).apply();canvas.setLassoFilter(mask);
+        }));
     }
     private int selectedObjectCount(){return canvas==null?0:canvas.selectionCount()>0?canvas.selectionCount():canvas.hasSelection()?1:0;}
     private void selectionAction(Runnable run){if(canvas==null||readOnly)return;canvas.finishGesture();run.run();updateTools();}
@@ -547,7 +546,7 @@ public final class NoteActivity extends ThemedActivity {
         if(canvas==null)return;canvas.finishGesture();final boolean selected=!readOnly&&canvas.hasSelection();
         showActions("选区 · "+selectedObjectCount()+" 项",
                 action("○","圈选对象","使用套索圈选多个对象",readOnly?null:()->selectTool("lasso")),
-                action("＋","复制","可在其他页面或笔记中粘贴",selected?()->selectionAction(()->NotePaste.copy(canvas,false)):null),
+                action("＋","复制","可在笔记或 PDF 中粘贴",selected?()->selectionAction(()->NotePaste.copy(canvas,false)):null),
                 action("✂","剪切","移除选区，可撤销",selected?()->selectionAction(()->NotePaste.copy(canvas,true)):null),
                 action("▣","粘贴",canvas.hasClipboard()?"粘贴到当前画布或页面":"晴阅剪贴板为空",!readOnly&&canvas.hasClipboard()?this::pasteSelection:null),
                 action("≡","对齐","至少选择两个对象",selected&&selectedObjectCount()>1?this::showAlignment:null),
@@ -565,24 +564,10 @@ public final class NoteActivity extends ThemedActivity {
         ArrayList<NoteActionMenu.Action> choices=new ArrayList<>();for(int i=0;i<colors.length;i++){final int ink=colors[i];choices.add(action("●",(i==0?"当前颜色 · ":"")+hex(ink),"应用于可着色对象",()->selectionAction(()->canvas.recolorSelection(ink))));}showActions(root,"选区颜色",choices);
     }
     private void showPenBox(){
-        ArrayList<NotePenPresets.Preset> presets=NotePenPresets.read(preferences.getString("penBox",null));ArrayList<NoteActionMenu.Action> actions=new ArrayList<>();
-        for(NotePenPresets.Preset preset:presets)actions.add(action("✎",preset.title(),"点击使用此笔",readOnly?null:()->usePreset(preset)));
-        actions.add(action("+","收藏当前笔",NotePenPresets.supported(tool)?NotePenPresets.name(tool)+" · "+hex(color)+" · "+String.format(Locale.CHINA,"%.1f pt",size(tool)):"请先选择钢笔、圆珠笔、铅笔或荧光笔",!readOnly&&NotePenPresets.supported(tool)?this::saveCurrentPreset:null));
-        actions.add(action("−","整理笔盒","移除不常用的笔；最多收藏 8 支",presets.isEmpty()?null:this::managePenBox));
-        showActions(root,"常用笔盒 · "+presets.size()+"/8",actions);
+        if(editorStrip!=null)editorStrip.open(ToolPalette.Page.BOX);
     }
     private void usePreset(NotePenPresets.Preset preset){
-        if(readOnly)return;tool=preset.tool;color=preset.color;if("pen".equals(tool))penSize=preset.width;else if("marker".equals(tool))markerSize=preset.width;else preferences.edit().putFloat(tool+"Size",preset.width).apply();applyTool();toast("已使用 "+preset.title());
-    }
-    private void saveCurrentPreset(){
-        ArrayList<NotePenPresets.Preset> presets=NotePenPresets.read(preferences.getString("penBox",null));
-        NotePenPresets.Preset preset=new NotePenPresets.Preset(tool,color,size(tool));if(!NotePenPresets.valid(preset))return;
-        if(NotePenPresets.contains(presets,preset)){toast("这支笔已经在笔盒中");return;}if(presets.size()>=NotePenPresets.LIMIT){toast("笔盒已满，请先移除一支笔");return;}
-        presets.add(preset);preferences.edit().putString("penBox",NotePenPresets.write(presets)).apply();toast("已收藏当前笔");
-    }
-    private void managePenBox(){
-        ArrayList<NotePenPresets.Preset> presets=NotePenPresets.read(preferences.getString("penBox",null));ArrayList<NoteActionMenu.Action> choices=new ArrayList<>();
-        for(int i=0;i<presets.size();i++){final int index=i;choices.add(action("−","移除 "+presets.get(i).title(),"只从笔盒移除，不改笔记内容",()->{presets.remove(index);preferences.edit().putString("penBox",NotePenPresets.write(presets)).apply();toast("已从笔盒移除");}));}showActions(root,"整理笔盒",choices);
+        if(readOnly)return;tool=preset.tool;color=preset.color;if("pen".equals(tool))penSize=preset.width;else if("marker".equals(tool))markerSize=preset.width;else preferences.edit().putFloat(tool+"Size",preset.width).apply();applyTool();toast("已使用 "+NotePenPresets.name(tool));
     }
     private void showOverview(){
         if(canvas==null||destroyed)return;
@@ -746,6 +731,8 @@ public final class NoteActivity extends ThemedActivity {
     private void applyTool() {
         if (!tools.containsKey(tool)) tool = "pen";
         if(InkOptions.pen(tool))lastPen=tool;
+        lassoFreeform=preferences.getBoolean("lassoFreeform",true);
+        lassoFilter=preferences.getInt("lassoFilter",NoteCanvasView.LASSO_ALL);
         if (canvas != null) NoteEditorController.configure(canvas,readOnly,tool,color,size(tool),stylusOnly,
                 twoFingerUndo,twoFingerUndoTwice,wholeStrokeEraser,eraserSize,lassoFreeform,lassoFilter);
         if (colorTool(tool)) ToolPreferences.saveColor(preferences, tool, color);

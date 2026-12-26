@@ -31,7 +31,7 @@ public final class AppearanceActivity extends ThemedActivity {
             "从备份恢复","恢复前安全副本","扫描并修复资料库","故障记录","关于晴阅"};
     private static final String[] GLYPHS = {"sun","pen","search","trash","backup","restore","backup","repair","report","info"};
     private static final String[] HINTS = {"深色 浅色 界面 风格 纸张 原色 夜间 经典 极简 阅读 显示",
-            "手写笔 手指 手势 撤销 双指 试写 钢笔 圆珠笔 铅笔 荧光笔","查找 笔记 PDF","回收站 还原",
+            "手写笔 手指 手势 撤销 双指 试写 落笔点 落点 笔尖 悬停 钢笔 圆珠笔 铅笔 荧光笔","查找 笔记 PDF","回收站 还原",
             "导出 保存 qyb","还原 导入 qyb","清理 备份 导出 占用 空间 qyb","索引 重建 修复","日志 诊断 异常","版本 信息"};
     private static final String[] EXPLANATIONS = {"","","查找资料库里的 PDF、笔记和文本。",
             "查看已删除的资料，可以恢复到资料库，也可以彻底删除。",
@@ -435,8 +435,12 @@ public final class AppearanceActivity extends ThemedActivity {
         ui.rule(body);
     }
     private void writing(LinearLayout body) {
-        android.widget.Button feel=NoteDialogs.button(this,"压感、防抖与笔尖预览",false);
-        feel.setOnClickListener(v->inkOptions=InkOptions.writing(this));body.addView(feel,new LinearLayout.LayoutParams(-1,-2));
+        Switch nib=toggle(body,"显示落笔点","预览悬停和落笔位置，关闭后仍能书写和点按。",InkOptions.NIB,true);
+        android.widget.Button feel=NoteDialogs.button(this,"压感、防抖与试写",false);
+        feel.setOnClickListener(v->{
+            inkOptions=InkOptions.writing(this);
+            inkOptions.setOnDismissListener(d->nib.setChecked(gestures.getBoolean(InkOptions.NIB,true)));
+        });body.addView(feel,new LinearLayout.LayoutParams(-1,-2));
         ui.gap(body,8);
         android.widget.Button erase=NoteDialogs.button(this,"橡皮筛选与自动切笔",false);
         erase.setOnClickListener(v->inkOptions=InkOptions.eraser(this,new int[0]));body.addView(erase,new LinearLayout.LayoutParams(-1,-2));

@@ -167,11 +167,85 @@ public final class PdfPageInsertionTest {
         restart(f);check(!interrupted.exists(),"interrupted OCR install temporary survived rollback");
         PdfPageInsertion.insertBlankPage(f.context,f.id,1,3);verify(f,1);
     }
+    static void checkManagement(Fixture f,PdfPagePlan plan)throws Exception{
+        PdfPageInsertion.Result result=PdfPageInsertion.edit(f.context,f.id,plan);
+        check(result.pageCount==plan.after()&&result.insertedPage==plan.focus,"focus and count");
+        check(f.item().page==plan.focus&&f.item().pages==plan.after(),"current page in library");
+        ReaderDocument reader=ReaderStore.load(f.root,f.id);
+        String hash=PdfPageInsertion.hash(f.pdf);
+        Set<String> images=new HashSet<>(),texts=new HashSet<>(),bookmarks=new HashSet<>(),marks=new HashSet<>();
+        File folder=ReaderStore.photoDirectory(f.root,f.id);
+        try(PDDocument doc=PDDocument.load(f.pdf)){
+            check(doc.getNumberOfPages()==plan.after(),"PDF tree count");
+            PDOutlineItem first=doc.getDocumentCatalog().getDocumentOutline().getFirstChild();
+            check(doc.getPages().indexOf(first.findDestinationPage(doc))==plan.linkedPage(2),"object outline remap");
+            check(((PDPageDestination)first.getNextSibling().getDestination()).getPageNumber()==plan.linkedPage(1),"numeric outline remap");
+            String[] labels=doc.getDocumentCatalog().getPageLabels().getLabelsByPageIndices();
+            for(int p=0;p<plan.after();p++){
+                int old=plan.source[p];PDPage page=doc.getPage(p);
+                check(page.getCOSObject().getInt("OriginalPage")==old,"wrong page at "+p);
+                check(page.getRotation()==(old==1?90:0)&&page.getCropBox().getLowerLeftX()==5,"geometry");
+                check(labels[p].equals("P-"+(7+old)),"label "+p);
+                if(old==0){
+                    PDAnnotationLink link=(PDAnnotationLink)page.getAnnotations().get(0);
+                    check(doc.getPages().indexOf(((PDPageDestination)link.getDestination()).getPage())==plan.linkedPage(2),"internal link");
+                }
+                check(reader.photos(p).size()==(old==1?1:0),"photo mapped");
+                check(reader.markups(p).size()==(old==1?1:0),"markup mapped");
+                check(reader.textBoxes(p).size()==(old==2?1:0),"text mapped");
+                if(old==2)check(texts.add(reader.textBoxes(p).get(0).id),"duplicate text id");
+                check(InkStore.load(f.root,f.id+"-"+p).size()==(old==1?1:0),"ink mapped");
+                check(old==1?InkStore.loadClearRecovery(f.root,f.id+"-"+p).size()==1:!new File(f.root,f.id+"-"+p+".ink.clear").exists(),"undo clear mapped");
+                if(old==1){
+                    String file=reader.photos(p).get(0).file;
+                    check(images.add(file)&&javax.imageio.ImageIO.read(new File(folder,file)).getWidth()==13,"independent photo payload");
+                    check(marks.add(reader.markups(p).get(0).id),"duplicate markup id");
+                    check(OcrSidecar.loadForPdf(f.context,f.id,p,f.originalHash,hash,false).equals("保存的 OCR 修订"),"OCR mapped and rebound");
+                }
+            }
+        }
+        for(ReaderDocument.Bookmark b:reader.bookmarks()){
+            check(plan.source[b.page]==2&&bookmarks.add(b.id),"bookmark page and unique id");
+            if(b.page==plan.original[2])check(f.bookmarkId.equals(b.id),"stable bookmark ID");
+        }
+        check(bookmarks.size()==texts.size(),"bookmark count");
+        NoteDocument.Item excerpt=NoteStore.load(f.context,f.noteId).items().get(0);
+        check("引用原第三页".equals(excerpt.text),"excerpt text lost");
+        check(plan.original[2]<0?excerpt.image.isEmpty():ReaderSourceLink.parse(excerpt.image).page==plan.original[2],"link to original, not duplicate");
+        check(f.item().hash.equals(f.originalHash),"source identity preserved");
+    }
+    static void pageManagement()throws Exception{
+        NoteDocument.PageChange move=NoteDocument.PageChange.MOVE,copy=NoteDocument.PageChange.COPY,delete=NoteDocument.PageChange.DELETE;
+        rejected(()->PdfPagePlan.arrange(3,move,new int[]{1,1},0,1),"duplicate move accepted");
+        rejected(()->PdfPagePlan.arrange(3,delete,new int[]{0,2,1},0,1),"removed all pages");
+        rejected(()->PdfPagePlan.arrange(3,copy,new int[]{-1},1,1),"bad copy index");
+        rejected(()->PdfPagePlan.arrange(3,move,new int[]{0},3,0),"bad destination");
+        PdfPagePlan moved=PdfPagePlan.arrange(3,move,new int[]{2,0},1,2);
+        check(Arrays.equals(moved.source,new int[]{1,0,2}),"stable ordered move");
+        checkManagement(new Fixture(true),moved);
+        checkManagement(new Fixture(true),PdfPagePlan.arrange(3,move,new int[]{2},0,2));
+        PdfPagePlan copied=PdfPagePlan.arrange(3,copy,new int[]{0,1,2},1,2);
+        check(Arrays.equals(copied.source,new int[]{0,0,1,2,1,2}),"insert position");
+        checkManagement(new Fixture(true),copied);
+        checkManagement(new Fixture(true),PdfPagePlan.arrange(3,copy,new int[]{1},3,2));
+        checkManagement(new Fixture(true),PdfPagePlan.arrange(3,delete,new int[]{0},0,1));
+        checkManagement(new Fixture(true),PdfPagePlan.arrange(3,delete,new int[]{1,2},0,2));
+        checkManagement(new Fixture(true),PdfPagePlan.arrange(3,delete,new int[]{2},0,0));
+        for(NoteDocument.PageChange action:new NoteDocument.PageChange[]{move,copy,delete}){
+            Fixture f=new Fixture(true);String before=LibraryStore.load(f.context).revision;
+            PdfPageInsertion.testFault=at->{if(at.equals("files-installed"))throw new PowerLoss();};
+            try{PdfPageInsertion.edit(f.context,f.id,PdfPagePlan.arrange(3,action,new int[]{1},0,2));throw new AssertionError("fault missed");}
+            catch(PowerLoss expected){}finally{restart(f);}
+            check(before.equals(LibraryStore.load(f.context).revision)&&f.originalHash.equals(PdfPageInsertion.hash(f.pdf)),"page changes rolled back");
+            check(ReaderStore.photoDirectory(f.root,f.id).listFiles().length==2&&ReaderStore.load(f.root,f.id).photos(1).size()==1,"photo rollback");
+            check(InkStore.load(f.root,f.id+"-1").size()==1,"ink rollback");
+        }
+    }
     static void notePages()throws Exception{
         NoteDocument note=NoteDocument.create("grid","A4");note.add(new NoteDocument.Item(note.newId(),NoteDocument.LINE,0xff000000,2,new double[]{0,0,20,20},""));note.centerX=77;note.viewportSaved=true;
         note.addPage();note.add(new NoteDocument.Item(note.newId(),NoteDocument.LINE,0xff000000,2,new double[]{0,0,30,30},""));
         note.insertPage(1);check(note.pageCount()==3&&note.currentPage()==1&&note.items().isEmpty(),"note insertion selection/content");check(note.pageItems(0).size()==1&&note.pageItems(2).size()==1,"note insertion lost old content");note.selectPage(0);check(note.centerX==77&&note.viewportSaved,"note insertion lost old viewport");
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();NoteDocument.write(bytes,note);NoteDocument restored=NoteDocument.read(new ByteArrayInputStream(bytes.toByteArray()));check(restored.pageCount()==3&&restored.pageItems(2).size()==1,"note insertion wire roundtrip");
     }
-    public static void main(String[] args){try{positionsAndBackup();failuresAndRestart();concurrency();committedCleanup();temporaryAndRecoveryError();notePages();System.out.println("PdfPageInsertionTest passed: "+checks+" assertions; real begin/middle/end PDFs, links/labels, reader/ink/clear/OCR/source, backup, restart, leases, pending notes, writable new page, cleanup, interrupted temps, recovery Error gate.");System.exit(0);}catch(Throwable failure){failure.printStackTrace();System.exit(1);}}
+    public static void main(String[] args){try{pageManagement();positionsAndBackup();failuresAndRestart();concurrency();committedCleanup();temporaryAndRecoveryError();notePages();System.out.println("PdfPageInsertionTest passed: "+checks+" assertions; real begin/middle/end PDFs, links/labels, reader/ink/clear/OCR/source, backup, restart, leases, pending notes, writable new page, cleanup, interrupted temps, recovery Error gate.");System.exit(0);}catch(Throwable failure){failure.printStackTrace();System.exit(1);}}
 }

@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
 
 /** One import per live editor session. Only the application and data job reach the worker. */
 final class NoteImageImport {
-    static final String LABEL="从相册插入图片";
+    static final String LABEL="手机相册，从相册插入图片";
     private static final ExecutorService IO=Executors.newSingleThreadExecutor();
     static void runIO(Runnable work){IO.execute(work);}
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
@@ -40,11 +40,16 @@ final class NoteImageImport {
 
     static boolean open(Activity host,int code,boolean files) {
         if(!files){
-            // Also covers the Android 11/12 extension when installed. No library-wide permission.
-            if(Build.VERSION.SDK_INT>=30&&launch(host,code,new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")))return true;
-            if(launch(host,code,new Intent(Intent.ACTION_PICK)
-                    .setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,"image/*")))return true;
+            return launch(host,code,new Intent(host,PhoneGalleryActivity.class))||systemPicker(host,code);
         }
+        return files(host,code);
+    }
+    static boolean systemPicker(Activity host,int code) {
+        if(Build.VERSION.SDK_INT>=30&&launch(host,code,new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")))return true;
+        return launch(host,code,new Intent(Intent.ACTION_PICK)
+                .setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,"image/*"))||files(host,code);
+    }
+    private static boolean files(Activity host,int code) {
         return launch(host,code,new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE))
             || launch(host,code,new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE));
     }

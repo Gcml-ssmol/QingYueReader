@@ -38,24 +38,51 @@ public final class ReaderModuleTest {
             try{new ReaderDocument.Photo(bad,0,b);throw new AssertionError("unsafe filename");}catch(IllegalArgumentException expected){}
         }
         try{doc.replacePhotos(Arrays.asList(original,moved));throw new AssertionError("duplicate image");}catch(IllegalArgumentException expected){}
-        PdfPhotoHistory history=new PdfPhotoHistory();
-        history.setWriter(next->{doc.replacePhotos(next);return true;});
+        PdfOverlayHistory history=new PdfOverlayHistory();
+        history.setWriter((next,boxes)->{doc.replacePhotos(next);return true;});
         InkPage ink=new InkPage(Collections.emptyList());
         check(history.change(null,original,ink),"insert");
         ink.add(new InkPage.Stroke(0xff222222,.006f,new float[]{.2f,.2f}));
         check(history.undoOrder(2)<ink.undoOrder(),"ink order");
         check(history.change(original,moved,ink)&&history.undoOrder(2)>ink.undoOrder(),"move order");
-        check(history.replay(2,false)&&ink.undo()&&history.redoOrder(2)>ink.redoOrder(),"mixed redo order");
+        check(history.replay(2,false,ink)&&ink.undo()&&history.redoOrder(2)>ink.redoOrder(),"mixed redo order");
         check(history.change(original,null,ink)&&!ink.canRedo()&&history.redoOrder(2)==Long.MAX_VALUE,"redo branch invalidation");
-        check(history.replay(2,false)&&doc.photos().get(0)==original,"undo delete");
+        check(history.replay(2,false,ink)&&doc.photos().get(0)==original,"undo delete");
         ReaderDocument.Photo other=ReaderDocument.Photo.fit(UUID.randomUUID()+".jpg",0,4,3,visible);
-        check(history.change(null,other,null)&&history.replay(2,false)&&doc.photos().get(0)==other,"cross-page undo");
-        check(history.replay(2,true)&&doc.photos().size()==2,"cross-page redo");
-        history.setWriter(next->false);
+        check(history.change(null,other,null)&&history.replay(2,false,ink)&&doc.photos().get(0)==other,"cross-page undo");
+        check(history.replay(2,true,ink)&&doc.photos().size()==2,"cross-page redo");
+        history.setWriter((next,boxes)->false);
         check(!history.change(original,null,null)&&history.page(2).size()==1,"stale window edit must not publish");
-        history.setWriter(next->{doc.replacePhotos(next);return true;});
+        history.setWriter((next,boxes)->{doc.replacePhotos(next);return true;});
         for(int i=0;i<150;i++)history.change(i%2==0?original:moved,i%2==0?moved:original,null);
-        int depth=0;while(history.replay(2,false))depth++;
+        ReaderDocument.TextBox t=new ReaderDocument.TextBox("text-a",5,"文字",0xff223344,.3f,.1f,.03f,7);
+        PdfOverlayHistory layers=new PdfOverlayHistory();
+        ReaderDocument combined=new ReaderDocument();
+        layers.setWriter((images,boxes)->{combined.replacePhotos(images);combined.replaceTextBoxes(boxes);return true;});
+        InkPage written=new InkPage(Collections.emptyList());
+        InkPage.Stroke dot=new InkPage.Stroke(0xff223344,.003f,new float[]{.3f,.4f});
+        check(layers.changeText(null,t,written)&&layers.text(5).size()==1,"add text");
+        check(layers.edit(5,Collections.emptyList(),Collections.emptyList(),written,Arrays.asList(dot)),"mixed lasso");
+        check(layers.undoOrder(5)==written.undoOrder(),"shared step");
+        check(!layers.replay(5,false,new InkPage(Collections.emptyList())),"cannot replay half a step");
+        check(layers.canStep(5,false,written)&&!written.undo(),"only the complete selection can undo the ink half");
+        PdfOverlayHistory reopened=new PdfOverlayHistory();reopened.bind(combined);
+        check(!reopened.canStep(5,false,written)&&written.strokes().size()==1,"reopened history cannot undo a stale ink half");
+        check(!layers.canStep(5,false,new InkPage(written.strokes())),"reloaded ink cannot undo a stale overlay half");
+        layers.setWriter((images,boxes)->false);
+        check(!layers.replay(5,false,written)&&written.strokes().size()==1&&layers.text(5).isEmpty(),"writer conflict leaves both layers alone");
+        layers.setWriter((images,boxes)->{combined.replacePhotos(images);combined.replaceTextBoxes(boxes);return true;});
+        check(layers.replay(5,false,written)&&written.strokes().isEmpty()&&combined.textBoxes().size()==1,"undo text+ink");
+        check(!written.redo()&&layers.canStep(5,true,written),"only the complete selection can redo");
+        check(layers.replay(5,true,written)&&written.strokes().size()==1&&combined.textBoxes().isEmpty(),"redo text+ink");
+        check(layers.replay(5,false,written)&&layers.changeText(t,null,written)&&layers.redoOrder(5)==Long.MAX_VALUE&&!written.canRedo(),"redo invalidation");
+        check(layers.edit(5,Collections.emptyList(),Arrays.asList(t),written,Arrays.asList(dot)),"eviction fixture");
+        for(int i=0;i<131;i++)check(layers.change(i==0?null:i%2==0?moved:original,i%2==0?original:moved,null),"other page history");
+        check(!layers.canStep(5,false,written)&&!written.undo()&&written.strokes().size()==1,
+                "evicted paired layer cannot delete an isolated stroke");
+        written.add(dot);
+        check(layers.canStep(5,false,written)&&written.undo()&&written.strokes().size()==1,"new strokes above history barrier remain undoable");
+        int depth=0;while(history.replay(2,false,ink))depth++;
         check(depth==128,"unbounded undo history");
         System.out.println("PASS: PDF photo placement, four corners, storage v2/v3, path validation, history and stale edits");
     }
@@ -98,6 +125,11 @@ public final class ReaderModuleTest {
         sharedInkHistory();
         File root=new File(System.getProperty("reader.test.root"));check(root.mkdirs()||root.isDirectory(),"test root");
         ReaderDocument document=new ReaderDocument();ReaderDocument.Bookmark bookmark=document.addBookmark(8,"定理 3");document.addMarkup(8,0xfff6c343,"随机变量",Arrays.asList(new ReaderDocument.Box(.1f,.2f,.3f,.24f),new ReaderDocument.Box(.32f,.2f,.5f,.24f)));
+        String mixed="一二三四五六七八九😀甲\n\n下一行\n";
+        ReaderDocument.TextBox wrapped=new ReaderDocument.TextBox("wrap",0,mixed,0xff112233,0,0,.1f,42);
+        check(wrapped.text.equals(mixed)&&wrapped.lines.size()==5,"wrapping keeps editable text and blank lines");
+        check(wrapped.lines.get(0).endsWith("😀")&&wrapped.lines.get(1).equals("甲"),"no surrogate splitting on line boundaries");
+        check(wrapped.layoutWidth<=1f&&Math.abs(wrapped.layoutHeight-.625f)<.0001f,"same text layout for selection and PDF export");
         ReaderDocument.TextBox original=document.addTextBox(8,"Hello 世界\n第二行",0xff123456,.12f,.33f,.026f);
         ByteArrayOutputStream encoded=new ByteArrayOutputStream();document.write(encoded);ReaderDocument decoded=ReaderDocument.read(new ByteArrayInputStream(encoded.toByteArray()));check(decoded.bookmarks().size()==1&&decoded.markups(8).size()==1&&decoded.textBoxes(8).size()==1&&decoded.textBoxes(8).get(0).text.equals("Hello 世界\n第二行"),"reader round trip");
         document.updateTextBox(original,"修改\nline 2",0xffabcdef,.2f,.4f,.03f);check(document.textBoxes(8).get(0).id.equals(original.id)&&Math.abs(document.textBoxes(8).get(0).x-.2f)<.0001f,"text edit/position");

@@ -12,12 +12,12 @@ $key = Join-Path $PreviewBuild 'preview-only.keystore'
 $adb = Join-Path $Sdk 'platform-tools/adb.exe'
 $test = Join-Path $PreviewBuild 'palm-device'
 New-Item -Force -ItemType Directory -Path $test | Out-Null
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PalmDeviceTest.java'),(Join-Path $PSScriptRoot 'PdfPenHandoffChecks.java'),(Join-Path $PSScriptRoot 'PdfPhotoChecks.java'),(Join-Path $PSScriptRoot 'ImageMemoryProbe.java'),(Join-Path $PSScriptRoot 'AndroidManifest.xml') -Destination $test -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PalmDeviceTest.java'),(Join-Path $PSScriptRoot 'PdfPenHandoffChecks.java'),(Join-Path $PSScriptRoot 'PdfPhotoChecks.java'),(Join-Path $PSScriptRoot 'NibCheck.java'),(Join-Path $PSScriptRoot 'ImageMemoryProbe.java'),(Join-Path $PSScriptRoot 'AndroidManifest.xml') -Destination $test -Force
 Push-Location -LiteralPath $test
 try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'InkDisplayChecks.java'),(Join-Path $PSScriptRoot 'EditorChecks.java'),(Join-Path $PSScriptRoot '../native-android/PagePullChecks.java'),(Join-Path $PSScriptRoot '../native-android/NoteBenchmark.java') -Destination $test -Force
     New-Item -Force -ItemType Directory -Path classes,dex | Out-Null
-    javac --release 8 -encoding UTF-8 -cp "$android;$app" -d classes PalmDeviceTest.java PdfPenHandoffChecks.java PdfPhotoChecks.java ImageMemoryProbe.java InkDisplayChecks.java EditorChecks.java PagePullChecks.java NoteBenchmark.java
+    javac --release 8 -encoding UTF-8 -cp "$android;$app" -d classes PalmDeviceTest.java PdfPenHandoffChecks.java PdfPhotoChecks.java NibCheck.java ImageMemoryProbe.java InkDisplayChecks.java EditorChecks.java PagePullChecks.java NoteBenchmark.java
     jar cf test.jar -C classes .
     & "$buildTools/d8.bat" --min-api 23 --lib $android --classpath $app --output dex test.jar
     & "$buildTools/aapt2.exe" link -o base.apk --manifest AndroidManifest.xml -I $android

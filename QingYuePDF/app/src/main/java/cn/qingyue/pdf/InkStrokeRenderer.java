@@ -122,13 +122,16 @@ public final class InkStrokeRenderer {
                 for(int i=1;i<size/2;i++){xy[i*2]=xy[i*4];xy[i*2+1]=xy[i*4+1];}
                 size/=2;built=0;prefix.rewind();
             }
-            if(size*2>=xy.length){
-                xy=Arrays.copyOf(xy,xy.length*2);
-                if(pressure!=null)pressure=Arrays.copyOf(pressure,pressure.length*2);
-            }
+            ensureCapacity(size+1);
             xy[2*size]=x;xy[2*size+1]=y;
             if(pressure!=null)pressure[size]=factor;
             size++;
+        }
+        private void ensureCapacity(int points){
+            if(points*2<=xy.length)return;
+            int capacity=Math.max(points,xy.length);
+            xy=Arrays.copyOf(xy,capacity*2);
+            if(pressure!=null)pressure=Arrays.copyOf(pressure,capacity);
         }
         void endShape(float x,float y){xy[2]=x;xy[3]=y;size=2;}
         public void move(float x,float y){sink.moveTo(x,y);}
@@ -136,7 +139,17 @@ public final class InkStrokeRenderer {
         public void curve(float a,float b,float c,float d,float e,float f){sink.cubicTo(a,b,c,d,e,f);}
         public void close(){sink.close();}
         void draw(Canvas canvas,Paint paint,int color,float width){
+            draw(canvas,paint,color,width,null,0);
+        }
+        void draw(Canvas canvas,Paint paint,int color,float width,float[] preview,int count){
             if(size==0)return;
+            // Never advance size/built past real input. Only the uncached path sees this tail.
+            if(size<2||polygon||preview==null)count=0;
+            if(count>0){
+                ensureCapacity(size+count);
+                System.arraycopy(preview,0,xy,2*size,2*count);
+                if(pressure!=null)Arrays.fill(pressure,size,size+count,pressure[size-1]);
+            }
             paint.setColor(color);paint.setStrokeWidth(width);
             paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
             if(pressure!=null){
@@ -144,7 +157,7 @@ public final class InkStrokeRenderer {
                 InkPage.outline(xy,pressure,width,built,size-1,this);
                 built=size-1;
                 complete.set(prefix);sink=complete;
-                InkPage.outline(xy,pressure,width,built,size,this);
+                InkPage.outline(xy,pressure,width,built,size+count,this);
                 paint.setStyle(Paint.Style.FILL);
             }else if(size==1){
                 paint.setStyle(Paint.Style.FILL);canvas.drawCircle(x(0),y(0),width/2,paint);return;
@@ -155,7 +168,10 @@ public final class InkStrokeRenderer {
                     float mx=(x(i)+x(i+1))*.5f,my=(y(i)+y(i+1))*.5f;
                     if(i==0)prefix.lineTo(mx,my);else prefix.quadTo(x(i),y(i),mx,my);
                 }
-                complete.set(prefix);complete.lineTo(x(size-1),y(size-1));
+                complete.set(prefix);
+                for(int i=size-1;i<size+count-1;i++)
+                    complete.quadTo(x(i),y(i),(x(i)+x(i+1))*.5f,(y(i)+y(i+1))*.5f);
+                complete.lineTo(x(size+count-1),y(size+count-1));
                 paint.setStyle(Paint.Style.STROKE);
             }
             canvas.drawPath(complete,paint);

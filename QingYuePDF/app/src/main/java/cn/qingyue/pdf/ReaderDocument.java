@@ -41,9 +41,30 @@ public final class ReaderDocument {
     /** Page-width-normalized position and font size, with a top-left display origin. */
     public static final class TextBox {
         public final String id,text;public final int page,color;public final float x,y,size;public final long createdAt;
+        final float layoutWidth,layoutHeight;
+        final List<String> lines;
         public TextBox(String id,int page,String text,int color,float x,float y,float size,long createdAt){
             this.id=required(id,80);if(page<0||!finite(x)||!finite(y)||!finite(size)||x<0||x>1||y<0||size<=0||size>.2f)throw new IllegalArgumentException("Invalid text box");
             this.page=page;this.text=cleanText(text);if(this.text.isEmpty())throw new IllegalArgumentException("Empty text box");this.color=color;this.x=x;this.y=y;this.size=size;this.createdAt=Math.max(0,createdAt);
+            // Store the original editable text. Soft wraps are shared by the screen, previews and export.
+            int columns=Math.max(1,(int)(1.000001f/size));
+            ArrayList<String> rows=new ArrayList<>();
+            int start=0,length=0,widest=0;
+            for(int at=0;at<this.text.length();){
+                int code=this.text.codePointAt(at);
+                if(code=='\n'||length==columns){
+                    rows.add(this.text.substring(start,at));
+                    widest=Math.max(widest,length);
+                    length=0;
+                    start=at+(code=='\n'?1:0);
+                }
+                if(code!='\n')length++;
+                at+=Character.charCount(code);
+            }
+            rows.add(this.text.substring(start));
+            lines=Collections.unmodifiableList(rows);
+            layoutWidth=Math.min(1f,Math.max(.06f,Math.max(widest,length)*size));
+            layoutHeight=rows.size()*size*1.25f;
         }
     }
     /** Immutable placement. The file is local and its unique name survives page insertion and restore. */
@@ -127,6 +148,42 @@ public final class ReaderDocument {
         return result;
     }
     private static int shift(int page,int index,int oldCount)throws IOException {if(page<0||page>=oldCount)throw new IOException("批注页码超出原文档，已取消插页");return page>=index?page+1:page;}
+    /** Object ids follow the original. Duplicate pages get independent annotations and image files. */
+    ReaderDocument rearranged(int[] original,int[] copies,Map<String,String> photoCopies)throws IOException{
+        ReaderDocument next=new ReaderDocument();
+        int boxes=0;
+        for(Bookmark b:bookmarks){
+            ensurePage(b.page,original.length);
+            if(original[b.page]>=0)next.bookmarks.add(new Bookmark(b.id,original[b.page],b.label,b.createdAt));
+            if(copies[b.page]>=0)next.bookmarks.add(new Bookmark(UUID.randomUUID().toString(),copies[b.page],b.label,b.createdAt));
+        }
+        for(Markup m:markups){
+            ensurePage(m.page,original.length);
+            if(original[m.page]>=0){next.markups.add(new Markup(m.id,original[m.page],m.color,m.quote,m.boxes,m.createdAt));boxes+=m.boxes.size();}
+            if(copies[m.page]>=0){next.markups.add(new Markup(UUID.randomUUID().toString(),copies[m.page],m.color,m.quote,m.boxes,m.createdAt));boxes+=m.boxes.size();}
+        }
+        for(TextBox t:textBoxes){
+            ensurePage(t.page,original.length);
+            if(original[t.page]>=0)next.textBoxes.add(new TextBox(t.id,original[t.page],t.text,t.color,t.x,t.y,t.size,t.createdAt));
+            if(copies[t.page]>=0)next.textBoxes.add(new TextBox(UUID.randomUUID().toString(),copies[t.page],t.text,t.color,t.x,t.y,t.size,t.createdAt));
+        }
+        for(Photo p:photos){
+            ensurePage(p.page,original.length);
+            if(original[p.page]>=0)next.photos.add(new Photo(p.file,original[p.page],p.bounds));
+            if(copies[p.page]>=0){
+                String file=UUID.randomUUID().toString()+p.file.substring(p.file.lastIndexOf('.'));
+                photoCopies.put(p.file,file);
+                next.photos.add(new Photo(file,copies[p.page],p.bounds));
+            }
+        }
+        if(next.bookmarks.size()>MAX_BOOKMARKS||next.markups.size()>MAX_MARKUPS||boxes>MAX_BOXES
+                ||next.textBoxes.size()>5000||next.photos.size()>MAX_PHOTOS)throw new IOException("复制后会超出批注数量上限，请减少选择");
+        return next;
+    }
+    private static void ensurePage(int page,int count)throws IOException{
+        if(page<0||page>=count)throw new IOException("批注页码超出原文档，已取消操作");
+    }
+
     public boolean bookmarked(int page){for(Bookmark item:bookmarks)if(item.page==page)return true;return false;}
     public Bookmark addBookmark(int page,String label){
         if(bookmarks.size()>=MAX_BOOKMARKS)throw new IllegalStateException("Too many bookmarks");

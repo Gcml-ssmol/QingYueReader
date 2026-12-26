@@ -1,16 +1,10 @@
 package cn.qingyue.pdf;
 
-import android.app.AlertDialog;
-import android.content.ClipData;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Build;
-import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -56,12 +50,15 @@ final class AdaptiveToolbar extends LinearLayout {
     private final LinearLayout middle;
     private final int height;
     private ArrayList<String> pinned;
-    private AlertDialog dialog;
+    private ToolPalette dialog;
+    private final Map<String,NotePenPresets.Preset> quickPens=new LinkedHashMap<>();
+    interface CurrentPen {NotePenPresets.Preset read();}
+    private CurrentPen current;
     private UsePen penUser;
     private final SharedPreferences.OnSharedPreferenceChangeListener penListener=(p,k)->{
         if("penBox".equals(k))post(()->{if(isAttachedToWindow()){loadFavorites();bind();}});
     };
-    private final OnLongClickListener edit = v -> { configure(); return true; };
+    private final OnLongClickListener edit = v -> { open(ToolPalette.Page.EDIT); return true; };
 
     AdaptiveToolbar(Context context, int height, IconButton left, IconButton undo, IconButton redo) {
         super(context);
@@ -78,7 +75,7 @@ final class AdaptiveToolbar extends LinearLayout {
         setBackground(NoteDialogs.shape(context,AppColors.SURFACE,16));
         more = new IconButton(context,"more","更多工具，长按自定义工具栏");
         more.setVisualLabel("更多");
-        more.setOnClickListener(v -> overflow());
+        more.setOnClickListener(v -> open(ToolPalette.Page.MORE));
         middle = NoteDialogs.row(context);
         fixed(left);
         addView(middle,new LayoutParams(0,this.height,1));
@@ -94,6 +91,16 @@ final class AdaptiveToolbar extends LinearLayout {
         b.setOnLongClickListener(edit);
         addView(b,new LayoutParams(dp(48),height));
     }
+    void command(String id,String glyph,String label,String description,Runnable action){
+        IconButton button=new IconButton(getContext(),glyph,description);
+        button.setVisualLabel(label);
+        button.setOnClickListener(v->action.run());
+        add(id,label,button);
+    }
+    void addPageManager(boolean infinite,Runnable open){
+        String label=infinite?"画布管理":"页面管理";
+        command("pageManager","sidebar",label,label,open);
+    }
     void add(String id,String name,IconButton b) {
         buttons.put(id,b);
         names.put(id,name);
@@ -107,8 +114,15 @@ final class AdaptiveToolbar extends LinearLayout {
             add(buttons.containsKey(id) ? id+"Actions" : id,b.caption(),b);
         }
     }
-    void addPens(UsePen callback) {
+    void addPens(UsePen callback,CurrentPen current) {
         penUser=callback;
+        this.current=current;
+        if(!buttons.containsKey("penbox")){
+            IconButton penbox=new IconButton(getContext(),"penbox","常用笔盒");
+            penbox.setVisualLabel("笔盒");
+            penbox.setOnClickListener(v->open(ToolPalette.Page.BOX));
+            add("penbox","笔盒",penbox);
+        }
         NotePenPresets.Preset[] pens = {
             new NotePenPresets.Preset("pen",ToolPreferences.BLACK,2f),
             new NotePenPresets.Preset("pen",0xffd43c32,2f),
@@ -117,8 +131,9 @@ final class AdaptiveToolbar extends LinearLayout {
         String[] labels = {"黑笔","红笔","黄荧光"};
         for (int i=0;i<pens.length;i++) {
             NotePenPresets.Preset p=pens[i];
+            quickPens.put("quick"+i,p);
             IconButton b=new IconButton(getContext(),p.tool,labels[i]+" · "+p.title());
-            b.setTint(p.color);b.setVisualLabel(labels[i]);
+            b.setInkSample(p.color);b.setVisualLabel(labels[i]);
             b.setOnClickListener(v->callback.use(p));
             add("quick"+i,labels[i]+" · "+p.title(),b);
         }
@@ -130,10 +145,11 @@ final class AdaptiveToolbar extends LinearLayout {
         if(penUser==null)return;
         int number=0;
         for(NotePenPresets.Preset p:NotePenPresets.read(noteTools().getString("penBox",null))){
-            String id="favorite."+p.tool+"."+Integer.toHexString(p.color)+"."+Float.floatToIntBits(p.width);
+            String id=ToolbarDraft.id(p);
             String name="笔盒 "+(++number)+" · "+p.title();
             IconButton b=new IconButton(getContext(),p.tool,name);
-            b.setVisualLabel("笔 "+number);b.setTint(p.color);
+            b.setVisualLabel("笔 "+number);b.setInkSample(p.color);
+            if(android.graphics.Color.red(p.color)+android.graphics.Color.green(p.color)+android.graphics.Color.blue(p.color)<610&&!AppColors.isDark())b.setTint(p.color);
             b.setOnClickListener(v->penUser.use(p));
             add(id,name,b);
         }
@@ -160,13 +176,29 @@ final class AdaptiveToolbar extends LinearLayout {
         }
         requestLayout();
     }
-    private void save(String opened, String base, ArrayList<String> ids) {
-        if(!opened.equals(currentOrder())){
-            android.widget.Toast.makeText(getContext(),"工具栏已在其他窗口更新，请在最新布局上调整",android.widget.Toast.LENGTH_LONG).show();
-            return;
+    boolean save(ToolbarDraft draft) {
+        String box=noteTools().getString("penBox",null);
+        if(!draft.matches(currentOrder(),box)){
+            android.widget.Toast.makeText(getContext(),"其他窗口已更新工具栏或笔盒，请重新打开后调整",android.widget.Toast.LENGTH_LONG).show();
+            return false;
         }
-        String updated=ToolbarOrder.merge(base,ids,buttons.keySet());
-        preferences.edit().putString(ORDER,updated).apply();
+        String next=draft.box();
+        if(!java.util.Objects.equals(box,next))noteTools().edit().putString("penBox",next).apply();
+        preferences.edit().putString(ORDER,draft.order()).apply();
+        return true;
+    }
+
+    int capacity(ArrayList<String> keys){
+        int room=getWidth()-getPaddingLeft()-getPaddingRight();
+        if(room<=0)return keys.size();
+        for(IconButton b:new IconButton[]{left,undo,redo,more})room-=b.getWidth();
+        int count=0;
+        for(String key:keys){
+            IconButton b=buttons.get(key);
+            int w=b==null?dp(48):b.toolWidth();
+            if(w<=room){room-=w;count++;}
+        }
+        return count;
     }
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
         int room=MeasureSpec.getSize(widthSpec)-getPaddingLeft()-getPaddingRight();
@@ -201,106 +233,56 @@ final class AdaptiveToolbar extends LinearLayout {
         while (p!=null && !(p instanceof AdaptiveToolbar)) p=p.getParent();
         return p==null?button:((AdaptiveToolbar)p).more;
     }
-    private void overflow() {
-        ArrayList<String> ids=new ArrayList<>(),labels=new ArrayList<>();
-        IconButton image=buttons.get("image");
-        if(image!=null&&image.isEnabled()&&image.getVisibility()!=VISIBLE){
-            ids.add("image");labels.add("从相册插入图片");
-        }
-        if(image!=null&&image.isEnabled()&&browseFiles!=null){
-            ids.add("browseFiles");labels.add("从文件插入图片");
-        }
-        IconButton selection=buttons.get("lassoActions");
-        if(selection!=null&&selection.isEnabled()&&selection.getVisibility()!=VISIBLE){
-            ids.add("lassoActions");labels.add("选区操作");
-        }
-        if(paste!=null&&NoteClipboard.get()!=null&&image!=null&&image.isEnabled()){
-            ids.add("paste");labels.add("粘贴选区");
-        }
-        ids.add("configure");labels.add("自定义工具栏");
-        if(palette!=null){
-            ids.add("writing");labels.add("书写手感与试写");
-            ids.add("eraseFilter");labels.add("橡皮筛选与自动切笔");
-        }
-        for(String id:buttons.keySet()) {
-            if("image".equals(id)||"lassoActions".equals(id))continue;
-            IconButton b=buttons.get(id);
-            if(b.getVisibility()!=VISIBLE&&b.isEnabled()){
-                ids.add(id);labels.add((b.isSelected()?"已选 · ":"")+names.get(id));
-            }
-        }
-        dialog=new AlertDialog.Builder(getContext()).setTitle("更多工具")
-            .setItems(labels.toArray(new String[0]),(d,i)->{
-                if ("configure".equals(ids.get(i))) configure();
-                else if ("writing".equals(ids.get(i))) options=InkOptions.writing((android.app.Activity)getContext());
-                else if ("eraseFilter".equals(ids.get(i))) options=InkOptions.eraser((android.app.Activity)getContext(),palette.colors());
-                else if ("browseFiles".equals(ids.get(i))) browseFiles.run();
-                else if ("paste".equals(ids.get(i))) paste.run();
-                else {IconButton button=buttons.get(ids.get(i));if(button!=null&&button.isEnabled())button.performClick();}
-            }).setNegativeButton("关闭",null).show();
+    void open(ToolPalette.Page page) {
+        if(!isAttachedToWindow())return;
+        if(dialog!=null)dialog.dismiss();
+        ToolbarDraft draft=new ToolbarDraft(currentOrder(),noteTools().getString("penBox",null),buttons.keySet());
+        dialog=new ToolPalette(this,page,draft);
+        dialog.show();
     }
-    private void configure() {
-        final String opened=currentOrder();
-        final String[] base={opened};
-        ArrayList<String> draft=new ArrayList<>(pinned);
-        ScrollView scroll=new ScrollView(getContext());
-        LinearLayout rows=NoteDialogs.column(getContext());
-        rows.setPadding(dp(18),dp(6),dp(18),dp(6));
-        scroll.addView(rows);
-        fill(rows,draft);
-        dialog=new AlertDialog.Builder(getContext()).setTitle("自定义工具栏")
-            .setView(scroll).setNegativeButton("取消",null)
-            .setPositiveButton("完成",(d,i)->save(opened,base[0],draft))
-            .setNeutralButton("恢复布局",null).show();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->
-            new AlertDialog.Builder(getContext()).setItems(new String[]{"恢复默认","原完整布局"},(d,i)->{
-                draft.clear();
-                base[0]=i==0?ToolbarOrder.DEFAULT:ToolbarOrder.FULL;
-                draft.addAll(ToolbarOrder.read(base[0],buttons.keySet()));
-                fill(rows,draft);scroll.scrollTo(0,0);
-            }).show());
+    java.util.Set<String> toolIds(){return buttons.keySet();}
+    boolean active(String id){return buttons.get(id).isSelected();}
+    boolean hidden(String id){return ready(id)&&buttons.get(id).getVisibility()!=VISIBLE;}
+    boolean ready(String id){
+        switch(id){
+            case "browseFiles":return browseFiles!=null&&ready("image");
+            case "paste":return paste!=null&&NoteClipboard.get()!=null&&ready("image");
+            case "writing":case "eraseFilter":return palette!=null;
+            default:IconButton b=buttons.get(id);return b!=null&&b.isEnabled();
+        }
     }
-    private void fill(LinearLayout rows,ArrayList<String> draft) {
-        rows.removeAllViews();
-        rows.addView(NoteDialogs.label(getContext(),"应用到所有笔记、草稿和 PDF。长按拖动或点箭头排序。各模式只显示可用工具，放不下的收进更多。",13,AppColors.MUTED));
-        ArrayList<String> all=new ArrayList<>(draft);
-        for(String id:buttons.keySet()) if(!draft.contains(id))all.add(id);
-        for(String id:all) {
-            boolean shown=draft.contains(id);
-            LinearLayout row=NoteDialogs.row(getContext());
-            row.setMinimumHeight(dp(50));rows.addView(row,new LayoutParams(-1,-2));
-            TextView label=NoteDialogs.label(getContext(),names.get(id),15,shown?AppColors.INK:AppColors.MUTED);
-            row.addView(label,new LayoutParams(0,-2,1));
-            if(shown){
-                row.setOnLongClickListener(v->{
-                    ClipData data=ClipData.newPlainText("tool",id);
-                    DragShadowBuilder shadow=new DragShadowBuilder(v);
-                    return Build.VERSION.SDK_INT>=24?v.startDragAndDrop(data,shadow,v,0):v.startDrag(data,shadow,v,0);
-                });
-                row.setOnDragListener((v,event)->{
-                    Object origin=event.getLocalState();
-                    if(!(origin instanceof View)||((View)origin).getParent()!=rows)return false;
-                    int action=event.getAction();
-                    if(action==DragEvent.ACTION_DRAG_ENTERED)v.setBackgroundColor(AppColors.SOFT);
-                    if(action==DragEvent.ACTION_DRAG_EXITED||action==DragEvent.ACTION_DRAG_ENDED)v.setBackgroundColor(0);
-                    if(action==DragEvent.ACTION_DROP){
-                        int from=rows.indexOfChild((View)origin)-1,to=draft.indexOf(id);
-                        if(from>=0&&from<draft.size()&&to>=0){draft.add(to,draft.remove(from)); rows.post(()->fill(rows,draft));}
-                    }
-                    return true;
-                });
-                for(int dir:new int[]{-1,1}) {
-                    int next=draft.indexOf(id)+dir;
-                    IconButton arrow=new IconButton(getContext(),dir<0?"up":"down",(dir<0?"上移":"下移")+names.get(id));
-                    arrow.setEnabled(next>=0&&next<draft.size());
-                    arrow.setOnClickListener(v->{draft.remove(id);draft.add(next,id);fill(rows,draft);});
-                    row.addView(arrow,new LayoutParams(dp(48),dp(48)));
-                }
-            }
-            TextView action=NoteDialogs.label(getContext(),shown?"隐藏":"添加",14,AppColors.ACCENT_DARK);
-            action.setContentDescription(action.getText()+names.get(id));action.setGravity(Gravity.CENTER);
-            action.setOnClickListener(v->{if(shown)draft.remove(id);else draft.add(id);fill(rows,draft);});
-            row.addView(action,new LayoutParams(dp(56),dp(48)));
+    String label(String id){
+        switch(id){
+            case "image":return "手机相册，从相册插入图片";
+            case "browseFiles":return "从文件插入图片";
+            case "paste":return "粘贴选区";
+            case "lassoActions":return "选区操作";
+            case "eraserActions":return "整笔擦";
+            case "writing":return "书写手感与试写";
+            case "eraseFilter":return "橡皮筛选与自动切笔";
+            default:return names.get(id);
+        }
+    }
+    String shortLabel(String id){
+        if(id.startsWith("quick"))return buttons.get(id).caption();
+        if("header".equals(id))return "标题栏";
+        if("image".equals(id))return "相册";
+        return label(id);
+    }
+    NotePenPresets.Preset quick(String id){return quickPens.get(id);}
+    NotePenPresets.Preset currentPen(){
+        NotePenPresets.Preset pen=current==null?null:current.read();
+        return NotePenPresets.valid(pen)?pen:null;
+    }
+    void applyPen(NotePenPresets.Preset p){if(penUser!=null)penUser.use(p);}
+    void runAction(String id) {
+        if(!isAttachedToWindow()||!ready(id))return;
+        switch(id){
+            case "writing":options=InkOptions.writing((android.app.Activity)getContext());break;
+            case "eraseFilter":options=InkOptions.eraser((android.app.Activity)getContext(),palette.colors());break;
+            case "browseFiles":browseFiles.run();break;
+            case "paste":paste.run();break;
+            default:buttons.get(id).performClick();
         }
     }
     @Override protected void onDetachedFromWindow(){

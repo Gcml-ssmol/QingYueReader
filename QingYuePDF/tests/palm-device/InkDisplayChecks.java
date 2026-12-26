@@ -91,7 +91,6 @@ final class InkDisplayChecks {
                 doc=NoteDocument.create("blank","A4");
                 // A non-terminal page has no timed "swipe to add" overlay to obscure ink pixels.
                 doc.addPage();doc.selectPage(0);
-                for(int i=0;i<328;i++)NoteBenchmark.ink(doc,i);
                 canvas=NoteCanvasView.scratchpad(host,doc,new NoteBenchmark.Host());
                 canvas.setHorizontalPages(true);canvas.setMotionEnabled(false);
                 dialog=new Dialog(host);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -100,6 +99,18 @@ final class InkDisplayChecks {
                 return null;
             });
             SystemClock.sleep(420);
+            ui(()->{
+                canvas.fit();canvas.setTool("pen",0xffee2666,14,true);InkOptions.bind(canvas);
+                NibCheck.run(canvas,(condition,name)->{
+                    if(!condition)throw new AssertionError(name);
+                    System.out.println("PASS "+name);
+                },
+                        canvas.getWidth()*.53f,canvas.getHeight()*.46f);
+                if(!doc.items().isEmpty())throw new AssertionError("Nib fixture must leave a blank page");
+                // Run erasure on a blank page before filling this same viewport with the benchmark strokes.
+                for(int i=0;i<328;i++)NoteBenchmark.ink(doc,i);
+                return null;
+            });
             int[] original=check("pressure ink",()->canvas.fit());
             int[] added=check("appended line",()->doc.add(new NoteDocument.Item(doc.newId(),NoteDocument.STROKE,
                     0xffda3026,6,new double[]{100,149,492,171},"")));
@@ -115,6 +126,25 @@ final class InkDisplayChecks {
             int[] cleared=check("clear",()->doc.clearPage());
             if(Arrays.equals(marker,night)||Arrays.equals(night,zoom)||Arrays.equals(zoom,cleared))
                 throw new AssertionError("cache hid a viewport or content change");
+            ui(()->{
+                canvas.dispose();
+                doc=NoteDocument.create("blank","infinite");
+                canvas=NoteCanvasView.scratchpad(host,doc,new NoteBenchmark.Host());
+                dialog.setContentView(canvas);
+                canvas.setMotionEnabled(false);
+                InkOptions.bind(canvas);
+                return null;
+            });
+            probe.waitForIdleSync();
+            ui(()->{
+                if(canvas.getWidth()==0)throw new AssertionError("Infinite canvas not laid out");
+                canvas.setTool("pen",0xff4422bb,10,true);
+                NibCheck.run(canvas,(ok,name)->{
+                    if(!ok)throw new AssertionError("Infinite "+name);
+                    System.out.println("PASS infinite "+name);
+                },canvas.getWidth()*.48f,canvas.getHeight()*.45f);
+                return null;
+            });
         }finally{
             ui(()->{if(canvas!=null)canvas.dispose();if(dialog!=null)dialog.dismiss();return null;});
         }

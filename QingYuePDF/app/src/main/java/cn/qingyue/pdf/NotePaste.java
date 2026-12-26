@@ -29,13 +29,13 @@ final class NotePaste {
                 main.post(()->{
                     canvas.pastePending=false;
                     boolean active=canvas.isShown()&&canvas.isAttachedToWindow()&&page.equals(canvas.pasteTarget());
-                    if(active&&canvas.pasteItems(ready))pasted.run();
+                    if(active&&canvas.pasteItems(ready,clip.imageFolder!=null))pasted.run();
                     else {
                         NoteImageImport.runIO(files::rollback);
                         if(!active)toast(app,"页面已切换，未粘贴。请在目标页重新粘贴");
                     }
                 });
-            }catch(IOException|RuntimeException error){
+            }catch(IOException|RuntimeException|OutOfMemoryError error){
                 main.post(()->{
                     canvas.pastePending=false;
                     String detail=error.getMessage();
@@ -47,7 +47,7 @@ final class NotePaste {
 
     static void copy(NoteCanvasView canvas,boolean cut){
         boolean success=cut?canvas.cutSelection():canvas.copySelection();
-        if(success)toast(canvas.getContext(),(cut?"已剪切":"已复制")+"，可在其他笔记粘贴");
+        if(success)toast(canvas.getContext(),(cut?"已剪切":"已复制")+"，可在笔记或 PDF 中粘贴");
     }
     private static void toast(Context context,String message){
         Toast.makeText(context,message,Toast.LENGTH_SHORT).show();

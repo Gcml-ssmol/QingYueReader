@@ -100,6 +100,8 @@ $testCases = @(
     [pscustomobject]@{ Name = 'PalmGuardTest'; Class = 'cn.qingyue.pdf.PalmGuardTest' },
     [pscustomobject]@{ Name = 'HorizontalPagingTest'; Class = 'cn.qingyue.pdf.HorizontalPagingTest' },
     [pscustomobject]@{ Name = 'SearchTextTest'; Class = 'cn.qingyue.pdf.SearchTextTest' },
+    [pscustomobject]@{ Name = 'ToolbarDraftTest'; Class = 'cn.qingyue.pdf.ToolbarDraftTest' },
+    [pscustomobject]@{ Name = 'PdfObjectSelectionTest'; Class = 'cn.qingyue.pdf.PdfObjectSelectionTest' },
     [pscustomobject]@{ Name = 'StudyLayoutTest'; Class = 'cn.qingyue.pdf.StudyLayoutTest' },
     [pscustomobject]@{ Name = 'NoteDocumentTest'; Class = 'cn.qingyue.pdf.NoteDocumentTest' }
 )
@@ -117,6 +119,13 @@ $productionFiles = @(
     'HorizontalPaging.java',
     'SearchText.java',
     'ToolbarOrder.java',
+    'ToolbarDraft.java',
+    'NotePenPresets.java',
+    'ReaderDocument.java',
+    'NoteEditorOps.java',
+    'PdfObjectSelection.java',
+    'PdfOverlayHistory.java',
+    'PdfClipboard.java',
     'StudyLayout.java',
     'NoteDocument.java'
 ) | ForEach-Object { Join-Path $sourceRoot $_ }

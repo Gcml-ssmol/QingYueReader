@@ -57,25 +57,30 @@ public final class PdfPageInsertion {
     }
 
     public static Result insertBlankPage(Context context,String documentId,int index,int expectedPageCount)throws IOException {
-        if(documentId==null||!documentId.matches("[0-9a-fA-F-]{36}")||index<0||index>expectedPageCount)throw new IOException("插页位置无效");
+        return edit(context,documentId,PdfPagePlan.insert(expectedPageCount,index));
+    }
+
+    static Result edit(Context context,String documentId,PdfPagePlan pages)throws IOException {
+        if(documentId==null||!documentId.matches("[0-9a-fA-F-]{36}")||pages==null)throw new IOException("页面调整参数无效");
+        if(!pages.changed())return new Result(documentId,pages.focus,pages.after());
         Context app=context.getApplicationContext();awaitRecovery(app);
         try(DocumentEditLease.Reservation reservation=DocumentEditLease.reserve(app,documentId)){
             synchronized(BackupManager.TRANSACTION_LOCK){
                 // Cleanup after a previously committed edit may have been interrupted.
                 locked(()->{recoverLocked(app);return null;});
-                final Plan plan=locked(()->snapshot(app,documentId,index,expectedPageCount,reservation));
+                final Plan plan=locked(()->snapshot(app,documentId,pages,reservation));
                 boolean settled=false;
                 try {
                     PDFBoxResourceLoader.init(app);
-                    PdfBlankPageEditor.insert(plan.oldFile(documentId+".pdf"),plan.newFile(documentId+".pdf"),app.getCacheDir(),index,expectedPageCount);
+                    PdfBlankPageEditor.rewrite(plan.oldFile(documentId+".pdf"),plan.newFile(documentId+".pdf"),app.getCacheDir(),pages);
                     String newHash=hash(plan.newFile(documentId+".pdf"));
                     // Keep imported identity hash and attachment; actual-PDF hashes bind OCR to this revision.
-                    migrateOcr(plan,documentId,index,expectedPageCount,plan.pdfHash,newHash);
-                    for(LibraryItem item:plan.nextItems)if(item.id.equals(documentId)){item.pages=expectedPageCount+1;item.page=item.page>=index?item.page+1:item.page;item.size=plan.newFile(documentId+".pdf").length();item.modified=System.currentTimeMillis();}
+                    migrateOcr(plan,documentId,pages,plan.pdfHash,newHash);
+                    for(LibraryItem item:plan.nextItems)if(item.id.equals(documentId)){item.pages=pages.after();item.page=pages.blank<0?pages.focus:pages.linkedPage(item.page);item.size=plan.newFile(documentId+".pdf").length();item.modified=Math.max(item.modified+1,System.currentTimeMillis());}
                     plan.newRevision=new LibraryStore.State(plan.nextItems,plan.folders,new ArrayList<>(),true,false,"").revision;
                     plan.finishEntries();fault("prepared");
                     locked(()->{commit(app,plan);return null;});settled=true;
-                    return new Result(documentId,index,expectedPageCount+1);
+                    return new Result(documentId,pages.focus,pages.after());
                 }catch(IOException|RuntimeException failure){
                     try{locked(()->{recoverLocked(app);return null;});settled=true;}catch(IOException recovery){failure.addSuppressed(recovery);block("插页恢复未完成，原件已保留，请重启后重试",null);}
                     throw failure;
@@ -106,30 +111,48 @@ public final class PdfPageInsertion {
         void keep(String source,String target)throws IOException{capture(source);capture(target);copy(oldFile(source),newFile(target));}
         void finishEntries()throws IOException{for(Map.Entry<String,String> e:original.entrySet()){File next=newFile(e.getKey());entries.add(new Entry(e.getKey(),e.getValue(),next.isFile()?hash(next):""));}}
     }
-    private static Plan snapshot(Context c,String id,int index,int count,DocumentEditLease.Reservation lease)throws IOException {
-        LibraryStore.State state=LibraryStore.load(c);if(!state.allowSave||!state.damaged.isEmpty())throw new IOException("资料库索引需要修复，已取消插页");
+    private static Plan snapshot(Context c,String id,PdfPagePlan pages,DocumentEditLease.Reservation lease)throws IOException {
+        int count=pages.before();
+        LibraryStore.State state=LibraryStore.load(c);if(!state.allowSave||!state.damaged.isEmpty())throw new IOException("资料库索引需要修复，已取消页面调整");
         LibraryItem target=null;for(LibraryItem item:state.items)if(id.equals(item.id))target=item;
-        if(target==null||target.isTrashed()||target.isNote()||target.pages!=count||TrashManager.isDeletionStaged(id))throw new IOException("文档已变化，请重新打开后插页");
+        if(target==null||target.isTrashed()||target.isNote()||target.pages!=count||TrashManager.isDeletionStaged(id))throw new IOException("文档已变化，请重新打开后调整页面");
         File files=c.getFilesDir();ReaderStore.flushPending(files,id);InkStore.flushDocument(files,id);
         Plan plan=new Plan(c);plan.oldRevision=state.revision;plan.nextItems=new ArrayList<>();plan.folders=new ArrayList<>(state.folders);
         try{
             for(LibraryItem item:state.items)plan.nextItems.add(item.copy());
             plan.capture(id+".pdf");plan.pdfHash=plan.original.get(id+".pdf");if(plan.pdfHash.isEmpty())throw new IOException("PDF 原件不存在");
             // Parse before capturing so AtomicFile recovery is included in the before-image.
-            ReaderDocument reader=ReaderStore.load(files,id).insertingPage(index,count);
+            ReaderDocument prior=ReaderStore.load(files,id);
+            LinkedHashMap<String,String> copied=new LinkedHashMap<>();
+            ReaderDocument reader=pages.blank>=0?prior.insertingPage(pages.blank,count):prior.rearranged(pages.original,pages.duplicate,copied);
+            String images="library/attachments/"+id+"/pdf-images/";
+            for(Map.Entry<String,String> entry:copied.entrySet()){
+                String original=images+entry.getKey(),duplicate=images+entry.getValue();
+                if(!safe(files,original).isFile()||safe(files,duplicate).exists())throw new IOException("插图缺失或名称冲突，已取消复制");
+                plan.keep(original,original);
+                plan.keep(original,duplicate);
+            }
+            for(ReaderDocument.Photo photo:prior.photos())if(pages.destination(photo.page)<0)plan.capture(images+photo.file);
             for(String suffix:Arrays.asList(".reader",".reader.bak",".reader.new"))plan.capture(id+suffix);
             write(plan.newFile(id+".reader"),reader::write);
             Pattern ink=Pattern.compile(Pattern.quote(id)+"-([0-9]+)(\\.ink(?:\\.clear)?(?:\\.bak|\\.new)?)");
             File[] fileList=files.listFiles();if(fileList==null)throw new IOException("无法读取批注目录");
-            for(File file:fileList){Matcher match=ink.matcher(file.getName());if(match.matches()){int page=page(match.group(1),count);plan.keep(file.getName(),id+"-"+(page>=index?page+1:page)+match.group(2));}}
+            for(File file:fileList){
+                Matcher match=ink.matcher(file.getName());
+                if(!match.matches())continue;
+                int page=page(match.group(1),count),to=pages.destination(page),copy=pages.duplicate[page];
+                plan.capture(file.getName());
+                if(to>=0)plan.keep(file.getName(),id+"-"+to+match.group(2));
+                if(copy>=0)plan.keep(file.getName(),id+"-"+copy+match.group(2));
+            }
             File ocr=OcrSidecar.directory(c,id);File[] ocrFiles=ocr.listFiles();
             if(ocr.exists()&&ocrFiles==null)throw new IOException("无法读取 OCR 目录");
-            if(ocrFiles!=null)for(File f:ocrFiles){if(!f.getName().matches("page-[0-9]+\\.txt(?:\\.bak|\\.new)?"))throw new IOException("OCR 目录含未知文件，已取消插页");plan.capture("recognition/"+id+"/"+f.getName());}
+            if(ocrFiles!=null)for(File f:ocrFiles){if(!f.getName().matches("page-[0-9]+\\.txt(?:\\.bak|\\.new)?"))throw new IOException("OCR 目录含未知文件，已取消页面调整");plan.capture("recognition/"+id+"/"+f.getName());}
             ArrayList<String> affected=new ArrayList<>();Map<String,NoteDocument> migrated=new LinkedHashMap<>();
             for(LibraryItem item:state.items)if(item.isNote()){
                 NoteDocument note=NoteStore.load(c,item.id);NoteStore.flushPending(c,item.id);
                 String path="notes/"+item.id+"/document.qnote";plan.noteChecks.put(path,hash(safe(files,path)));
-                if(shiftSources(note,id,index,count)){affected.add(item.id);migrated.put(item.id,note);}
+                if(shiftSources(note,id,pages)){affected.add(item.id);migrated.put(item.id,note);}
             }
             lease.add(affected);
             for(Map.Entry<String,NoteDocument> entry:migrated.entrySet()){
@@ -139,19 +162,25 @@ public final class PdfPageInsertion {
             return plan;
         }catch(IOException|RuntimeException failure){discardPrepared(plan.directory);throw failure;}
     }
-    private static boolean shiftSources(NoteDocument note,String id,int index,int count)throws IOException {
+    private static boolean shiftSources(NoteDocument note,String id,PdfPagePlan pages)throws IOException {
         boolean changed=false;int selected=note.currentPage();
         try{for(int p=0;p<note.pageCount();p++){
             note.selectPage(p);for(NoteDocument.Item item:new ArrayList<>(note.items()))if(item.type==NoteDocument.TEXT&&!item.image.isEmpty()){
-                ReaderSourceLink link;try{link=ReaderSourceLink.parse(item.image);}catch(IllegalArgumentException invalid){throw new IOException("笔记来源链接损坏，已取消插页",invalid);}
+                ReaderSourceLink link;try{link=ReaderSourceLink.parse(item.image);}catch(IllegalArgumentException invalid){throw new IOException("笔记来源链接损坏，已取消页面调整",invalid);}
                 if(id.equals(link.documentId)){
-                    if(link.page>=count)throw new IOException("笔记来源页码超出原文档，已取消插页");
-                    if(link.page>=index){ReaderSourceLink next=new ReaderSourceLink(link.documentId,link.documentName,link.page+1,link.x,link.y,link.quote);note.replace(new NoteDocument.Item(item.id,item.type,item.color,item.width,item.points,next.toUri(),item.text));changed=true;}
+                    int next=pages.destination(link.page);
+                    if(next!=link.page){
+                        // Source text stays in the note even if the quoted PDF page is deleted.
+                        String uri=next<0?"":new ReaderSourceLink(link.documentId,link.documentName,next,link.x,link.y,link.quote).toUri();
+                        note.replace(new NoteDocument.Item(item.id,item.type,item.color,item.width,item.points,uri,item.text));
+                        changed=true;
+                    }
                 }
             }
         }}finally{note.selectPage(selected);}return changed;
     }
-    private static void migrateOcr(Plan plan,String id,int index,int count,String oldHash,String newHash)throws IOException {
+    private static void migrateOcr(Plan plan,String id,PdfPagePlan pages,String oldHash,String newHash)throws IOException {
+        int count=pages.before();
         // Preserve legacy-v1 identity semantics; verified v2 remains verified only for the new actual PDF.
         for(String path:new ArrayList<>(plan.original.keySet()))if(path.startsWith("recognition/"+id+"/")&&!plan.original.get(path).isEmpty()){
             String name=path.substring(path.lastIndexOf('/')+1);Matcher m=Pattern.compile("page-([0-9]+)(\\.txt(?:\\.bak|\\.new)?)").matcher(name);if(!m.matches())throw new IOException("OCR 文件名无效");int p=page(m.group(1),count);
@@ -162,17 +191,22 @@ public final class PdfPageInsertion {
             }else if(lines.length>=3&&lines[0].equals("QY-OCR-1")){
                 if(lines[1].equalsIgnoreCase(oldHash))content="QY-OCR-1\n"+newHash+"\n"+content.substring(content.indexOf('\n',content.indexOf('\n')+1)+1);
                 else if(!lines[1].matches("[0-9a-fA-F]{64}"))throw new IOException("OCR 来源标记损坏");
-            }else throw new IOException("OCR 资料格式无法识别，已取消插页");
-            String destination="recognition/"+id+"/page-"+(p>=index?p+1:p)+m.group(2);plan.capture(destination);final byte[] bytes=content.getBytes(StandardCharsets.UTF_8);write(plan.newFile(destination),out->out.write(bytes));
+            }else throw new IOException("OCR 资料格式无法识别，已取消页面调整");
+            final byte[] bytes=content.getBytes(StandardCharsets.UTF_8);
+            for(int target:new int[]{pages.destination(p),pages.duplicate[p]})if(target>=0){
+                String destination="recognition/"+id+"/page-"+target+m.group(2);
+                plan.capture(destination);
+                write(plan.newFile(destination),out->out.write(bytes));
+            }
         }
     }
-    private static int page(String value,int count)throws IOException{try{int page=Integer.parseInt(value);if(page>=0&&page<count)return page;}catch(NumberFormatException ignored){}throw new IOException("侧车页码超出原文档，已取消插页");}
+    private static int page(String value,int count)throws IOException{try{int page=Integer.parseInt(value);if(page>=0&&page<count)return page;}catch(NumberFormatException ignored){}throw new IOException("侧车页码超出原文档，已取消页面调整");}
 
     private static void commit(Context c,Plan plan)throws IOException {
-        if(!plan.oldRevision.equals(LibraryStore.load(c).revision))throw new IOException("资料库已更新，请重新插页");
+        if(!plan.oldRevision.equals(LibraryStore.load(c).revision))throw new IOException("资料库已更新，请重新调整页面");
         for(LibraryItem item:plan.nextItems)if(item.isNote())NoteStore.flushPending(c,item.id);
-        for(Map.Entry<String,String> note:plan.noteChecks.entrySet())if(!note.getValue().equals(hash(safe(c.getFilesDir(),note.getKey()))))throw new IOException("笔记正在更新，请保存后重新插页");
-        for(Entry entry:plan.entries)if(!entry.oldHash.equals(optionalHash(safe(c.getFilesDir(),entry.path))))throw new IOException("文档资料已更新，请重新插页");
+        for(Map.Entry<String,String> note:plan.noteChecks.entrySet())if(!note.getValue().equals(hash(safe(c.getFilesDir(),note.getKey()))))throw new IOException("笔记正在更新，请保存后再调整页面");
+        for(Entry entry:plan.entries)if(!entry.oldHash.equals(optionalHash(safe(c.getFilesDir(),entry.path))))throw new IOException("文档资料已更新，请重新调整页面");
         writeJournal(plan);fault("journal");
         for(Entry entry:plan.entries){install(c,plan.directory,entry,true);fault("installed:"+entry.path);}
         verifyInstalled(c,plan.entries,true);fault("files-installed");
@@ -251,6 +285,8 @@ public final class PdfPageInsertion {
         if(!temp.renameTo(target))throw new IOException("无法提交插页文件："+entry.path);
     }
     private static void validPath(String path)throws IOException {
+        if(path!=null&&path.matches("library/attachments/[0-9a-fA-F-]{36}/pdf-images/[^/]+")&&
+                ReaderDocument.Photo.validName(path.substring(path.lastIndexOf('/')+1)))return;
         if(path==null||!(path.matches("[0-9a-fA-F-]{36}\\.pdf")||path.matches("[0-9a-fA-F-]{36}\\.reader(?:\\.bak|\\.new)?")||path.matches("[0-9a-fA-F-]{36}-[0-9]+\\.ink(?:\\.clear)?(?:\\.bak|\\.new)?")||path.matches("notes/[A-Za-z0-9_-]{1,80}/document\\.qnote(?:\\.bak|\\.new)?")||path.matches("recognition/[0-9a-fA-F-]{36}/page-[0-9]+\\.txt(?:\\.bak|\\.new)?")))throw new IOException("插页日志包含无效路径");
     }
     private static File safe(File root,String path)throws IOException {validPath(path);File file=new File(root,path);if(!file.getCanonicalPath().startsWith(root.getCanonicalPath()+File.separator))throw new IOException("插页文件超出资料目录");return file;}

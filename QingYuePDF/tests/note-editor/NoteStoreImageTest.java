@@ -30,8 +30,27 @@ public final class NoteStoreImageTest {
         check(!filename.equals(source.image)&&filename.equals(paste.get(1).image),"the destination owns just one new copy of repeated image data");
         File second=new File(NoteStore.imagesDirectory(context,"second"),filename);
         check(java.util.Arrays.equals(Files.readAllBytes(second.toPath()),Files.readAllBytes(image.toPath())),"copied image bytes identical");
+        File pdfDir=new File(context.getFilesDir(),"pdf-images");
+        NoteClipboardFiles toPdf=new NoteClipboardFiles();
+        java.util.List<NoteDocument.Item> objects=toPdf.preparePdf(context,context.getFilesDir(),NoteClipboard.get(),pdfDir);
+        check(!objects.get(0).image.equals(objects.get(1).image),"PDF placements require distinct file IDs even for repeated images");
+        for(NoteDocument.Item o:objects)check(java.util.Arrays.equals(Files.readAllBytes(new File(pdfDir,o.image).toPath()),
+                Files.readAllBytes(image.toPath())),"each PDF placement owns a complete image");
+        File cache=new File(context.getFilesDir(),"temporary-clipboard");
+        NoteClipboardFiles snapshot=new NoteClipboardFiles();
+        java.util.List<NoteDocument.Item> safe=snapshot.preparePdf(context,context.getFilesDir(),
+                NoteClipboard.pdf("pdf",objects,pdfDir,null),cache);
+        toPdf.rollback();
+        check(pdfDir.list().length==0,"closing the source can prune cut images");
+        NoteClipboard.publish(NoteClipboard.pdf("pdf",safe,cache,snapshot::rollback));
+        NoteClipboardFiles fromPdf=new NoteClipboardFiles();
+        java.util.List<NoteDocument.Item> returned=fromPdf.prepare(context,context.getFilesDir(),NoteClipboard.get(),"second");
+        check(returned.size()==2&&NoteStore.imageExists(context,"second",returned.get(1).image),
+                "paste still works after the PDF reader has closed");
+        fromPdf.rollback();
         NoteDocument.Item missing=new NoteDocument.Item(819,NoteDocument.IMAGE,-1,1,new double[]{0,0,32,32},"missing.png");
         NoteClipboard.copy("first",java.util.Arrays.asList(source,missing),new java.util.HashSet<>(java.util.Arrays.asList(source.id,missing.id)));
+        check(cache.list().length==0,"replacing the clipboard releases only its temporary files");
         try{
             new NoteClipboardFiles().prepare(context,context.getFilesDir(),NoteClipboard.get(),"second");
             throw new AssertionError("a failed image cannot be silently skipped");

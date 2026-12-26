@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.MotionPredictor;
 import android.view.WindowManager;
+import android.view.View;
 
 /**
  * Predicted points ahead of the pen tip for the stroke being written. They are display-only:
@@ -24,7 +25,16 @@ final class InkPrediction {
     private Object system; // android.view.MotionPredictor, created lazily on API 34+
     private boolean systemTried, systemActive, tracking;
 
-    InkPrediction(Context context) {
+    private static final long PREVIEW_MS=36;
+    private final View view;
+    private final Runnable onExpired;
+    private final Runnable expiry=this::expire;
+    private boolean scheduled;
+
+    InkPrediction(View view,Runnable onExpired) {
+        this.view=view;
+        this.onExpired=onExpired;
+        Context context=view.getContext();
         app = context.getApplicationContext();
         maxDistance = 18 * context.getResources().getDisplayMetrics().density;
         float refresh = 60;
@@ -68,6 +78,21 @@ final class InkPrediction {
 
     /** Writes up to MAX_POINTS screen-space x,y pairs and returns how many points were written. */
     int predict(float[] out) {
+        int count=next(out);
+        if(count>0&&!scheduled)scheduled=view.postDelayed(expiry,PREVIEW_MS);
+        return count;
+    }
+
+    // With a still pen no subsequent move may arrive to remove the extrapolated tail.
+    private void expire(){
+        scheduled=false;
+        if(!tracking)return;
+        long age=Math.max(0,SystemClock.uptimeMillis()-lastRealTime);
+        if(age<PREVIEW_MS)scheduled=view.postDelayed(expiry,PREVIEW_MS-age);
+        else onExpired.run();
+    }
+
+    private int next(float[] out) {
         if (!tracking || SystemClock.uptimeMillis()-lastRealTime>24) return 0;
         if (systemActive) {
             try {
@@ -82,7 +107,13 @@ final class InkPrediction {
         return 1;
     }
 
-    void reset() { tracking = false; systemActive = false; fallback.reset(); }
+    void reset() {
+        if(scheduled)view.removeCallbacks(expiry);
+        scheduled=false;
+        tracking=false;
+        systemActive=false;
+        fallback.reset();
+    }
 
     /** Isolated so that devices below Android 14 never resolve MotionPredictor. */
     private static final class Api34 {

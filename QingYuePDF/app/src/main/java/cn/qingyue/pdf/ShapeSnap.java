@@ -6,6 +6,7 @@ package cn.qingyue.pdf;
  * Pure Java: JVM-testable.
  */
 final class ShapeSnap {
+    static final int HOLD_MS=600,MAX_SAMPLES=8192;
     static final int NONE = 0, LINE = 1, ELLIPSE = 2;
     static final class Result {
         final int type;
@@ -17,7 +18,7 @@ final class ShapeSnap {
 
     /** @param p x,y pairs. @param unit length of one screen pixel in the units of {@code p}. */
     static Result recognise(double[] p, int count, double unit) {
-        if (p == null || count < 8 || !(unit > 0)) return null;
+        if (p == null || count < 8 || count > MAX_SAMPLES || count > p.length/2 || !(unit > 0)) return null;
         double length = 0, l = p[0], t = p[1], r = l, b = t;
         for (int i = 1; i < count; i++) {
             length += Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);

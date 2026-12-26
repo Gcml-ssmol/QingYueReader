@@ -27,7 +27,7 @@ public final class PdfPhotoChecks {
         ReaderDocument doc=new ReaderDocument();
         view.setReaderDocument(doc);
         int[] saves={0};
-        view.photoWriter(next->{doc.replacePhotos(next);saves[0]++;return true;});
+        view.overlayWriter((next,boxes)->{doc.replacePhotos(next);doc.replaceTextBoxes(boxes);saves[0]++;return true;});
         int page=view.page();
         float x=view.getWidth()*.5f,y=view.getHeight()*.5f;
         float w=HorizontalPaging.fitWidth(view.getWidth(),view.getHeight(),view.pageHeight(page),view.getResources().getDisplayMetrics().density*10);
@@ -65,5 +65,100 @@ public final class PdfPhotoChecks {
         check.require(view.hasPhotoSelection(),"An existing PDF image can be selected by a normal tap");
         view.endPhotoSelection();
         check.require(!view.hasPhotoSelection(),"Done returns to ordinary PDF navigation");
+        // A quick finger DOWN/UP with no MOVE must work as well as the long press above.
+        input.send(MotionEvent.ACTION_DOWN,FINGER,x,y,100,false);
+        input.send(MotionEvent.ACTION_UP,FINGER,x,y,0,false);
+        check.require(view.hasPhotoSelection(),"Zero-duration normal-sized finger tap selects photo");
+        check.require(view.groupSelectedPhoto(),"Directly selected image opens the shared selection menu");
+        view.setTool(PdfReaderView.TOOL_LASSO,0xff222222,.006f,28,true);
+        check.require(view.selectedObjects()!=null&&view.selectedObjects().photos.get(0)&&!view.hasPhotoSelection(),
+                "Image becomes a one-object lasso selection without drawing another loop");
+        view.setTool(PdfReaderView.TOOL_BROWSE,0xff222222,.006f,28,true);
+        view.allowObjectEditing(false);
+        drag(FINGER,x,y,0,0,false,false);
+        check.require(!view.hasPhotoSelection(),"Read-only taps cannot edit a photo");
+        view.allowObjectEditing(true);
+        // Text, ink and images share a single chronological undo order on each page.
+        ReaderDocument.TextBox text=new ReaderDocument.TextBox("sample",page,"abc",0xff113355,
+                .45f,view.pageHeight(page)/2,.025f,1);
+        check.require(view.changeTextBox(null,text)&&doc.textBoxes().size()==1,"Text inserted through overlay writer");
+        view.undo();check.require(doc.textBoxes().isEmpty()&&doc.photos().size()==1,"Text undone before earlier photo or ink");
+        view.redo();check.require(doc.textBoxes().size()==1,"Text redo");
+        android.content.SharedPreferences prefs=view.getContext().getSharedPreferences("note_tools",0);
+        boolean free=prefs.getBoolean("lassoFreeform",true);
+        int mask=prefs.getInt("lassoFilter",15);
+        try{
+            prefs.edit().putBoolean("lassoFreeform",false).putInt("lassoFilter",15).apply();
+            view.setTool(PdfReaderView.TOOL_LASSO,0xff222222,.006f,28,true);
+            float cx=view.getWidth()*.5f,cy=view.getHeight()*.5f;
+            drag(PEN,cx-w*.36f,cy-w*.28f,w*.72f,w*.56f,false,false);
+            PdfObjectSelection mixed=view.selectedObjects();
+            check.require(mixed!=null&&mixed.count()>=3&&mixed.photos.get(0)&&mixed.boxes.get(0)
+                    &&!mixed.ink.isEmpty(),"Rectangle lasso includes images, text and ink");
+            java.util.List<InkPage.Stroke> initialInk=view.visibleInk();
+            drag(PEN,cx,cy,-w*.03f,w*.03f,false,false);
+            check.require(view.hasInkSelection()&&doc.textBoxes().get(0).y>text.y&&
+                    doc.photos().get(0).bounds.top>last.top&&view.visibleInk()!=initialInk,"Drag all three layers");
+            view.undo();
+            check.require(view.visibleInk()==initialInk&&doc.textBoxes().get(0)==text&&doc.photos().get(0).bounds==last,
+                    "Compound undo restores all layers in one step");
+            view.redo();
+            check.require(view.visibleInk()!=initialInk&&doc.textBoxes().get(0)!=text,"Compound redo");
+            view.undo();
+            prefs.edit().putBoolean("lassoFreeform",true).putInt("lassoFilter",NoteEditorOps.IMAGE).apply();
+            input.send(MotionEvent.ACTION_DOWN,PEN,cx-w*.25f,cy-w*.2f,60,false);
+            input.send(MotionEvent.ACTION_MOVE,PEN,cx+w*.25f,cy-w*.2f,25,false);
+            input.send(MotionEvent.ACTION_MOVE,PEN,cx+w*.25f,cy+w*.2f,25,false);
+            input.send(MotionEvent.ACTION_UP,PEN,cx-w*.25f,cy+w*.2f,25,false);
+            check.require(view.selectedObjects()!=null&&view.selectedObjects().photos.get(0)&&
+                    view.selectedObjects().count()==1,"Free lasso honors picture-only filter");
+            view.clearInkSelection();
+            view.setTool(PdfReaderView.TOOL_PEN,0xffee2666,.022f,28,true);
+            InkOptions.bind(view);
+            NibCheck.run(view,check,cx-w*.19f,cy-w*.48f);
+        }finally{prefs.edit().putBoolean("lassoFreeform",free).putInt("lassoFilter",mask).apply();}
+    }
+
+    private int prior;
+    private float centerX,centerY,span;
+    public void beginHold(int scenario){
+        view.tuneInk(0,0,false,true,scenario!=1,false,null);
+        view.setTool(PdfReaderView.TOOL_PEN,0xff4422cc,.008f,28,true);
+        prior=view.visibleInk().size();
+        centerX=view.getWidth()*.5f;centerY=view.getHeight()*.5f;
+        float w=HorizontalPaging.fitWidth(view.getWidth(),view.getHeight(),view.pageHeight(view.page()),
+                view.getResources().getDisplayMetrics().density*10);
+        span=w*.21f;
+        int segments=scenario==2?48:16;
+        for(int i=0;i<=segments;i++){
+            double t=i/(double)segments;
+            float dx=scenario==2?(float)Math.cos(2*Math.PI*t):(float)(2*t-1);
+            float dy=scenario==2?(float)Math.sin(2*Math.PI*t):0;
+            input.send(i==0?MotionEvent.ACTION_DOWN:MotionEvent.ACTION_MOVE,PEN,
+                    centerX+span*dx,centerY+span*dy,i==0?180:8,false);
+        }
+        if(scenario==4)view.tuneInk(0,0,false,false,false,false,null);
+    }
+    public void endHold(int scenario){
+        check.require(view.visibleInk().size()==prior,"PDF hold remains a preview "+scenario);
+        if(scenario==3){
+            input.send(MotionEvent.ACTION_CANCEL,PEN,centerX+span,centerY,730,false);
+            check.require(view.visibleInk().size()==prior,"Canceled corrected stroke is discarded");
+            return;
+        }
+        input.send(MotionEvent.ACTION_UP,PEN,centerX+span,centerY+(scenario==0?span*.3f:0),730,false);
+        check.require(view.visibleInk().size()==prior+1,"One item after hold "+scenario);
+        InkPage.Stroke item=view.visibleInk().get(prior);
+        if(scenario==0){
+            check.require(item.kind==InkPage.KIND_LINE&&item.points.length==4&&item.points[3]>item.points[1],
+                    "Hold corrects PDF line and lift adjusts endpoint");
+        }else if(scenario==2){
+            check.require(item.kind==InkPage.KIND_ELLIPSE,"Hold corrects PDF ellipse");
+        }else{
+            check.require(item.kind==InkPage.KIND_FREEHAND&&item.points.length==34&&item.pressures.length==17,
+                    "Disabled correction preserves exactly the real samples "+scenario);
+        }
+        view.undo();
+        check.require(view.visibleInk().size()==prior,"One undo after hold "+scenario);
     }
 }

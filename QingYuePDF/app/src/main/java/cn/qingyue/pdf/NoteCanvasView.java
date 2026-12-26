@@ -117,7 +117,6 @@ public final class NoteCanvasView extends View {
     private double pressureSum,tiltSum,inkX,inkY;
     private int inkSamples;
     // Draw, then hold still: a straight line or an ellipse replaces the wobbly stroke.
-    private static final int SNAP_HOLD_MS=600;
     private final Runnable snapCheck=this::trySnap;
     private float holdX,holdY,hoverX,hoverY;
     private int snapType;
@@ -148,7 +147,7 @@ public final class NoteCanvasView extends View {
         // need recomposition on every pen sample, even when the page beneath is stable.
         this.temporary=temporary;
         images=new NoteImageCache(this,noteId);
-        this.document=document;this.noteId=noteId;this.host=host;pageLayout=document.infinite()?null:new NotePageLayout(document.width,document.height,24);twoFinger=new TwoFingerTap(dp(7));palmEvents=new PalmEvents(getResources().getDisplayMetrics());pinch=new TouchNavigation.Pinch(getResources().getDisplayMetrics().density);prediction=new InkPrediction(context);scroller=new OverScroller(context);setFocusable(true);setContentDescription("笔记画布，单指拖动画布，双指缩放；选择图片后可拖动与缩放");}
+        this.document=document;this.noteId=noteId;this.host=host;pageLayout=document.infinite()?null:new NotePageLayout(document.width,document.height,24);twoFinger=new TwoFingerTap(dp(7));palmEvents=new PalmEvents(getResources().getDisplayMetrics());pinch=new TouchNavigation.Pinch(getResources().getDisplayMetrics().density);prediction=new InkPrediction(this,()->{if(predictedCount>0){predictedCount=0;invalidate();}});scroller=new OverScroller(context);setFocusable(true);setContentDescription("笔记画布，单指拖动画布，双指缩放；选择图片后可拖动与缩放");}
     public void setNightPageDisplay(boolean enabled){if(nightPageDisplay!=enabled){nightPageDisplay=enabled;invalidate();}}
     public boolean isNightPageDisplayEnabled(){return nightPageDisplay;}
     public void setTool(String tool,int color,float widthPt,boolean stylusOnly){
@@ -175,7 +174,8 @@ public final class NoteCanvasView extends View {
         showNib=nib;allowPrediction=predict;automaticShapes=shapes;
         onlyMarker=markers;eraseColor=onlyColor;
         if(!predict){prediction.reset();predictedCount=0;}
-        if(!showNib&&!hoverEraser)hovering=false;
+        if(!shapes)removeCallbacks(snapCheck);
+        if(!showNib)hovering=false;
         invalidate();
     }
     public void setWholeStrokeEraser(boolean whole){finishGesture();wholeStrokeEraser=whole;}
@@ -293,6 +293,9 @@ public final class NoteCanvasView extends View {
     }
     private NoteDocument.Item scaledItem(NoteDocument.Item item,double x,double y,double factor){
         NoteDocument.Item scaled=NoteEditorOps.scaled(item,x,y,factor);
+        return measuredItem(scaled);
+    }
+    private NoteDocument.Item measuredItem(NoteDocument.Item scaled){
         if(scaled.type!=NoteDocument.TEXT)return scaled;
         double w=scaled.right()-scaled.left();
         double h=NoteTextLayout.height(scaled.text,scaled.width,scaled.color,w);
@@ -332,20 +335,26 @@ public final class NoteCanvasView extends View {
                 host.error("原图片已丢失，无法粘贴");return false;
             }
         }
-        return pasteItems(clip.items);
+        return pasteItems(clip.items,clip.imageFolder!=null);
     }
-    boolean pasteItems(List<NoteDocument.Item> input){
+    boolean pasteItems(List<NoteDocument.Item> input,boolean fromPdf){
         if(readOnly||disposed||temporary||input.isEmpty())return false;
         finishGesture();
         if(document.items().size()+input.size()>NoteDocument.MAX_ITEMS){host.error("当前页对象数量已达上限，请换一页粘贴");return false;}
         try{
             List<NoteDocument.Item> clipboard=input;
+            if(fromPdf){
+                // PDF estimates line heights. Android's layout may take an extra line in a note.
+                clipboard=new ArrayList<>(input.size());
+                for(NoteDocument.Item item:input)clipboard.add(measuredItem(item));
+            }
             double[] box=NoteEditorOps.bounds(clipboard,null);
             if(!document.infinite()){
                 double scale=Math.min((document.width-2)/Math.max(1,box[2]-box[0]),(document.height-2)/Math.max(1,box[3]-box[1]));
                 if(scale<1){
-                    clipboard=new ArrayList<>(input.size());
-                    for(NoteDocument.Item item:input)clipboard.add(scaledItem(item,box[0],box[1],scale));
+                    ArrayList<NoteDocument.Item> fitted=new ArrayList<>(clipboard.size());
+                    for(NoteDocument.Item item:clipboard)fitted.add(scaledItem(item,box[0],box[1],scale));
+                    clipboard=fitted;
                     box=NoteEditorOps.bounds(clipboard,null);
                     if(box[2]-box[0]>document.width||box[3]-box[1]>document.height){
                         host.error("选区超出纸张，请分批粘贴或改用无限草稿");return false;
@@ -829,6 +838,8 @@ public final class NoteCanvasView extends View {
         }, liveMarker ? () -> drawLive(canvas) : null);
     }
     private void drawLive(Canvas canvas){
+        // Only the transient first sample is optional. The committed tap remains a real stroke.
+        if(!showNib && live.size()==1)return;
         for(int i=0;i<predictedCount;i++){predictedWorld[i*2]=(float)(wx(predictedScreen[i*2])-live.originX());predictedWorld[i*2+1]=(float)(wy(predictedScreen[i*2+1])-live.originY());}
         int saved=canvas.save();canvas.translate(sx(live.originX()),sy(live.originY()));canvas.scale((float)zoom,(float)zoom);
         int ink=nightPageDisplay?NightPageDisplay.ink(live.color()):live.color();boolean grain=live.style()==NoteInk.PENCIL;
@@ -1034,12 +1045,18 @@ public final class NoteCanvasView extends View {
         finishGesture();
         if(erasing&&page==document.currentPage()&&before!=document.pageRevision(page))host.eraserFinished();
     }
+    @Override public android.view.PointerIcon onResolvePointerIcon(MotionEvent event,int index){
+        if(android.os.Build.VERSION.SDK_INT<24)return null;
+        if(!showNib&&InkInput.isPen(event.getToolType(index)))
+            return android.view.PointerIcon.getSystemIcon(getContext(),android.view.PointerIcon.TYPE_NULL);
+        return super.onResolvePointerIcon(event,index);
+    }
     @Override public boolean onHoverEvent(MotionEvent event){
         // The eraser shows its reach before it touches the paper.
         boolean eraser=!readOnly&&!disposed&&isPen(event.getToolType(0))&&event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT
                 &&("eraser".equals(tool)||event.getToolType(0)==MotionEvent.TOOL_TYPE_ERASER||((event.getButtonState()&MotionEvent.BUTTON_STYLUS_PRIMARY)!=0&&drawingTool()));
-        boolean show=eraser||(!readOnly&&!disposed&&showNib&&drawingTool()&&event.getToolType(0)==MotionEvent.TOOL_TYPE_STYLUS
-                &&event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT);
+        boolean show=showNib&&(eraser||(!readOnly&&!disposed&&drawingTool()&&event.getToolType(0)==MotionEvent.TOOL_TYPE_STYLUS
+                &&event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT));
         if(show){hoverX=event.getX();hoverY=event.getY();hoverEraser=eraser;}
         if(show||hovering){hovering=show;invalidate();}
         if(isPen(event.getToolType(0)) && palmEvents.hover(event)){pinch.reset();if(!palmEvents.canTrackTap())twoFinger.reject();if(!activePen){cancelGesture();multi=false;}}
@@ -1120,7 +1137,7 @@ public final class NoteCanvasView extends View {
         smoothing.reset();smoothing.filter(sampleTime,x,y);inkX=x;inkY=y;inkTime=sampleTime;
         float p=pressure();pressureSum=p;tiltSum=sampleTilt;inkSamples=1;
         live.begin(startX,startY,dynamics.next(p,samplePen,sampleTilt,0),inkColor(),width,style,PenDynamics.variable(style));
-        snapType=0;holdX=x;holdY=y;removeCallbacks(snapCheck);if(automaticShapes)postDelayed(snapCheck,SNAP_HOLD_MS);
+        snapType=0;holdX=x;holdY=y;removeCallbacks(snapCheck);if(automaticShapes)postDelayed(snapCheck,ShapeSnap.HOLD_MS);
     }
     /** One raw screen sample of the stroke being written. */
     private void ink(float x,float y){
@@ -1135,11 +1152,11 @@ public final class NoteCanvasView extends View {
             live.add(worldX,worldY,dynamics.next(p,samplePen,sampleTilt,speed));
             if(live.style()==NoteInk.PENCIL)live.setColor((color&0x00ffffff)|PenDynamics.pencilAlpha((float)(pressureSum/inkSamples),samplePen,(float)(tiltSum/inkSamples))<<24);
         }
-        if(Math.hypot(x-holdX,y-holdY)>dp(5)){holdX=x;holdY=y;removeCallbacks(snapCheck);if(automaticShapes)postDelayed(snapCheck,SNAP_HOLD_MS);}
+        if(Math.hypot(x-holdX,y-holdY)>dp(5)){holdX=x;holdY=y;removeCallbacks(snapCheck);if(automaticShapes)postDelayed(snapCheck,ShapeSnap.HOLD_MS);}
     }
     /** The pen has rested: replace a stroke that is clearly a line or an ellipse with the clean shape. */
     private void trySnap(){
-        if(disposed||actionMode!=1||!live.active()||live.size()<8)return;
+        if(disposed||!automaticShapes||actionMode!=1||!live.active()||live.size()<8)return;
         ShapeSnap.Result shape=ShapeSnap.recognise(live.points(),live.size(),1/zoom);
         if(shape==null)return;
         int ink=live.color();float size=live.width();

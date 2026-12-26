@@ -25,11 +25,11 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
     private boolean closed;
 
     PdfPageSidebar(Context context, File file, String docId, int pageCount, int currentPage,
-                   Selection selection, Selection insert, Runnable navigate, Runnable collapse) {
+                   Selection selection, Selection insert, Runnable navigate, Runnable manage, Runnable collapse) {
         super(context); photos=new PdfPhotoThumbnails(context.getFilesDir(),docId);this.file=file; this.pageCount=pageCount; this.currentPage=currentPage; this.selection=selection;this.insertion=insert;
         setOrientation(VERTICAL); setBackgroundColor(AppColors.SURFACE); setPadding(dp(6),0,dp(6),0);
         LinearLayout title=new LinearLayout(context);title.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label=text("页面",12);label.setMinHeight(dp(48));title.addView(label,new LayoutParams(0,-2,1));
+        TextView label=text("页面管理",13);label.setTextColor(AppColors.ACCENT_DARK);label.setOnClickListener(v->manage.run());label.setMinHeight(dp(48));title.addView(label,new LayoutParams(0,-2,1));
         IconButton close=new IconButton(context,"close","收起页面栏");close.setOnClickListener(v->collapse.run());title.addView(close,new LayoutParams(dp(48),dp(48)));addView(title);
         TextView index=text("目录 / 书签",12);index.setMinHeight(dp(48));index.setTextColor(AppColors.ACCENT_DARK);index.setOnClickListener(v->navigate.run());addView(index,new LayoutParams(-1,-2));
         list=new ListView(context);list.setDivider(null);list.setDividerHeight(dp(8));list.setClipToPadding(false);list.setPadding(0,dp(4),0,dp(8));list.setFastScrollEnabled(false);

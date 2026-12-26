@@ -29,15 +29,7 @@ final class NoteEditorOps {
     }
     private static boolean intersectsPolygon(NoteDocument.Item item,List<double[]> polygon){
         if(item.type==NoteDocument.IMAGE||item.type==NoteDocument.TEXT){
-            double[][] corners={{item.left(),item.top()},{item.right(),item.top()},
-                    {item.right(),item.bottom()},{item.left(),item.bottom()}};
-            for(double[] corner:corners)if(inside(corner[0],corner[1],polygon))return true;
-            for(double[] p:polygon)if(p[0]>=item.left()&&p[0]<=item.right()&&p[1]>=item.top()&&p[1]<=item.bottom())return true;
-            for(int i=0;i<4;i++)for(int j=0;j<polygon.size();j++){
-                double[] a=corners[i],b=corners[(i+1)%4],c=polygon.get(j),d=polygon.get((j+1)%polygon.size());
-                if(cross(a[0],a[1],b[0],b[1],c[0],c[1],d[0],d[1]))return true;
-            }
-            return false;
+            return rectIntersects(item.left(),item.top(),item.right(),item.bottom(),polygon);
         }
         // Vector shapes are outlines. Their bounding-box interior is empty paper.
         double radius=item.width/2.0;
@@ -51,6 +43,17 @@ final class NoteEditorOps {
                 double[] a=polygon.get(j),b=polygon.get((j+1)%polygon.size());
                 if(NoteDocument.segmentsNear(points[i-2],points[i-1],points[i],points[i+1],a[0],a[1],b[0],b[1],radius))return true;
             }
+        }
+        return false;
+    }
+    static boolean rectIntersects(double left,double top,double right,double bottom,List<double[]> polygon){
+        double[][] corners={{left,top},{right,top},
+                {right,bottom},{left,bottom}};
+        for(double[] corner:corners)if(inside(corner[0],corner[1],polygon))return true;
+        for(double[] p:polygon)if(p[0]>=left&&p[0]<=right&&p[1]>=top&&p[1]<=bottom)return true;
+        for(int i=0;i<4;i++)for(int j=0;j<polygon.size();j++){
+            double[] a=corners[i],b=corners[(i+1)%4],c=polygon.get(j),d=polygon.get((j+1)%polygon.size());
+            if(cross(a[0],a[1],b[0],b[1],c[0],c[1],d[0],d[1]))return true;
         }
         return false;
     }

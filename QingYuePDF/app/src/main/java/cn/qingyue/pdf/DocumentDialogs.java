@@ -145,21 +145,77 @@ public final class DocumentDialogs {
             Runnable rename,Runnable organize,Runnable toggleFavorite,Runnable moveToTrash){
         CardDialog dialog=new CardDialog(activity);LinearLayout body=dialog.body;
         LinearLayout heading=row(activity);
-        TextView badge=label(activity,note?"笔记":safe(format),14,AppColors.ACCENT_DARK);badge.setTypeface(null,1);badge.setGravity(Gravity.CENTER);
-        GradientDrawable cover=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xffffedda,0xffffd7b6});cover.setCornerRadius(dp(activity,13));badge.setBackground(cover);
-        heading.addView(badge,new LinearLayout.LayoutParams(dp(activity,54),dp(activity,66)));
-        LinearLayout copy=column(activity);copy.setPadding(dp(activity,13),dp(activity,2),dp(activity,4),0);
-        TextView title=label(activity,safe(name),17,AppColors.INK);title.setTypeface(null,1);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);
-        TextView meta=label(activity,safe(metadata),12,AppColors.MUTED);LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);mp.topMargin=dp(activity,5);copy.addView(meta,mp);
-        String organization=(folder==null||folder.trim().isEmpty()?"未分类":folder.trim());if(tags!=null&&!tags.isEmpty())organization+=" · "+TextUtils.join(" / ",tags);
-        TextView organized=label(activity,organization,11,AppColors.ACCENT_DARK);LinearLayout.LayoutParams op=new LinearLayout.LayoutParams(-1,-2);op.topMargin=dp(activity,5);copy.addView(organized,op);
-        heading.addView(copy,new LinearLayout.LayoutParams(0,-2,1));addClose(dialog,heading);body.addView(heading);gap(body,18);
-        LinearLayout open=operation(activity,"book",note?"继续记录":"继续阅读",note?"打开可编辑笔记":"从上次位置继续",false);makeAction(open,AppColors.SOFT,note?"继续记录":"继续阅读",()->dialog.complete(read));body.addView(open);gap(body,9);
-        LinearLayout fav=operation(activity,favorite?"check":"sun",favorite?"取消收藏":"加入收藏",favorite?"从收藏筛选中移除":"在收藏中快速找到",false);makeAction(fav,AppColors.BACKGROUND,favorite?"取消收藏":"加入收藏",()->dialog.complete(toggleFavorite));body.addView(fav);gap(body,9);
-        LinearLayout org=operation(activity,"settings","整理分类","设置文件夹与标签",false);makeAction(org,AppColors.BACKGROUND,"设置文件夹与标签",()->dialog.complete(organize));body.addView(org);gap(body,9);
-        LinearLayout renameRow=operation(activity,"rename","重命名","修改资料库显示名称",false);makeAction(renameRow,AppColors.BACKGROUND,"重命名",()->dialog.complete(rename));body.addView(renameRow);gap(body,9);
-        LinearLayout trash=operation(activity,"trash","移入最近删除","可在回收站恢复或彻底删除",true);makeAction(trash,REMOVE_SOFT,"移入最近删除",()->dialog.complete(moveToTrash));body.addView(trash);
+        TextView badge=label(activity,note?"笔记":safe(format),14,AppColors.ACCENT_DARK);
+        badge.setTypeface(null,1);
+        badge.setGravity(Gravity.CENTER);
+        badge.setMaxLines(2);
+        badge.setEllipsize(TextUtils.TruncateAt.END);
+        int[] shades=AppColors.isDark()?new int[]{0xff503624,0xff382b25}:new int[]{0xffffefdc,0xffffdfbe};
+        GradientDrawable cover=new GradientDrawable(GradientDrawable.Orientation.TL_BR,shades);
+        cover.setCornerRadius(dp(activity,12));
+        badge.setBackground(cover);
+        heading.addView(badge,new LinearLayout.LayoutParams(dp(activity,56),dp(activity,68)));
+        LinearLayout copy=column(activity);
+        copy.setPadding(dp(activity,14),0,dp(activity,4),0);
+        TextView title=label(activity,safe(name),18,AppColors.INK);
+        title.setTypeface(null,1);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        copy.addView(title);
+        String details=safe(metadata);
+        if(!note&&total>0)details+=" · 第 "+Math.max(1,Math.min(page1Based,total))+" 页";
+        TextView meta=label(activity,details,13,AppColors.MUTED);
+        meta.setMaxLines(2);
+        meta.setEllipsize(TextUtils.TruncateAt.END);
+        gap(copy,4);
+        copy.addView(meta);
+        String organization=folder==null||folder.trim().isEmpty()?"未分类":folder.trim();
+        if(tags!=null&&!tags.isEmpty())organization+=" · "+TextUtils.join(" / ",tags);
+        TextView organized=label(activity,organization,12,AppColors.ACCENT_DARK);
+        organized.setSingleLine();
+        organized.setEllipsize(TextUtils.TruncateAt.END);
+        gap(copy,3);
+        copy.addView(organized);
+        heading.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+        addClose(dialog,heading);
+        body.addView(heading);
+        gap(body,10);
+        libraryButton(dialog,note?"resume":"book",note?"继续记录":"继续阅读",
+                note?"打开可编辑笔记":"从上次位置继续",true,false,read);
+        libraryButton(dialog,favorite?"starred":"star",favorite?"取消收藏":"加入收藏",
+                favorite?"从收藏筛选中移除":"在收藏中快速找到",false,false,toggleFavorite);
+        libraryButton(dialog,"organize","整理分类","设置文件夹与标签",false,false,organize);
+        libraryButton(dialog,"editname","重命名","修改资料库显示名称",false,false,rename);
+        libraryButton(dialog,"trash","移入最近删除","可在最近删除中恢复",false,true,moveToTrash);
         dialog.show();return dialog;
+    }
+
+    /** Equal side slots keep the label on the button's true centre, including at large font scales. */
+    private static void libraryButton(CardDialog dialog,String icon,String title,String hint,
+                                      boolean primary,boolean warning,Runnable action){
+        Activity context=dialog.owner;
+        int danger=AppColors.isDark()?0xffffaea2:0xffa8372a;
+        int fill=primary?AppColors.ACCENT:warning?(AppColors.isDark()?0xff422925:0xfffff1ee):AppColors.BACKGROUND;
+        int ink=primary?AppColors.ON_ACCENT:warning?danger:AppColors.INK;
+        int symbol=primary||warning?ink:AppColors.ACCENT_DARK;
+        LinearLayout button=row(context);
+        int inset=dp(context,10),slot=dp(context,38);
+        button.setPadding(inset,inset,inset,inset);
+        button.setMinimumHeight(dp(context,primary?62:58));
+        button.addView(decoration(context,icon,symbol),new LinearLayout.LayoutParams(slot,slot));
+        TextView text=label(context,title,primary?19:17,ink);
+        text.setTypeface(null,android.graphics.Typeface.BOLD);
+        text.setIncludeFontPadding(false);
+        text.setGravity(Gravity.CENTER);
+        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        button.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+        button.addView(decoration(context,"right",primary||warning?ink:AppColors.MUTED),
+                new LinearLayout.LayoutParams(slot,slot));
+        makeAction(button,fill,title+"，"+hint,()->dialog.complete(action));
+        if(android.os.Build.VERSION.SDK_INT>=26)button.setTooltipText(hint);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(context,10);
+        dialog.body.addView(button,params);
     }
 
     public static Dialog organize(Activity activity,String currentFolder,List<String> currentTags,Organization callback){
@@ -394,7 +450,7 @@ public final class DocumentDialogs {
         IconButton close = new IconButton(dialog.owner, "close", "关闭");
         close.setTint(AppColors.MUTED);
         close.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(dialog.owner, 40), dp(dialog.owner, 44));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(dialog.owner, 48), dp(dialog.owner, 48));
         params.gravity = Gravity.TOP;
         heading.addView(close, params);
     }

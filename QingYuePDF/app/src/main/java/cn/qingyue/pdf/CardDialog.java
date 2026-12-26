@@ -28,22 +28,39 @@ final class CardDialog extends Dialog {
     private boolean completed;
 
     private final int preferredWidth, margin;
+    private final LinearLayout top, bottom;
+    boolean holdSize;
     CardDialog(Activity owner) {this(owner,390,32);}
     CardDialog(Activity owner,int preferredWidth,int margin) {
+        this(owner,preferredWidth,margin,null,null,null);
+    }
+
+    /** Tool palettes use fixed controls, leaving only the icon grids scrollable. */
+    CardDialog(Activity owner,int preferredWidth,int margin,ScrollView scroller,LinearLayout top,LinearLayout bottom) {
         super(owner, resolveTheme(owner));
+        this.top=top;
+        this.bottom=bottom;
         this.owner = owner;this.preferredWidth=preferredWidth;this.margin=margin;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setCanceledOnTouchOutside(true);
         body = column(owner);
         body.setPadding(dp(owner, 20), dp(owner, preferredWidth==420?20:21), dp(owner, 20), dp(owner, 22));
         body.setFocusableInTouchMode(true);
-        ScrollView scroll = new ScrollView(owner);
+        ScrollView scroll = scroller==null?new ScrollView(owner):scroller;
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(false);
-        scroll.setBackground(shape(owner, AppColors.SURFACE, 22));
-        scroll.setClipToOutline(true);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-        setContentView(scroll, new ViewGroup.LayoutParams(-1, -1));
+        View surface=scroll;
+        if (top!=null) {
+            LinearLayout frame=column(owner);
+            frame.addView(top,new LinearLayout.LayoutParams(-1,-2));
+            frame.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
+            frame.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
+            surface=frame;
+        }
+        surface.setBackground(shape(owner, AppColors.SURFACE, 22));
+        surface.setClipToOutline(true);
+        setContentView(surface, new ViewGroup.LayoutParams(-1, -1));
         Window window = getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -72,12 +89,21 @@ final class CardDialog extends Dialog {
     }
 
     private void fitWindow() {
-        if (getWindow() == null) return;
+        if (holdSize || getWindow() == null) return;
         Rect visible = UiMetrics.visibleFrame(owner.getWindow().getDecorView(), getWindow().getDecorView());
         if (visible.width() <= 0 || visible.height() <= 0) return;
-        int nextWidth = UiMetrics.dialogWidth(owner, visible.width(), preferredWidth, margin);
-        body.measure(View.MeasureSpec.makeMeasureSpec(nextWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int nextHeight = Math.max(1, Math.min(body.getMeasuredHeight(), visible.height() - dp(owner, margin)));
+        int nextWidth = top==null ? UiMetrics.dialogWidth(owner,visible.width(),preferredWidth,margin)
+                : Math.max(1,Math.min(dp(owner,preferredWidth),visible.width()-dp(owner,margin)));
+        int exact=View.MeasureSpec.makeMeasureSpec(nextWidth,View.MeasureSpec.EXACTLY);
+        int natural=View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED);
+        body.measure(exact,natural);
+        int extent=body.getMeasuredHeight();
+        if (top!=null) {
+            top.measure(exact,natural);
+            bottom.measure(exact,natural);
+            extent+=top.getMeasuredHeight()+bottom.getMeasuredHeight();
+        }
+        int nextHeight = Math.max(1,Math.min(extent,visible.height()-dp(owner,margin)));
         if (nextWidth != width || nextHeight != height) {
             width = nextWidth;
             height = nextHeight;
