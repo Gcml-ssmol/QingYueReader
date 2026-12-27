@@ -1,0 +1,75 @@
+package cn.qingyue.pdf;
+
+import android.content.Context;
+import java.io.File;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Collections;
+
+/** Exercises the production backup adapter, reader stores and KEEP_BOTH restore together. */
+public final class BackupReaderRoundTripTest {
+    private static final String ID = "11111111-1111-4111-8111-111111111111";
+    public static void main(String[] args) throws Exception {
+        File root=Files.createTempDirectory("backup-reader-").toFile();
+        Context context=new Context(root);
+        LibraryItem item=new LibraryItem();item.id=ID;item.name="reader";item.pages=2;
+        Files.write(new File(root,ID+".pdf").toPath(),new byte[]{1,2,3});
+        ReaderDocument metadata=new ReaderDocument();metadata.addBookmark(1,"saved bookmark");
+        metadata.addMarkup(1,0xff123456,"highlight",Arrays.asList(new ReaderDocument.Box(0.1f,0.2f,0.3f,0.4f)));
+        long readerRevision=ReaderStore.stage(root,ID,metadata);
+        InkPage.Stroke stroke=new InkPage.Stroke(0xff000000,0.01f,new float[]{0.1f,0.2f,0.3f,0.4f});
+        long inkRevision=InkStore.stage(ID+"-1",Collections.singletonList(stroke));
+        InkStore.prepareClear(ID+"-1",Collections.singletonList(stroke));
+        LibraryStore.save(context,Collections.singletonList(item));
+        File archive=new File(root,"roundtrip.qyb");
+        BackupManager.createSnapshot(context,Collections.singletonList(item),archive,
+                BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        check(!ReaderStore.hasPending(root,ID)&&!InkStore.pending.containsKey(ID+"-1"),"snapshot did not drain pending state");
+        check(!InkStore.saveStaged(root,ID+"-1",inkRevision),"old ink callback overwrote snapshot");
+        ReaderStore.saveStaged(root,ID,readerRevision);
+        BackupManager.RestoreResult result=BackupManager.restore(context,archive,
+                BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,
+                BackupManager.NO_PROGRESS);
+        check(result.conflictCopies==1,"expected KEEP_BOTH collision");
+        LibraryItem copy=null;for(LibraryItem candidate:LibraryStore.load(context).items)
+            if(!ID.equals(candidate.id))copy=candidate;
+        check(copy!=null,"missing restored copy");
+        check(ReaderStore.load(root,copy.id).bookmarks().size()==1,"bookmark lost");
+        check(ReaderStore.load(root,copy.id).markups().size()==1,"highlight lost");
+        check(InkStore.load(root,copy.id+"-1").size()==1,"ink lost");
+        check(InkStore.loadClearRecovery(root,copy.id+"-1").size()==1,"clear recovery lost");
+        TrashManager.Deletion deletion=TrashManager.stagePermanentDelete(context,copy);
+        check(!ReaderStore.file(root,copy.id).exists(),"reader sidecar not staged");
+        check(!InkStore.clearFile(root,copy.id+"-1").exists(),"clear sidecar not staged");
+        deletion.rollback();
+        check(ReaderStore.load(root,copy.id).bookmarks().size()==1,"reader rollback lost");
+        check(InkStore.loadClearRecovery(root,copy.id+"-1").size()==1,"clear rollback lost");
+        long staleInk=InkStore.stage(copy.id+"-1",Collections.singletonList(stroke));
+        long staleReader=ReaderStore.stage(root,copy.id,metadata);
+        TrashManager.Deletion committed=TrashManager.stagePermanentDelete(context,copy);
+        check(!InkStore.saveStaged(root,copy.id+"-1",staleInk),"deleted ink callback revived file");
+        ReaderStore.saveStaged(root,copy.id,staleReader);
+        check(!ReaderStore.file(root,copy.id).exists(),"deleted reader callback revived file");
+        committed.commit();
+        check(!InkStore.file(root,copy.id+"-1").exists(),"deleted ink survived commit");
+        noteDeleteQueuedSave();
+        System.out.println("BackupReaderRoundTripTest passed: pending snapshot, KEEP_BOTH, reader/ink/clear, delete rollback");
+        System.exit(0); // NoteStore's process-wide async worker intentionally stays alive in the app.
+    }
+    private static void noteDeleteQueuedSave()throws Exception{
+        File root=Files.createTempDirectory("note-delete-").toFile();Context context=new Context(root);
+        String id="33333333-3333-4333-8333-333333333333";
+        NoteDocument note=NoteStore.create(context,id,"blank","A4");
+        TrashManager.Deletion deletion;
+        synchronized(NoteStore.class){
+            NoteStore.saveAsync(context,id,note,null);
+            LibraryItem item=new LibraryItem();item.id=id;item.name="note";item.type="note";
+            deletion=TrashManager.stagePermanentDelete(context,item);
+        }
+        Thread.sleep(100);
+        check(!new File(new File(root,"notes"),id).exists(),"queued note save revived staged delete");
+        deletion.rollback();
+        check(NoteStore.load(context,id)!=null,"note rollback did not revive store");
+    }
+    private static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);}
+}

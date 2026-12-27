@@ -1,0 +1,82 @@
+package cn.qingyue.pdf;
+
+import android.app.*;
+import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Native four-section navigator: outline, thumbnails, bookmarks and annotations. */
+public final class ReaderNavigationDialog extends Dialog {
+    public interface Selection {void selected(int page);}
+    public interface MetadataChanged {void changed(ReaderDocument document);}
+    private static final int OUTLINE=0,PAGES=1,BOOKMARKS=2,ANNOTATIONS=3;
+    private final Activity owner;private final File pdf,directory;private final String docId;private final int pageCount,currentPage;
+    private final Selection selection;private final MetadataChanged metadataChanged;private ReaderDocument document;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();private final Handler main=new Handler(Looper.getMainLooper());
+    private PdfThumbnailProvider thumbnails;private PdfNavigationIndex navigation;private SortedSet<Integer> inkPages=Collections.emptySortedSet();private List<ReaderDocument.Bookmark> bookmarkRows=Collections.emptyList();private List<AnnotationRow> annotationRows=Collections.emptyList();
+    private final ArrayList<Button> tabs=new ArrayList<>();private final int[] sectionPositions={0,0,0,0};private ListView list;private BaseAdapter adapter;private TextView status;private Button addBookmark;private int section=OUTLINE;private boolean sectionShown,closed;
+
+    private ReaderNavigationDialog(Activity owner,File pdf,File directory,String docId,int pageCount,int currentPage,ReaderDocument document,Selection selection,MetadataChanged changed){
+        super(owner,theme(owner));this.owner=owner;this.pdf=pdf;this.directory=directory;this.docId=docId;this.pageCount=pageCount;this.currentPage=currentPage;this.document=document==null?new ReaderDocument():document;this.selection=selection;this.metadataChanged=changed;refreshRows();
+    }
+    public static ReaderNavigationDialog show(Activity owner,File pdf,File directory,String docId,int pageCount,int currentPage,ReaderDocument document,Selection selection,MetadataChanged changed){
+        ReaderNavigationDialog dialog=new ReaderNavigationDialog(owner,pdf,directory,docId,pageCount,currentPage,document,selection,changed);dialog.show();return dialog;
+    }
+    @Override protected void onCreate(Bundle state){super.onCreate(state);requestWindowFeature(Window.FEATURE_NO_TITLE);thumbnails=new PdfThumbnailProvider(pdf);
+        LinearLayout shell=column();shell.setPadding(dp(18),dp(16),dp(18),dp(14));shell.setBackground(shape(AppColors.SURFACE,22));
+        LinearLayout title=row();IconButton icon=new IconButton(owner,"pages","PDF 导航");icon.setTint(AppColors.ACCENT_DARK);icon.setClickable(false);icon.setFocusable(false);title.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        LinearLayout words=column();words.setPadding(dp(10),0,0,0);TextView heading=text("PDF 导航",18,AppColors.INK);heading.setTypeface(null,1);words.addView(heading);status=text("正在读取目录与批注…",11,AppColors.MUTED);words.addView(status);title.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+        IconButton close=new IconButton(owner,"close","关闭导航");close.setTint(AppColors.MUTED);close.setOnClickListener(v->dismiss());title.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));shell.addView(title);
+        LinearLayout tabRow=row();String[] names={"目录","缩略图","书签","批注"};for(int i=0;i<names.length;i++){final int target=i;Button button=new Button(owner);button.setText(names[i]);button.setTextSize(12);button.setAllCaps(false);button.setMinWidth(0);button.setMinimumWidth(0);button.setOnClickListener(v->showSection(target));tabs.add(button);tabRow.addView(button,new LinearLayout.LayoutParams(0,dp(42),1));}shell.addView(tabRow);
+        addBookmark=new Button(owner);addBookmark.setText("收藏当前第 "+(currentPage+1)+" 页");addBookmark.setTextSize(13);addBookmark.setAllCaps(false);addBookmark.setTextColor(AppColors.ACCENT_DARK);addBookmark.setOnClickListener(v->toggleCurrentBookmark());shell.addView(addBookmark,new LinearLayout.LayoutParams(-1,dp(46)));
+        list=new ListView(owner);list.setDivider(new ColorDrawable(Color.TRANSPARENT));list.setDividerHeight(dp(8));list.setSelector(new ColorDrawable(Color.TRANSPARENT));list.setFastScrollEnabled(true);adapter=new NavigationAdapter();list.setAdapter(adapter);list.setOnItemClickListener((parent,view,position,id)->activate(position));shell.addView(list,new LinearLayout.LayoutParams(-1,0,1));setContentView(shell);setCanceledOnTouchOutside(true);
+        Window window=getWindow();if(window!=null){window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));Rect frame=new Rect();owner.getWindow().getDecorView().getWindowVisibleDisplayFrame(frame);window.setLayout(Math.min(dp(680),Math.max(dp(280),frame.width()-dp(24))),Math.min(dp(720),Math.max(dp(300),frame.height()-dp(24))));}
+        showSection(OUTLINE);load();
+    }
+    private void load(){worker.execute(()->{PdfNavigationIndex index=null;SortedSet<Integer> pages=Collections.emptySortedSet();String failure=null;try{index=PdfNavigationIndex.load(owner.getApplicationContext(),pdf);}catch(IOException problem){failure="目录读取失败，仍可使用页码与书签";}try{pages=verifiedInkPages();}catch(RuntimeException ignored){}
+            final PdfNavigationIndex ready=index;final SortedSet<Integer> readyPages=pages;final String message=failure;main.post(()->{if(closed)return;navigation=ready;inkPages=readyPages;refreshAnnotationRows();status.setText(message==null?"目录、书签和批注已就绪":message);adapter.notifyDataSetChanged();});});}
+    private SortedSet<Integer> verifiedInkPages(){TreeSet<Integer> result=new TreeSet<>();for(int page:InkStore.annotatedPages(directory,docId,pageCount))try{if(!InkStore.load(directory,docId+"-"+page).isEmpty())result.add(page);}catch(IOException ignored){}return Collections.unmodifiableSortedSet(result);}
+    private void showSection(int value){if(sectionShown)sectionPositions[section]=Math.max(0,list.getFirstVisiblePosition());section=value;if(!sectionShown&&section==PAGES)sectionPositions[PAGES]=currentPage;sectionShown=true;for(int i=0;i<tabs.size();i++){Button button=tabs.get(i);boolean active=i==section;button.setTextColor(active?AppColors.ON_ACCENT:AppColors.INK);button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22ffffff),shape(active?AppColors.ACCENT:AppColors.BACKGROUND,11),null));}addBookmark.setVisibility(section==BOOKMARKS?View.VISIBLE:View.GONE);adapter.notifyDataSetChanged();int position=section==PAGES&&sectionPositions[PAGES]==0?currentPage:sectionPositions[section];list.post(()->{if(!closed)list.setSelection(Math.max(0,Math.min(position,Math.max(0,count()-1))));});}
+    private void toggleCurrentBookmark(){if(document.bookmarked(currentPage)){document.removeBookmarkAt(currentPage);Toast.makeText(owner,"已取消当前页书签",Toast.LENGTH_SHORT).show();saveMetadata();adapter.notifyDataSetChanged();}
+        else ReaderDialogs.bookmark(owner,currentPage+1,"第 "+pageLabel(currentPage)+" 页",label->{document.addBookmark(currentPage,label);Toast.makeText(owner,"已添加当前页书签",Toast.LENGTH_SHORT).show();saveMetadata();adapter.notifyDataSetChanged();});}
+    private void saveMetadata(){ReaderDocument snapshot=document.copy();refreshRows();if(metadataChanged!=null){metadataChanged.changed(snapshot);return;}worker.execute(()->{try{ReaderStore.save(directory,docId,snapshot);}catch(IOException problem){main.post(()->{if(!closed)Toast.makeText(owner,"书签保存失败，请检查存储空间",Toast.LENGTH_LONG).show();});}});}
+    private int count(){if(section==PAGES)return pageCount;if(section==OUTLINE)return navigation==null?0:navigation.outline.size();if(section==BOOKMARKS)return bookmarkRows.size();return annotationRows.size();}
+    private int pageAt(int position){if(section==PAGES)return position;if(section==OUTLINE)return navigation.outline.get(position).page;if(section==BOOKMARKS)return bookmarkRows.get(position).page;return annotationRows.get(position).page;}
+    private void activate(int position){if(position<0||position>=count())return;int page=pageAt(position);dismiss();if(selection!=null&&!owner.isFinishing()&&!owner.isDestroyed())selection.selected(page);}
+    private void refreshRows(){bookmarkRows=document.bookmarks();refreshAnnotationRows();}
+    private void refreshAnnotationRows(){ArrayList<AnnotationRow> rows=new ArrayList<>();for(int page:inkPages)rows.add(new AnnotationRow(page,"手写批注","本页含手写或手绘标记"));for(ReaderDocument.Markup markup:document.markups())rows.add(new AnnotationRow(markup.page,"文字高亮",markup.quote.length()==0?"已高亮选中文字":markup.quote));Collections.sort(rows,(a,b)->a.page!=b.page?Integer.compare(a.page,b.page):a.title.compareTo(b.title));annotationRows=Collections.unmodifiableList(rows);}
+    private static final class AnnotationRow {final int page;final String title,detail;AnnotationRow(int page,String title,String detail){this.page=page;this.title=title;this.detail=detail;}}
+    private String pageLabel(int page){return navigation==null?Integer.toString(page+1):navigation.label(page);}
+
+    private final class NavigationAdapter extends BaseAdapter {
+        public int getCount(){return count();}public Object getItem(int position){return position;}public long getItemId(int position){return pageAt(position);}
+        public View getView(int position,View recycled,ViewGroup parent){
+            LinearLayout card=column();card.setPadding(dp(12),dp(10),dp(12),dp(10));GradientDrawable background=shape(AppColors.BACKGROUND,14);background.setStroke(dp(1),AppColors.BORDER);card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22ad4a14),background,null));int page=pageAt(position);
+            LinearLayout line=row();if(section==PAGES){ImageView image=new ImageView(owner);image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);image.setBackgroundColor(Color.WHITE);image.setTag(page);line.addView(image,new LinearLayout.LayoutParams(dp(82),dp(104)));thumbnails.request(page,dp(150),(ready,bitmap,error)->{if(!closed){if(image.getTag() instanceof Integer&&(Integer)image.getTag()==ready&&bitmap!=null&&!bitmap.isRecycled())image.setImageBitmap(bitmap);}});}
+            LinearLayout labels=column();labels.setPadding(section==PAGES?dp(12):dp(4),0,0,0);String title,detail;
+            if(section==OUTLINE){PdfNavigationIndex.Item item=navigation.outline.get(position);title=item.title;detail="第 "+item.label+" 页";labels.setPadding(dp(4+Math.min(8,item.depth)*12),0,0,0);}
+            else if(section==PAGES){title="第 "+pageLabel(page)+" 页";detail=page==currentPage?"当前页面 · 点按返回":"点按跳转";}
+            else if(section==BOOKMARKS){ReaderDocument.Bookmark item=bookmarkRows.get(position);title=item.label;detail="第 "+pageLabel(page)+" 页 · 自定义书签";}
+            else{AnnotationRow item=annotationRows.get(position);title=item.title+" · 第 "+pageLabel(page)+" 页";detail=item.detail;}
+            TextView primary=text(title,14,AppColors.INK);primary.setTypeface(null,1);primary.setMaxLines(2);labels.addView(primary);TextView secondary=text(detail,12,AppColors.MUTED);secondary.setMaxLines(3);labels.addView(secondary);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            if(section==BOOKMARKS){IconButton remove=new IconButton(owner,"trash","删除书签");remove.setTint(0xffb75448);remove.setOnClickListener(v->{int index=position;if(index<bookmarkRows.size()){document.remove(bookmarkRows.get(index).id);saveMetadata();notifyDataSetChanged();}});line.addView(remove,new LinearLayout.LayoutParams(dp(44),dp(44)));}
+            card.addView(line);return card;
+        }
+    }
+    @Override public void dismiss(){close();super.dismiss();}
+    @Override protected void onStop(){close();super.onStop();}
+    private void close(){if(closed)return;closed=true;main.removeCallbacksAndMessages(null);worker.shutdown();if(thumbnails!=null)thumbnails.close();}
+    private int dp(float value){return Math.round(value*owner.getResources().getDisplayMetrics().density);}
+    private LinearLayout column(){LinearLayout value=new LinearLayout(owner);value.setOrientation(LinearLayout.VERTICAL);return value;}
+    private LinearLayout row(){LinearLayout value=new LinearLayout(owner);value.setGravity(Gravity.CENTER_VERTICAL);return value;}
+    private TextView text(String value,int size,int color){TextView view=new TextView(owner);view.setText(value);view.setTextSize(size);view.setTextColor(color);view.setPadding(0,dp(3),0,dp(3));return view;}
+    private GradientDrawable shape(int color,int radius){GradientDrawable drawable=new GradientDrawable();drawable.setColor(color);drawable.setCornerRadius(dp(radius));return drawable;}
+    private static int theme(Context context){android.util.TypedValue value=new android.util.TypedValue();context.getTheme().resolveAttribute(android.R.attr.alertDialogTheme,value,true);return value.resourceId;}
+}

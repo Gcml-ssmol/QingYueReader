@@ -36,6 +36,11 @@ public final class PdfSearchSmoke {
         check(english.total==4&&english.searchable==3,"Page counts "+english.total+"/"+english.searchable);
         check(english.results.size()==2,"English result pages");
         check(english.results.get(0).page==0&&english.results.get(0).matches==2,"First page/count");
+        check(english.results.get(0).hits.size()==2,"Concrete hit count");
+        for(PdfTextSearch.Hit hit:english.results.get(0).hits){
+            check(!hit.boxes.isEmpty(),"Search hit lost glyph coordinates");
+            for(ReaderDocument.Box box:hit.boxes)check(box.left>=0&&box.right<=1&&box.top>=0&&box.bottom>=box.top,"Search box outside normalized page");
+        }
         check(english.results.get(1).page==3,"Final page navigation index");
         Capture chinese=run("sample.pdf","随机变量");
         check(chinese.results.size()==1&&chinese.results.get(0).page==1,"Chinese CMap extraction");
@@ -53,6 +58,11 @@ public final class PdfSearchSmoke {
             check(fresh.complete.await(10,TimeUnit.SECONDS),"Replacement completes");
             check(fresh.results.size()==1&&old.complete.getCount()==1,"Replacement discards old completion");
         }
-        System.out.println("PdfSearchSmoke passed: actual PDFBox AAR, English + Chinese CMap, page indices, blank text, no match, 200-page cap, replacement cancellation (desktop Android shims; not device UI validation).");
+        try(PdfTextSearch search=new PdfTextSearch(new Context())) {
+            PdfTextSearch.PageText text=search.extractPage(new File(System.getProperty("smoke.fixtures"),"sample.pdf"),0);
+            check(text.hasText()&&!text.tokens.isEmpty(),"Selectable page text missing");
+            for(PdfTextSearch.Token token:text.tokens)check(token.start>=0&&token.end>token.start&&token.end<=text.text.length(),"Selectable token range invalid");
+        }
+        System.out.println("PdfSearchSmoke passed: actual PDFBox AAR, per-hit coordinates, selectable text ranges, English + Chinese CMap, page indices, blank text, no match, 200-page cap, replacement cancellation (desktop Android shims; not device UI validation).");
     }
 }

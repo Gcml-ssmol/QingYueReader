@@ -1,0 +1,48 @@
+package cn.qingyue.pdf;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.pdf.PdfRenderer;
+import com.tom_roush.pdfbox.pdmodel.*;
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle;
+import com.tom_roush.pdfbox.pdmodel.common.PDStream;
+import com.tom_roush.pdfbox.pdmodel.graphics.PDXObject;
+import com.tom_roush.pdfbox.text.PDFTextStripper;
+import java.io.*;
+import java.security.MessageDigest;
+import java.util.*;
+
+/** Desktop vector-structure smoke. Android PdfRenderer/SAF behavior still requires device QA. */
+public final class PdfExportSmoke {
+    private static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
+    private static byte[] digest(File file)throws Exception{MessageDigest hash=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(file)){byte[] block=new byte[8192];for(int n;(n=in.read(block))>=0;)hash.update(block,0,n);}return hash.digest();}
+    private static int xObjects(PDDocument document)throws IOException{int count=0;for(PDPage page:document.getPages())if(page.getResources()!=null)for(com.tom_roush.pdfbox.cos.COSName name:page.getResources().getXObjectNames()){PDXObject ignored=page.getResources().getXObject(name);count++;}return count;}
+    private static List<String> contentTokens(PDPage page)throws IOException{ArrayList<String> tokens=new ArrayList<>();for(Iterator<PDStream> streams=page.getContentStreams();streams.hasNext();){try(InputStream input=streams.next().createInputStream()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] block=new byte[2048];for(int count;(count=input.read(block))>=0;)bytes.write(block,0,count);tokens.addAll(Arrays.asList(new String(bytes.toByteArray(),"ISO-8859-1").trim().split("\\s+")));}}return tokens;}
+    private static void near(float actual,float expected,String message){check(Math.abs(actual-expected)<.001f,message+": "+actual+" != "+expected);}
+    private static void pngMemoryBounds(){int[] ample=PdfAnnotationExporter.pngDimensions(1000,1400,4096,Long.MAX_VALUE),small=PdfAnnotationExporter.pngDimensions(1000,1400,4096,32000),tall=PdfAnnotationExporter.pngDimensions(1000,10000,4096,Long.MAX_VALUE);check((long)ample[0]*ample[1]<=6000000,"fixed PNG pixel cap");check((long)small[0]*small[1]<=1000,"heap-aware PNG pixel cap");check(small[0]<ample[0],"heap cap did not reduce PNG");check(tall[0]<=4096&&tall[1]<=4096,"PNG side cap");}
+    private static void coordinates(){
+        PDPage page=new PDPage();page.setCropBox(new PDRectangle(10,20,200,300));float[] point;
+        page.setRotation(0);point=PdfAnnotationExporter.toPdf(page,.25f,.5f);near(point[0],60,"r0 x");near(point[1],220,"r0 y");
+        page.setRotation(90);point=PdfAnnotationExporter.toPdf(page,.25f,.5f);near(point[0],160,"r90 x");near(point[1],95,"r90 y");
+        page.setRotation(180);point=PdfAnnotationExporter.toPdf(page,.25f,.5f);near(point[0],160,"r180 x");near(point[1],120,"r180 y");
+        page.setRotation(270);point=PdfAnnotationExporter.toPdf(page,.25f,.5f);near(point[0],60,"r270 x");near(point[1],245,"r270 y");
+    }
+    public static void main(String[] args)throws Exception {
+        File source=new File(System.getProperty("smoke.fixtures"),"sample.pdf"),root=new File(System.getProperty("smoke.root")),ink=new File(root,"ink");check(ink.mkdirs()||ink.isDirectory(),"ink directory");byte[] before=digest(source);
+        InkStore.save(ink,"export-0",Collections.singletonList(new InkPage.Stroke(0xffd97718,.008f,new float[]{.1f,.1f,.8f,.3f})));
+        ReaderDocument metadata=new ReaderDocument();metadata.addMarkup(0,0xfff6c343,"PDF",Collections.singletonList(new ReaderDocument.Box(.1f,.1f,.25f,.14f)));
+        int originalXObjects;try(PDDocument original=PDDocument.load(source)){originalXObjects=xObjects(original);}
+        ByteArrayOutputStream output=new ByteArrayOutputStream();PdfAnnotationExporter.Report report=PdfAnnotationExporter.exportPdf(new Context(),source,ink,"export",metadata,PdfAnnotationExporter.PageRange.all(4),output,()->false,null);
+        check(report.pages==4&&report.inkStrokes==1&&report.textHighlights==1,"report counts");check(Arrays.equals(before,digest(source)),"source PDF changed");
+        try(PDDocument exported=PDDocument.load(output.toByteArray())){check(exported.getNumberOfPages()==4,"all-page count");check(new PDFTextStripper().getText(exported).contains("PDF"),"text layer lost");check(xObjects(exported)==originalXObjects,"PDF export rasterized a page");}
+        ByteArrayOutputStream subset=new ByteArrayOutputStream();PdfAnnotationExporter.exportPdf(new Context(),source,ink,"export",metadata,new PdfAnnotationExporter.PageRange(1,3),subset,()->false,null);
+        try(PDDocument exported=PDDocument.load(subset.toByteArray())){check(exported.getNumberOfPages()==2,"range count");check(new PDFTextStripper().getText(exported).length()>0,"range text lost");}
+        File legacy=new File(root,"legacy-13.pdf");try(PDDocument pdf=new PDDocument()){pdf.setVersion(1.3f);pdf.addPage(new PDPage(PDRectangle.LETTER));pdf.save(legacy);}
+        InkPage.Stroke translucent=new InkPage.Stroke(0x80d97718,.008f,new float[]{.1f,.1f,.8f,.3f}),opaque=new InkPage.Stroke(0xffd97718,.008f,new float[]{.2f,.3f,.7f,.5f});InkStore.save(ink,"legacy-0",Arrays.asList(translucent,opaque));ReaderDocument legacyMetadata=new ReaderDocument();legacyMetadata.addMarkup(0,0xfff6c343,"",Collections.singletonList(new ReaderDocument.Box(.1f,.2f,.3f,.25f)));
+        ByteArrayOutputStream upgradedBytes=new ByteArrayOutputStream();PdfAnnotationExporter.exportPdf(new Context(),legacy,ink,"legacy",legacyMetadata,PdfAnnotationExporter.PageRange.all(1),upgradedBytes,()->false,null);
+        try(PDDocument upgraded=PDDocument.load(upgradedBytes.toByteArray())){check(upgraded.getVersion()>=1.4f,"transparency did not upgrade PDF version");PDPage page=upgraded.getPage(0);int states=0;for(com.tom_roush.pdfbox.cos.COSName ignored:page.getResources().getExtGStateNames())states++;check(states==3,"expected highlight, translucent and opaque alpha resources: "+states);List<String> tokens=contentTokens(page);check(Collections.frequency(tokens,"gs")==3,"each vector mark must set alpha state");check(tokens.indexOf("f")>=0&&tokens.indexOf("f")<tokens.indexOf("S"),"highlight must be below ink");}
+        try{PdfAnnotationExporter.exportPdf(new Context(),source,ink,"export",metadata,PdfAnnotationExporter.PageRange.all(4),new ByteArrayOutputStream(),()->true,null);throw new AssertionError("cancel ignored");}catch(InterruptedIOException expected){}
+        pngMemoryBounds();PdfRenderer.Page.failWithOutOfMemory=true;try{PdfAnnotationExporter.exportPagePng(source,ink,"export",metadata,0,4096,new ByteArrayOutputStream(),()->false);throw new AssertionError("renderer OOM escaped conversion");}catch(PdfAnnotationExporter.ExportOutOfMemory expected){}finally{PdfRenderer.Page.failWithOutOfMemory=false;}check(Bitmap.lastCreated!=null&&Bitmap.lastCreated.isRecycled(),"bitmap was not recycled after OOM");
+        coordinates();System.out.println("PdfExportSmoke passed: vector overlays/layer order, per-mark alpha reset, source immutability, text retention, range export, cancellation, heap/side/pixel PNG bounds, OOM cleanup, PDF 1.4 upgrade, rotation/crop transforms (desktop PDFBox; no Android renderer/SAF validation).");
+    }
+}

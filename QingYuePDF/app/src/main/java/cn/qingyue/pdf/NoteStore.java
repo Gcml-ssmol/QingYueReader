@@ -25,6 +25,10 @@ public final class NoteStore {
         worker.execute(()->{try{synchronized(NoteStore.class){if(deleted.contains(k)||pending.get(k)!=snapshot)return;write(app,id,k,snapshot);}}catch(IOException|RuntimeException e){if(failure!=null)failure.failed("笔记保存失败："+e.getMessage());}});
     }
     private static void write(Context c,String id,String k,NoteDocument snapshot)throws IOException{File dir=directory(c,id);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("无法创建笔记目录");AtomicFile atomic=new AtomicFile(file(c,id));FileOutputStream out=null;try{out=atomic.startWrite();NoteDocument.write(out,snapshot);atomic.finishWrite(out);if(pending.get(k)==snapshot)pending.remove(k);}catch(IOException|RuntimeException e){if(out!=null)atomic.failWrite(out);throw e;}}
+    /** Called under the library transaction lock before moving a note to durable delete staging. */
+    static synchronized void flushPending(Context c,String id)throws IOException{String k=key(c,id);NoteDocument snapshot=pending.get(k);if(snapshot!=null&&!deleted.contains(k))write(c,id,k,snapshot);}
+    static synchronized void invalidate(Context c,String id)throws IOException{String k=key(c,id);pending.remove(k);deleted.add(k);}
+    static synchronized void revive(Context c,String id)throws IOException{deleted.remove(key(c,id));}
     public static synchronized void delete(Context c,String id)throws IOException{String k=key(c,id);File dir=directory(c,id);File trash=new File(dir.getParentFile(),id+".deleted-"+UUID.randomUUID());if(dir.exists()&&!dir.renameTo(trash))throw new IOException("无法移除笔记，请稍后重试");deleted.add(k);pending.remove(k);try{deleteTree(trash);}catch(IOException cleanup){worker.execute(()->{try{deleteTree(trash);}catch(IOException ignored){}});}}
     private static void deleteTree(File f)throws IOException{if(!f.exists())return;if(f.isDirectory()){File[] children=f.listFiles();if(children==null)throw new IOException("无法读取笔记目录");for(File child:children)deleteTree(child);}if(!f.delete())throw new IOException("无法移除笔记文件");}
 }
