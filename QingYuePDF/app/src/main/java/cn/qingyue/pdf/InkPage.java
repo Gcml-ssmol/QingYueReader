@@ -58,6 +58,8 @@ public final class InkPage {
     public List<Stroke> strokes(){return strokes;}
     public boolean canUndo(){return !undo.isEmpty();}
     public boolean canRedo(){return !redo.isEmpty();}
+    /** Immutable target of the next redo, shared by every open view of this ink history. */
+    List<Stroke> nextRedoSnapshot(){return redo.peek();}
     public int undoDepth(){return undo.size();}
     public int redoDepth(){return redo.size();}
     public void replace(List<Stroke> next){

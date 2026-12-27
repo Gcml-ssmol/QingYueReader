@@ -18,6 +18,7 @@ import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
@@ -45,6 +46,7 @@ import java.util.concurrent.Executors;
 
 /** Native note editor. The canvas owns drawing, history and durable note data. */
 public final class NoteActivity extends ThemedActivity {
+    private final UndoNotice undoNotice = new UndoNotice();
     private static final int PICK_IMAGE = 31;
     private static final int EXPORT_PDF = 32, EXPORT_PNG = 33;
     private static final ExecutorService IMAGES = Executors.newSingleThreadExecutor();
@@ -66,7 +68,7 @@ public final class NoteActivity extends ThemedActivity {
     private final LinkedHashMap<String, IconButton> tools = new LinkedHashMap<>();
     private int color = ToolPreferences.BLACK;
     private float penSize = 2f, markerSize = 18f, eraserSize = 30f;
-    private boolean stylusOnly, twoFingerUndo, resumed, destroyed, headerCollapsed, sourceConsumed;
+    private boolean stylusOnly, twoFingerUndo, twoFingerUndoTwice, resumed, destroyed, headerCollapsed, sourceConsumed;
     private boolean horizontalPages;
     private TextView pagesButton, textButton;
     private IconButton readModeButton, selectionButton;
@@ -98,7 +100,7 @@ public final class NoteActivity extends ThemedActivity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        common = getSharedPreferences("MainActivity", MODE_PRIVATE);
+        common = GesturePreferences.open(this);
         preferences = getSharedPreferences("note_tools", MODE_PRIVATE);
         horizontalPages=preferences.getBoolean("horizontalPages",false);
         wholeStrokeEraser=preferences.getBoolean("wholeStrokeEraser",false);lassoFreeform=preferences.getBoolean("lassoFreeform",true);lassoFilter=preferences.getInt("lassoFilter",NoteCanvasView.LASSO_ALL);
@@ -106,6 +108,7 @@ public final class NoteActivity extends ThemedActivity {
         if (name == null || name.trim().isEmpty()) name = "未命名笔记";
         stylusOnly = common.getBoolean("stylusOnly", true);
         twoFingerUndo = common.getBoolean("twoFingerUndo", true);
+        twoFingerUndoTwice = common.getBoolean("twoFingerUndoTwice", false);
         color = ToolPreferences.color(preferences, "pen", "color", common.getInt("inkColor", ToolPreferences.BLACK));
         penSize = clamp(preferences.getFloat("pen", 2f), .5f, 20f);
         markerSize = clamp(preferences.getFloat("marker", 18f), 4f, 60f);
@@ -145,10 +148,20 @@ public final class NoteActivity extends ThemedActivity {
             @Override public void changed() { updateTools(); }
             @Override public void pageAdded() { toast("已插入第 " + (document.currentPage()+1) + " 页"); refreshPageSidebars(true); schedulePageSync(); }
             @Override public void pageChanged() { refreshCurrentPage(); schedulePageSync(); }
-            @Override public void viewportPageChanged(int page) { refreshCurrentPage(); if(undo!=null){undo.setEnabled(!readOnly&&canvas.canUndo());redo.setEnabled(!readOnly&&canvas.canRedo());} }
+            @Override public void viewportPageChanged(int page) { undoNotice.refresh();refreshCurrentPage(); if(undo!=null){undo.setEnabled(!readOnly&&canvas.canUndo());redo.setEnabled(!readOnly&&canvas.canRedo());} }
             @Override public void viewportSettled() { pageSyncHandler.removeCallbacks(pendingPageSync); syncLibraryPages(); }
             @Override public void readingScrolled() { if (!headerCollapsed) setCollapsed(true); }
+            @Override public void gestureUndone() {
+                NoteCanvasView target = canvas;
+                long revision = document.revision();
+                undoNotice.show(target, () -> resumed && !destroyed && canvas == target
+                        && document.revision() == revision && target.canRedo(), target::redo);
+            }
             @Override public void error(String message) { if (!destroyed) { if (status != null) {status.setText("保存或操作失败"); status.setTextColor(0xffb75448);} if(draftContent!=null)toast(message);else if (resumed) showDialog(ReaderDialogs.message(NoteActivity.this, "笔记提示", message, true)); else toast(message); } }
+        });
+        canvas.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) undoNotice.dismiss();
+            return false;
         });
         readingBody=NoteDialogs.row(this);readingBody.setGravity(Gravity.TOP);
         pageSidebar=createPageSidebar(false);readingBody.addView(pageSidebar,new LinearLayout.LayoutParams(dp(112),-1));
@@ -532,9 +545,9 @@ public final class NoteActivity extends ThemedActivity {
     }
 
 
-    private void toolOptions(){showDialog(NoteDialogs.settings(this, stylusOnly, twoFingerUndo, (pen, undoEnabled) -> {
-            stylusOnly = pen; twoFingerUndo = undoEnabled;
-            common.edit().putBoolean("stylusOnly", pen).putBoolean("twoFingerUndo", undoEnabled).apply(); applyTool();
+    private void toolOptions(){showDialog(NoteDialogs.settings(this, stylusOnly, twoFingerUndo, twoFingerUndoTwice, (pen, undoEnabled, twice) -> {
+            stylusOnly = pen; twoFingerUndo = undoEnabled; twoFingerUndoTwice = twice;
+            common.edit().putBoolean("stylusOnly", pen).putBoolean("twoFingerUndo", undoEnabled).putBoolean("twoFingerUndoTwice", twice).apply(); applyTool();
         }, () -> {if (canvas != null) canvas.fit();}));
     }
     private NotePageSidebar createPageSidebar(boolean modal){
@@ -604,12 +617,14 @@ public final class NoteActivity extends ThemedActivity {
     }
     private void applyTool() {
         if (!tools.containsKey(tool)) tool = "pen";
-        if (canvas != null) {canvas.setNightPageDisplay(UiDisplayMode.nightPage(this));canvas.setReadOnly(readOnly);canvas.setTool(readOnly?"hand":tool, color, size(tool), stylusOnly); canvas.setTwoFingerUndoEnabled(!readOnly&&twoFingerUndo); canvas.setWholeStrokeEraser(wholeStrokeEraser);canvas.setEraserSize(eraserSize);canvas.setLassoFreeform(lassoFreeform);canvas.setLassoFilter(lassoFilter);}
+        if (canvas != null) {canvas.setNightPageDisplay(UiDisplayMode.nightPage(this));canvas.setReadOnly(readOnly);canvas.setTool(readOnly?"hand":tool, color, size(tool), stylusOnly); canvas.setTwoFingerUndoEnabled(!readOnly&&twoFingerUndo); canvas.setTwoFingerUndoTwice(twoFingerUndoTwice); canvas.setWholeStrokeEraser(wholeStrokeEraser);canvas.setEraserSize(eraserSize);canvas.setLassoFreeform(lassoFreeform);canvas.setLassoFilter(lassoFilter);}
         if (colorTool(tool)) ToolPreferences.saveColor(preferences, tool, color);
         preferences.edit().putFloat("pen", penSize).putFloat("marker", markerSize).putFloat("eraser", eraserSize).apply();
         updateTools();
     }
     private void updateTools() {
+        undoNotice.refresh();
+        if (undo != null) undo.setContentDescription(UndoNotice.buttonDescription("撤销上一步", !readOnly && twoFingerUndo, twoFingerUndoTwice));
         if(editToolsScroll!=null)editToolsScroll.setVisibility(readOnly?View.GONE:View.VISIBLE);
         for (Map.Entry<String, IconButton> entry : tools.entrySet()) {entry.getValue().setActive(!readOnly&&entry.getKey().equals(tool));entry.getValue().setEnabled(!readOnly);}
         if(readModeButton!=null){readModeButton.setActive(readOnly);readModeButton.setContentDescription(readOnly?"只读浏览中，点击返回编辑":"进入只读浏览，手写笔也不绘制");}
@@ -847,8 +862,18 @@ public final class NoteActivity extends ThemedActivity {
     private String hex(int value) {return String.format(Locale.ROOT, "#%06X", value & 0xffffff);}
     private void toast(String text) {Toast.makeText(this, text, Toast.LENGTH_LONG).show();}
     private static float clamp(float value, float minimum, float maximum) {return Float.isNaN(value) || Float.isInfinite(value) ? minimum : Math.max(minimum, Math.min(maximum, value));}
-    @Override protected void onResume() {super.onResume(); resumed = true;discardClosedTextEditor();if(textDraft!=null&&draftContent==null)showTextDraft();consumeImage();}
-    @Override protected void onPause() {resumed = false; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup();discardClosedTextEditor();captureTextDraft();if(textDialogSession!=null){textDialogLifecycle.pause(textDialogSession);textDialogSession=null;clearTextUi();}if (dialog != null) {Dialog closing=dialog;dialog=null;closing.dismiss();}if (canvas != null) {canvas.finishGesture(); if(canvas.save())syncLibraryPages();} super.onPause();}
+    @Override protected void onResume() {
+        super.onResume(); resumed = true;
+        boolean pen = common.getBoolean("stylusOnly", true);
+        boolean gesture = common.getBoolean("twoFingerUndo", true);
+        boolean twice = common.getBoolean("twoFingerUndoTwice", false);
+        if (stylusOnly != pen || twoFingerUndo != gesture || twoFingerUndoTwice != twice) {
+            stylusOnly = pen; twoFingerUndo = gesture; twoFingerUndoTwice = twice;
+            if (canvas != null) applyTool();
+        }
+        discardClosedTextEditor();if(textDraft!=null&&draftContent==null)showTextDraft();consumeImage();
+    }
+    @Override protected void onPause() {resumed = false; undoNotice.dismiss();pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup();discardClosedTextEditor();captureTextDraft();if(textDialogSession!=null){textDialogLifecycle.pause(textDialogSession);textDialogSession=null;clearTextUi();}if (dialog != null) {Dialog closing=dialog;dialog=null;closing.dismiss();}if (canvas != null) {canvas.finishGesture(); if(canvas.save())syncLibraryPages();} super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state) {writeTextDraft(state);super.onSaveInstanceState(state); state.putString("tool", tool);state.putBoolean("readOnly",readOnly); state.putBoolean("collapsed", headerCollapsed); state.putBoolean("pagesExpanded",pagesExpanded); state.putString("pendingExport", pendingExport);state.putBoolean("sourceConsumed",sourceConsumed);state.putLong("pendingSourceItemId",pendingSourceItemId);state.putString("pendingImagePageToken",pendingImagePageToken);if(document!=null)state.putInt("currentPage",document.currentPage());}
     /** Saves before the return transition starts, so onPause finds nothing left to write while it animates. */
     @Override public void finish(){if(!destroyed&&canvas!=null){canvas.finishGesture();if(canvas.save())syncLibraryPages();}super.finish();}

@@ -52,7 +52,7 @@ public class MainActivity extends ThemedActivity {
     private LinearLayout readerChrome,readerStrips,readerBody;
     private View readerChromeSpacer;
     private IconButton headerToggle;
-    private boolean headerCollapsed,twoFingerUndo=true,horizontalPaging;
+    private boolean headerCollapsed,twoFingerUndo=true,twoFingerUndoTwice,horizontalPaging;
     private PdfSearchDialog searchDialog;
     private ReaderActions readerActions;
     private DocumentEditLease editLease;
@@ -89,6 +89,7 @@ public class MainActivity extends ThemedActivity {
     private final float[] shapeWidths=new float[10];
     private final ArrayList<Integer> recentColors=new ArrayList<>();
     private boolean stylusOnly=true;
+    private SharedPreferences gesturePreferences;
     private PdfReaderView pdfView;
     private LibraryItem current;
     private int requestedPage, generation,visibleFolderCount;
@@ -128,8 +129,8 @@ public class MainActivity extends ThemedActivity {
         if(state!=null){pendingPickerDestination=state.getParcelable("pendingPickerDestination");pendingPickerKind=state.getInt("pendingPickerKind");}
         BG=AppColors.BACKGROUND;INK=AppColors.INK;MUTED=AppColors.MUTED;ACCENT=AppColors.ACCENT_DARK;
         thumbnails=new LibraryThumbnailLoader(this);
-        stylusOnly=getPreferences(0).getBoolean("stylusOnly",true);
-        twoFingerUndo=getPreferences(0).getBoolean("twoFingerUndo",true);
+        gesturePreferences=GesturePreferences.open(this);
+        readGesturePreferences();
         horizontalPaging=getPreferences(0).getBoolean("horizontalPaging",false);
         inkColor=ToolPreferences.color(getPreferences(0),"pen","inkColor",ToolPreferences.BLACK);
         inkWidth=ToolSize.clamp(1,getPreferences(0).getFloat("penSize",0.006f));
@@ -884,7 +885,7 @@ public class MainActivity extends ThemedActivity {
         readerActions.setPageInsertion(this::showPdfInsertionOptions);
         readerActions.setSourceConsumer(source->{reloadLibraryOnResume=true;NoteSourceActions.show(this,source);});
         readerActions.setAdvancedToolSelection(tool->{if(pdfView!=null&&current!=null&&current.id.equals(openId)){selectInkMode(tool);if(tool==4)penSettings(tool,colorButton);}});
-        pdfView.setTwoFingerUndoEnabled(twoFingerUndo);
+        applyReaderUndoGesture();
         pdfView.setHorizontalPaging(horizontalPaging);
         if(pendingReaderViewport!=null&&d.id.equals(pendingReaderViewportId)){pdfView.restoreViewport(pendingReaderViewport);pendingReaderViewport=null;pendingReaderViewportId="";}
         canvas.addView(pdfView,new FrameLayout.LayoutParams(-1,-1));
@@ -969,9 +970,9 @@ public class MainActivity extends ThemedActivity {
         if(AppColors.isClassic())addIcon(toolbar,b);else{b.setVisualLabel(new String[]{"手指","钢笔","圆珠笔","铅笔","荧光笔","橡皮"}[i]);toolbar.addView(b,new LinearLayout.LayoutParams(dp(50),dp(62)));}}
         View divider=new View(this);divider.setBackgroundColor(AppColors.BORDER);LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(dp(1),dp(22));gap.setMargins(dp(5),0,dp(5),0);toolbar.addView(divider,gap);
         addIcon(toolbar,icon("text","添加或管理 PDF 文字框",v->showPdfTextTools()));
-        undoButton=icon("undo",twoFingerUndo?"撤销本页笔迹；也可双指轻点页面":"撤销本页笔迹",v->{if(pdfView!=null)pdfView.undo();});redoButton=icon("redo","重做本页笔迹",v->{if(pdfView!=null)pdfView.redo();});addIcon(toolbar,undoButton);addIcon(toolbar,redoButton);
+        undoButton=icon("undo",UndoNotice.buttonDescription("撤销本页笔迹",twoFingerUndo,twoFingerUndoTwice),v->{if(pdfView!=null)pdfView.undo();});redoButton=icon("redo","重做本页笔迹",v->{if(pdfView!=null)pdfView.redo();});addIcon(toolbar,undoButton);addIcon(toolbar,redoButton);
         colorButton=new ColorSwatch(this,inkColor,"笔迹颜色与调色盘");colorButton.setOnClickListener(v->{if(ToolPreferences.pdfToolName(inkMode)==null)selectInkMode(1);penSettings(inkMode,v);});colorButton.setOnLongClickListener(v->{if(ToolPreferences.pdfToolName(inkMode)==null)selectInkMode(1);penSettings(inkMode,v);return true;});toolbar.addView(colorButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        stylusButton=icon("stylus","切换仅手写笔绘制",v->{stylusOnly=!stylusOnly;getPreferences(0).edit().putBoolean("stylusOnly",stylusOnly).apply();applyTool();toast(stylusOnly?"仅手写笔绘制；手指滚动与翻页":"已允许手指绘制；双指可以移动页面");});addIcon(toolbar,stylusButton);
+        stylusButton=icon("stylus","切换仅手写笔绘制",v->{stylusOnly=!stylusOnly;gesturePreferences.edit().putBoolean("stylusOnly",stylusOnly).apply();applyTool();toast(stylusOnly?"仅手写笔绘制；手指滚动与翻页":"已允许手指绘制；双指可以移动页面");});addIcon(toolbar,stylusButton);
         scroll.addView(toolbar);strip.addView(scroll,new LinearLayout.LayoutParams(0,dp(AppColors.isClassic()?52:66),1));
         LinearLayout.LayoutParams toolsParams=new LinearLayout.LayoutParams(-1,dp(AppColors.isClassic()?52:68));if(!AppColors.isClassic()){toolsParams.setMargins(dp(10),0,dp(10),dp(3));strip.setBackground(shape(AppColors.SURFACE,16));}readerStrips.addView(strip,toolsParams);pdfEditStrip=strip;
         strip=row();strip.setGravity(Gravity.CENTER_VERTICAL);strip.setPadding(dp(8),0,dp(8),0);
@@ -1055,14 +1056,34 @@ public class MainActivity extends ThemedActivity {
     }
     private void closeReaderDialog(){if(readerDialog!=null){Dialog dialog=readerDialog;readerDialog=null;dialog.dismiss();}}
     private void trackReaderDialog(Dialog dialog){readerDialog=dialog;dialog.setOnDismissListener(v->{if(readerDialog==dialog)readerDialog=null;});}
+    private void readGesturePreferences() {
+        boolean pen = gesturePreferences.getBoolean("stylusOnly", true);
+        twoFingerUndo = gesturePreferences.getBoolean("twoFingerUndo", true);
+        twoFingerUndoTwice = gesturePreferences.getBoolean("twoFingerUndoTwice", false);
+        if (pen != stylusOnly) {
+            stylusOnly = pen;
+            if (pdfView != null) {
+                pdfView.setTool(inkMode, inkColor, toolSize(inkMode), inkMode == 4 ? localEraserSize : eraserSize, pen);
+                updateInkTools();
+            }
+        }
+        applyReaderUndoGesture();
+    }
+    private void applyReaderUndoGesture() {
+        if (pdfView != null) {
+            pdfView.setTwoFingerUndoEnabled(twoFingerUndo);
+            pdfView.setTwoFingerUndoTwice(twoFingerUndoTwice);
+        }
+        if (undoButton != null) undoButton.setContentDescription(UndoNotice.buttonDescription("撤销本页笔迹", twoFingerUndo, twoFingerUndoTwice));
+    }
     private void readerSettings(){
         if(pdfView==null)return;final PdfReaderView target=pdfView;target.pause();closeReaderDialog();
-        trackReaderDialog(ReaderDialogs.settings(this,horizontalPaging,twoFingerUndo,(horizontal,undo)->{
+        trackReaderDialog(ReaderDialogs.settings(this,horizontalPaging,twoFingerUndo,twoFingerUndoTwice,(horizontal,undo,twice)->{
             if(dead||pdfView!=target)return;
-            horizontalPaging=horizontal;twoFingerUndo=undo;
-            getPreferences(0).edit().putBoolean("horizontalPaging",horizontal).putBoolean("twoFingerUndo",undo).apply();
-            target.setHorizontalPaging(horizontal);target.setTwoFingerUndoEnabled(undo);updatePagingControls();
-            if(undoButton!=null)undoButton.setContentDescription(undo?"撤销本页编辑；也可双指轻点页面":"撤销本页编辑");
+            horizontalPaging=horizontal;twoFingerUndo=undo;twoFingerUndoTwice=twice;
+            getPreferences(0).edit().putBoolean("horizontalPaging",horizontal).apply();
+            gesturePreferences.edit().putBoolean("twoFingerUndo",undo).putBoolean("twoFingerUndoTwice",twice).apply();
+            target.setHorizontalPaging(horizontal);applyReaderUndoGesture();updatePagingControls();
         },this::showNightPageOptions));
     }
     private void showNightPageOptions(){
@@ -1271,7 +1292,7 @@ public class MainActivity extends ThemedActivity {
         if(current!=null){out.putString("doc",current.id);out.putBoolean("headerCollapsed",headerCollapsed);out.putString("readerQuery",searchDialog==null?readerQuery:searchDialog.getQuery());PdfReaderView.ViewportSnapshot view=pdfView==null?pendingReaderViewport:pdfView.captureViewport();if(view!=null){out.putString("readerViewportId",current.id);out.putInt("readerViewportPage",view.page);out.putFloat("readerViewportZoom",view.zoom);out.putFloat("readerViewportX",view.anchorX);out.putFloat("readerViewportY",view.anchorY);out.putBoolean("readerViewportHorizontal",view.horizontalPaging);}}
         out.putString("exportDocumentId",exportDocumentId);out.putInt("exportFrom",exportFrom);out.putInt("exportTo",exportTo);out.putBoolean("exportSigned",exportSigned);out.putParcelable("pendingPickerDestination",pendingPickerDestination);out.putInt("pendingPickerKind",pendingPickerKind);}
     @Override protected void onPause(){dismissToolPopup();closeReaderDialog();closeSearch();if(readerActions!=null)readerActions.pauseDialogs();if(pdfView!=null)pdfView.pause();boolean pageSaved=flushPageSave();if(initialized&&!pdfOpening&&inserting==null&&pageSaved){save();if(current!=null)scheduleModifiedRefresh(current);}super.onPause();}
-    @Override protected void onResume(){super.onResume();stylusOnly=getPreferences(0).getBoolean("stylusOnly",true);twoFingerUndo=getPreferences(0).getBoolean("twoFingerUndo",true);if(!initialized||pdfOpening||inserting!=null)return;
+    @Override protected void onResume(){super.onResume();readGesturePreferences();if(!initialized||pdfOpening||inserting!=null)return;
         String openedNote=lastOpenedNoteId;boolean reload=reloadLibraryOnResume||!openedNote.isEmpty();lastOpenedNoteId="";reloadLibraryOnResume=false;
         if(reload){requestLibraryReload(openedNote);return;}if(current==null)populate();}
     @Override protected void onDestroy(){dead=true;generation++;pageSaveHandler.removeCallbacks(pendingPageSave);if(importSession!=null)importSession.detach(importListener);if(backupSession!=null)backupSession.detach(backupListener);dismissImportDialog();dismissBackupDialog();releaseView();if(libraryAdapter!=null){libraryAdapter.dispose();libraryAdapter=null;}if(isFinishing()&&!pendingImportOfferId.isEmpty())pendingImportOffers.remove(pendingImportOfferId);if(thumbnails!=null){thumbnails.close();thumbnails=null;}super.onDestroy();}

@@ -31,7 +31,7 @@ import android.widget.TextView;
 public final class NoteDialogs {
     private NoteDialogs() { }
     public interface Created { void created(String name, String template, String size); }
-    public interface PreferencesChanged { void changed(boolean stylusOnly, boolean twoFingerUndo); }
+    public interface PreferencesChanged { void changed(boolean stylusOnly, boolean twoFingerUndo, boolean twice); }
 
     public static Dialog create(Activity owner, Created callback) {
         Card card = new Card(owner);
@@ -144,18 +144,25 @@ public final class NoteDialogs {
         return card;
     }
 
-    public static Dialog settings(Activity owner, boolean stylusOnly, boolean twoFingerUndo, PreferencesChanged changed, Runnable fit) {
+    public static Dialog settings(Activity owner, boolean stylusOnly, boolean twoFingerUndo, boolean twice, PreferencesChanged changed, Runnable fit) {
         Card card = new Card(owner);
         header(card, "笔记设置", "让书写更顺手", "settings");
-        final boolean[] values = {stylusOnly, twoFingerUndo};
+        final boolean[] values = {stylusOnly, twoFingerUndo, twice};
+        final LinearLayout[] twiceRow = new LinearLayout[1];
         gap(card.body, 20);
         toggle(card, "仅手写笔绘制", "手指只移动画布，图片可用手指调整", stylusOnly, checked -> {
-            values[0] = checked; changed.changed(values[0], values[1]);
+            values[0] = checked; changed.changed(values[0], values[1], values[2]);
         });
         gap(card.body, 10);
-        toggle(card, "双指轻点撤销", "同时短按并抬起两根手指", twoFingerUndo, checked -> {
-            values[1] = checked; changed.changed(values[0], values[1]);
+        toggle(card, "双指轻点撤销", "用两根手指同时轻点画布，撤销上一步编辑", twoFingerUndo, checked -> {
+            values[1] = checked; changed.changed(values[0], values[1], values[2]);
+            if (twiceRow[0] != null) ReaderDialogs.setSwitchRowEnabled(twiceRow[0], checked);
         });
+        gap(card.body, 10);
+        twiceRow[0] = toggle(card, "连点两下才撤销", "两根手指连续轻点两下，书写时更不易误触", twice, checked -> {
+            values[2] = checked; changed.changed(values[0], values[1], values[2]);
+        });
+        ReaderDialogs.setSwitchRowEnabled(twiceRow[0], twoFingerUndo);
         gap(card.body, 20);
         Button reset = button(owner, "恢复画布位置与缩放", false);
         reset.setOnClickListener(v -> {card.dismiss(); fit.run();});
@@ -173,7 +180,7 @@ public final class NoteDialogs {
     }
 
     private interface Toggled { void changed(boolean checked); }
-    private static void toggle(Card card, String title, String detail, boolean checked, Toggled callback) {
+    private static LinearLayout toggle(Card card, String title, String detail, boolean checked, Toggled callback) {
         LinearLayout group = row(card.owner);
         group.setPadding(dp(card.owner, 14), dp(card.owner, 12), dp(card.owner, 12), dp(card.owner, 12));
         group.setBackground(shape(card.owner, AppColors.BACKGROUND, 14));
@@ -192,6 +199,7 @@ public final class NoteDialogs {
         group.addView(toggle, new LinearLayout.LayoutParams(-2, dp(card.owner, 48)));
         group.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
         card.body.addView(group, new LinearLayout.LayoutParams(-1, -2));
+        return group;
     }
 
     private static void header(Card card, String title, String subtitle, String kind) {

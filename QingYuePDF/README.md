@@ -1,6 +1,8 @@
-# 晴阅 1.17.1-test
+# 晴阅 1.17.2
 
-Android 测试版本为 1.17.1-test（versionCode 30）。本版合入 preview2 的手写笔刷、笔迹预测、惯性滑动、PDF 双击缩放及阅读界面动效。笔记、草稿和 PDF 均可放大并还原到打开时的适配大小。使用原 1.17.0 安装包的用户可以覆盖安装。
+Android 正式版 1.17.2（versionCode 32）沿用原版晴阅的包名和签名，可覆盖升级。PDF、笔记和草稿在用笔期间会过滤笔尖附近的掌触。手势撤销后可以点提示中的「重做」。在批注或笔记设置中，可选择双指轻点一次或两次撤销。
+
+1.17.1-test 合入了 preview2 的手写笔刷、笔迹预测、惯性滑动、PDF 双击缩放及阅读界面动效。笔记、草稿和 PDF 均可放大并还原到打开时的适配大小。
 
 ## 阅读显示、导入排版与界面整理
 
@@ -210,20 +212,22 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 安装
 
-安装 `qingyue-pdf-1.13.4.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 22，目标 API 35。正式 APK 须沿用原签名，覆盖安装可保留数据；不要先卸载旧版。更新前建议保存一份 `.qyb`。多页笔记保存为 v3，更新后请继续使用本版或更新版本，旧版不能读取新笔记格式。
+打开 `qingyue-pdf-1.17.2.apk` 即可安装。已安装原版「晴阅」的设备会提示更新，并保留现有资料。包名为 `cn.qingyue.pdf`，版本代码为 32，支持 Android 6.0（API 23）及以上，目标 API 为 35。并行安装的「晴阅测试」有独立的资料库。
 
-    adb install -r .\qingyue-pdf-1.13.4.apk
+可用 `.qyb` 备份资料。多页笔记使用 v3 格式，打开时需要支持这一格式的版本。
+
+    adb install -r .\qingyue-pdf-1.17.2.apk
 
 ## 构建与验证
 
 需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。依赖与许可证随源码提供；包含 Android Studio / Gradle 配置，未附 Gradle Wrapper。
 
-    .\build-apk.ps1 -SdkRoot 'C:\path\to\android-sdk' -BuildDirectory 'C:\path\to\build'
+    .\build-apk.ps1 -SdkRoot 'C:\path\to\android-sdk' -BuildDirectory 'C:\path\to\build' -SigningKey 'C:\path\to\original.keystore'
     .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle,recognition,library-sidebar,pdf-text-import,global-search,ocr-sidecar-v2,appearance,interaction,navigation-layout,pdf-page-insertion,page-insertion-ui,render-performance
     .\tests\global-search\run-current-providers.ps1 -BuildDirectory 'C:\path\to\provider-tests'
     .\tests\recognition\run-pdf-export.ps1 -FontFile '.\app\src\main\assets\ocr\ocr-font.ttf'
 
-构建目录若没有 `local-test.keystore`，脚本会生成新的本地测试签名；覆盖旧版需要原签名。私钥不随源码交付。脚本校验依赖、编译 Java/DEX、打包 PDF 字体资源与许可证，并对齐和验证签名。POI 未使用的桌面绘图与 OSGi 类存在既有 D8 警告；正文解析路径有真实依赖烟测。
+正式构建通过 `-SigningKey` 传入项目原签名，私钥单独保管。本地开发省略此参数时，脚本会使用构建目录的 `local-test.keystore`，首次生成本地开发密钥。脚本校验依赖、编译 Java/DEX、打包 PDF 字体资源与许可证，并对齐和验证签名。POI 未使用的桌面绘图与 OSGi 类存在既有 D8 警告；正文解析路径有真实依赖烟测。
 
 OCR 原生库、离线模型与字体均附来源和许可证，构建检查其 SHA-256 与 arm64 ELF 的 16 KB 对齐；原生库以不压缩方式写入 APK。静态中文字体合成过程见 `third-party/ocr/FONT-PROVENANCE.md`。
 

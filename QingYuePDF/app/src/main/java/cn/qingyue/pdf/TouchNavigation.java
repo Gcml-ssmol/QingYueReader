@@ -15,7 +15,9 @@ public final class TouchNavigation {
     public static final class Guard {
         private long lastPen = Long.MIN_VALUE / 2;
         private boolean blocked;
-        public void pen(long time) { lastPen = time; blocked = true; }
+        public void pen(long time) { lastPen = Math.max(lastPen, time); blocked = true; }
+        public void block() { blocked = true; }
+        public void reset() { lastPen = Long.MIN_VALUE / 2; blocked = true; }
         /** A pen or palm contaminates the whole touch sequence, including its remaining fingers. */
         public boolean allow(int action, long time, boolean hasPen, boolean safe) {
             if (hasPen) pen(time);

@@ -14,7 +14,7 @@ import java.util.concurrent.*;
 public final class NoteCanvasView extends View {
     public static final int LASSO_HANDWRITING=NoteEditorOps.HANDWRITING,LASSO_GRAPHICS=NoteEditorOps.GRAPHICS,
             LASSO_TEXT=NoteEditorOps.TEXT,LASSO_IMAGE=NoteEditorOps.IMAGE,LASSO_ALL=NoteEditorOps.ALL;
-    public interface Host {void changed();void error(String message);default void readingScrolled(){} default void pageAdded(){} default void pageChanged(){} default void viewportPageChanged(int page){} default void viewportSettled(){}}
+    public interface Host {void changed();void error(String message);default void gestureUndone(){} default void readingScrolled(){} default void pageAdded(){} default void pageChanged(){} default void viewportPageChanged(int page){} default void viewportSettled(){}}
     private static final ExecutorService imageWorker=Executors.newSingleThreadExecutor();
     private final NoteDocument document;
     private final String noteId;
@@ -33,7 +33,8 @@ public final class NoteCanvasView extends View {
     private long selected;
     private int active=-1,actionMode; // 1 ink/shape, 2 eraser, 3 pan, 4 image drag, 5 image resize, 6 lasso, 7 group move, 8 group scale
     private boolean activePen,multi,panStarted;
-    private final TouchNavigation.Guard navigationGuard=new TouchNavigation.Guard();
+    private final PalmEvents palmEvents;
+    private boolean twoFingerTwice;
     private final TouchNavigation.Pinch pinch;
     private final TouchNavigation.PageDrag pageDrag=new TouchNavigation.PageDrag();
     private double startX,startY,lastWorldX,lastWorldY;
@@ -93,10 +94,14 @@ public final class NoteCanvasView extends View {
     private int slideDirection;
     private long slideStarted;
 
-    public NoteCanvasView(Context context,NoteDocument document,String noteId,Host host){super(context);this.document=document;this.noteId=noteId;this.host=host;pageLayout=document.infinite()?null:new NotePageLayout(document.width,document.height,24);twoFinger=new TwoFingerTap(dp(7));pinch=new TouchNavigation.Pinch(getResources().getDisplayMetrics().density);prediction=new InkPrediction(context);scroller=new OverScroller(context);setFocusable(true);setContentDescription("笔记画布，单指拖动画布，双指缩放；选择图片后可拖动与缩放");setLayerType(View.LAYER_TYPE_HARDWARE,null);}
+    public NoteCanvasView(Context context,NoteDocument document,String noteId,Host host){super(context);this.document=document;this.noteId=noteId;this.host=host;pageLayout=document.infinite()?null:new NotePageLayout(document.width,document.height,24);twoFinger=new TwoFingerTap(dp(7));palmEvents=new PalmEvents(getResources().getDisplayMetrics());pinch=new TouchNavigation.Pinch(getResources().getDisplayMetrics().density);prediction=new InkPrediction(context);scroller=new OverScroller(context);setFocusable(true);setContentDescription("笔记画布，单指拖动画布，双指缩放；选择图片后可拖动与缩放");setLayerType(View.LAYER_TYPE_HARDWARE,null);}
     public void setNightPageDisplay(boolean enabled){if(nightPageDisplay!=enabled){nightPageDisplay=enabled;invalidate();}}
     public boolean isNightPageDisplayEnabled(){return nightPageDisplay;}
-    public void setTool(String tool,int color,float widthPt,boolean stylusOnly){finishGesture();this.tool=tool;this.color=color;this.width=Math.max(.2f,Math.min(100,widthPt));this.stylusOnly=stylusOnly;if(!"select".equals(tool)){selected=0;imagePreview=null;}if(!"lasso".equals(tool))selection.clear();invalidate();}
+    public void setTool(String tool,int color,float widthPt,boolean stylusOnly){
+        finishGesture();
+        if ("hand".equals(tool) && !"hand".equals(this.tool)) palmEvents.reset();
+        this.tool=tool;this.color=color;this.width=Math.max(.2f,Math.min(100,widthPt));this.stylusOnly=stylusOnly;if(!"select".equals(tool)){selected=0;imagePreview=null;}if(!"lasso".equals(tool))selection.clear();invalidate();
+    }
     /** Mirrors the system animation setting; the page slide is skipped when animations are off. */
     public void setMotionEnabled(boolean enabled){motionEnabled=enabled;if(!enabled)slideItems=null;}
     /** Used when the pen's eraser end or side button erases while a writing tool is selected. */
@@ -107,7 +112,8 @@ public final class NoteCanvasView extends View {
     public void setWholeStrokeEraser(boolean whole){finishGesture();wholeStrokeEraser=whole;}
     public int selectionCount(){return selection.size();}
     public boolean hasClipboard(){return !clipboard.isEmpty();}
-    public void setTwoFingerUndoEnabled(boolean enabled){twoFingerEnabled=enabled;twoFinger.reset();}
+    public void setTwoFingerUndoEnabled(boolean enabled){twoFingerEnabled=enabled;twoFinger.reset();palmEvents.resetRepeat();}
+    public void setTwoFingerUndoTwice(boolean twice){twoFingerTwice=twice;palmEvents.resetRepeat();}
     public void setReadOnly(boolean enabled){if(readOnly==enabled)return;cancelGesture();readOnly=enabled;selected=0;selection.clear();invalidate();}
     private boolean continuous(){return pageLayout!=null&&!horizontalPages;}
     public void setHorizontalPages(boolean horizontal){if(horizontalPages==horizontal)return;finishGesture();slideItems=null;syncViewport();if(initialized&&pageLayout!=null)cy+=horizontal?-pageLayout.top(document.currentPage()):pageLayout.top(document.currentPage());horizontalPages=horizontal;baseZoom=fittedScale();constrainViewport();syncViewport();invalidate();}
@@ -310,26 +316,37 @@ public final class NoteCanvasView extends View {
         if(action==MotionEvent.ACTION_DOWN){endFling();slideItems=null;recycleVelocity();velocity=VelocityTracker.obtain();}
         if(velocity!=null)velocity.addMovement(event);
         if(action==MotionEvent.ACTION_DOWN&&getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
-        boolean hasPen=false,safe=event.getPointerCount()<=2;
-        for(int i=0;i<event.getPointerCount();i++){
-            boolean pen=isPen(event.getToolType(i));hasPen|=pen;
-            if(!pen&&!TouchNavigation.safeContact(event.getToolType(i),event.getTouchMajor(i),event.getSize(i),getResources().getDisplayMetrics().density))safe=false;
+        PalmEvents.Owner owner = palmEvents.route(event);
+        if (owner != PalmEvents.Owner.FINGERS) {
+            twoFinger.reject();
+            pinch.reset();
+            if (owner == PalmEvents.Owner.BLOCKED || action == MotionEvent.ACTION_CANCEL
+                    || activePen && changed == active && PalmEvents.palmCanceled(event)) {
+                if (active >= 0 || multi) cancelGesture();
+                recycleVelocity();
+                multi = false;
+                return true;
+            }
         }
-        boolean touchAllowed=navigationGuard.allow(action,event.getEventTime(),hasPen,safe);
-        if(!touchAllowed){twoFinger.reject();pinch.reset();if(!hasPen&&!activePen){cancelGesture();multi=false;return true;}}
-        boolean undoTap=false;
-        if(touchAllowed&&twoFingerEnabled){int n=event.getPointerCount();int[] ids=new int[n],tools=new int[n];float[] xs=new float[n],ys=new float[n];for(int i=0;i<n;i++){ids[i]=event.getPointerId(i);tools[i]=event.getToolType(i);xs[i]=event.getX(i);ys[i]=event.getY(i);}undoTap=twoFinger.event(action,changed,event.getEventTime(),ids,tools,xs,ys);}
-        if(undoTap){cancelGesture();undo();return true;}
-        if(action==MotionEvent.ACTION_CANCEL){cancelGesture();recycleVelocity();pinch.reset();multi=false;return true;}
+        if (owner == PalmEvents.Owner.FINGERS && twoFingerEnabled && palmEvents.trackTap(event, twoFinger)) {
+            cancelGesture();
+            if (palmEvents.acceptsUndo(twoFinger, event.getEventTime(), twoFingerTwice) && canUndo()) {
+                undo();
+                host.gestureUndone();
+            }
+            return true;
+        }
         if(action==MotionEvent.ACTION_DOWN){multi=false;pinch.reset();pageDrag.reset();gestureStartedAt=event.getEventTime();gestureStartX=event.getX();gestureStartY=event.getY();int i=event.getActionIndex();active=changed;activePen=isPen(event.getToolType(i));hovering=false;sample(event,i);begin(event.getX(i),event.getY(i),event.getToolType(i));startInk(event,i);return true;}
         // A pen owns every event in its sequence. Its palm never becomes a pinch pointer.
         if(activePen&&active>=0){int i=event.findPointerIndex(active);if(i<0){cancelGesture();return true;}if(action==MotionEvent.ACTION_MOVE)moveSamples(event,i);else if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP)&&changed==active){sample(event,i);move(event.getX(i),event.getY(i));finishGesture();multi=true;}return true;}
         if(action==MotionEvent.ACTION_POINTER_DOWN){
-            int stylus=-1;for(int i=0;i<event.getPointerCount();i++)if(isPen(event.getToolType(i))){stylus=i;break;}
+            int stylus=event.getActionIndex();
             cancelGesture();pageDrag.reset();recycleVelocity();
-            if(stylus>=0){active=event.getPointerId(stylus);activePen=true;gestureStartX=event.getX(stylus);gestureStartY=event.getY(stylus);gestureStartedAt=event.getEventTime();sample(event,stylus);begin(event.getX(stylus),event.getY(stylus),event.getToolType(stylus));startInk(event,stylus);return true;}
+            if(isPen(event.getToolType(stylus))){active=event.getPointerId(stylus);activePen=true;gestureStartX=event.getX(stylus);gestureStartY=event.getY(stylus);gestureStartedAt=event.getEventTime();sample(event,stylus);begin(event.getX(stylus),event.getY(stylus),event.getToolType(stylus));startInk(event,stylus);return true;}
+            if(owner==PalmEvents.Owner.PEN)return true;
             multi=true;setPinch(event);return true;
         }
+        if(owner==PalmEvents.Owner.PEN)return true;
         if(multi){
             if(action==MotionEvent.ACTION_MOVE&&event.getPointerCount()==2){
                 if(pinch.move(event.getPointerId(0),event.getPointerId(1),event.getX(0),event.getY(0),event.getX(1),event.getY(1),twoFinger.pairPending())){
@@ -366,7 +383,7 @@ public final class NoteCanvasView extends View {
                 &&("eraser".equals(tool)||event.getToolType(0)==MotionEvent.TOOL_TYPE_ERASER||((event.getButtonState()&MotionEvent.BUTTON_STYLUS_PRIMARY)!=0&&drawingTool()));
         if(eraser){hoverX=event.getX();hoverY=event.getY();}
         if(eraser||hovering){hovering=eraser;invalidate();}
-        if(isPen(event.getToolType(0))){navigationGuard.pen(event.getEventTime());pinch.reset();twoFinger.reject();if(!activePen){cancelGesture();multi=false;}}
+        if(isPen(event.getToolType(0)) && palmEvents.hover(event)){pinch.reset();twoFinger.reject();if(!activePen){cancelGesture();multi=false;}}
         return super.onHoverEvent(event);
     }
     @Override public boolean performClick(){super.performClick();return true;}
@@ -515,7 +532,7 @@ public final class NoteCanvasView extends View {
         double ratio=(imageOriginal.right()-imageOriginal.left())/(imageOriginal.bottom()-imageOriginal.top());double ax=resizeCorner%2==0?imageOriginal.right():imageOriginal.left(),ay=resizeCorner<2?imageOriginal.bottom():imageOriginal.top();double signX=resizeCorner%2==0?-1:1,signY=resizeCorner<2?-1:1;double w=Math.max(dp(20)/zoom,Math.max((x-ax)*signX,(y-ay)*signY*ratio)),h=w/ratio;if(!document.infinite()){double maxW=signX<0?ax:document.width-ax,maxH=signY<0?ay:document.height-ay;double s=Math.min(1,Math.min(maxW/w,maxH/h));w*=s;h*=s;}if(w>.1&&h>.1)imagePreview=imageOriginal.bounds(signX<0?ax-w:ax,signY<0?ay-h:ay,w,h);}
     private int handleAt(NoteDocument.Item item,float x,float y){for(int i=0;i<4;i++)if(Math.hypot(x-sx(i%2==0?item.left():item.right()),y-sy(i<2?item.top():item.bottom()))<=dp(20))return i;return -1;}
     private NoteDocument.Item imageAt(double x,double y){List<NoteDocument.Item> items=document.items();for(int i=items.size()-1;i>=0;i--){NoteDocument.Item item=items.get(i);if((item.type==NoteDocument.IMAGE||item.type==NoteDocument.TEXT)&&item.near(x,y,0))return item;}return null;}
-    public void finishGesture(){if(disposed)return;endFling();boolean didChange=false,selectionChanged=false;try{
+    public void finishGesture(){if(disposed)return;palmEvents.resetRepeat();endFling();boolean didChange=false,selectionChanged=false;try{
         if(actionMode==1&&live.active()){
             // Smoothing trails the pen by a pixel or two: end the stroke where the pen actually lifted.
             if(live.size()>1&&live.size()<50000&&Math.hypot(lastWorldX-live.lastX(),lastWorldY-live.lastY())*zoom>=.7)live.add(lastWorldX,lastWorldY,live.lastFactor());

@@ -14,6 +14,12 @@ public final class TwoFingerTap {
     public void reject(){state=REJECTED;}
     public boolean firstPending(){return state==FIRST;}
     public boolean pairPending(){return state==PAIR||state==LIFTED;}
+    /** When and where the last recognized tap's fingers first came down, for the palm policy. */
+    public long startedAt(){return started;}
+    public float firstX(){return firstX;}
+    public float firstY(){return firstY;}
+    public float secondX(){return secondX;}
+    public float secondY(){return secondY;}
 
     /** Action values match MotionEvent. Coordinates must stay in a stable screen space. */
     public boolean event(int action,int changedId,long time,int[] ids,int[] tools,float[] xs,float[] ys){
