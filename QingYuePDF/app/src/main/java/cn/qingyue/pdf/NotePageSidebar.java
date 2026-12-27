@@ -9,13 +9,13 @@ import android.widget.*;
 
 /** Visible rows only; page tools never sit above the editor's toolbar. */
 final class NotePageSidebar extends LinearLayout {
-    interface Actions { void select(int page); void move(int from,int to); void insert(int page); void close(); }
+    interface Actions { void select(int page); void move(int from,int to); void insert(int page); void append(); void close(); }
     private final NoteDocument document;
     private final String noteId;
     private final Actions actions;
     private final ListView list;
     private final BaseAdapter adapter;
-    private final TextView title,insertButton;
+    private final TextView title,insertButton,appendButton;
     private final IconButton up,down;
     private int previousPage=-1,previousCount=-1;
     NotePageSidebar(Context context,NoteDocument document,String noteId,Actions actions){
@@ -28,7 +28,8 @@ final class NotePageSidebar extends LinearLayout {
                 int height=Math.round(Math.max(72,getWidth()-dp(24))*1.35f);if(row.preview.getLayoutParams().height!=height)row.preview.setLayoutParams(new LayoutParams(-1,height));updateRow(row);return row.card;
             }};list.setAdapter(adapter);addView(list,new LayoutParams(-1,0,1));
         LinearLayout ordering=new LinearLayout(context);ordering.setGravity(Gravity.CENTER);up=new IconButton(context,"up","将当前页上移");down=new IconButton(context,"down","将当前页下移");up.setOnClickListener(v->{int page=document.currentPage();if(page>0)actions.move(page,page-1);});down.setOnClickListener(v->{int page=document.currentPage();if(page+1<document.pageCount())actions.move(page,page+1);});ordering.addView(up,new LayoutParams(0,dp(44),1));ordering.addView(down,new LayoutParams(0,dp(44),1));addView(ordering);
-        insertButton=label("＋ 插入空白页",12);insertButton.setTextColor(AppColors.ACCENT_DARK);insertButton.setOnClickListener(v->actions.insert(document.currentPage()));addView(insertButton,new LayoutParams(-1,dp(48)));refresh(true);
+        insertButton=label("插入空白页",12);insertButton.setTextColor(AppColors.ACCENT_DARK);insertButton.setOnClickListener(v->actions.insert(document.currentPage()));addView(insertButton,new LayoutParams(-1,dp(44)));
+        appendButton=label("＋ 添加草稿纸",12);appendButton.setTextColor(AppColors.ACCENT_DARK);appendButton.setBackground(NoteDialogs.shape(context,AppColors.SOFT,12));appendButton.setOnClickListener(v->actions.append());addView(appendButton,new LayoutParams(-1,dp(44)));refresh(true);
     }
     private final class Row {
         final LinearLayout card=new LinearLayout(getContext());final NotePagePreviewView preview=new NotePagePreviewView(getContext(),document,noteId,0);
@@ -37,9 +38,23 @@ final class NotePageSidebar extends LinearLayout {
     }
     private void updateRow(Row row){boolean selected=row.page==document.currentPage();row.border.setColor(selected?AppColors.SOFT:AppColors.BACKGROUND);row.border.setStroke(dp(selected?2:1),selected?AppColors.ACCENT:AppColors.BORDER);row.number.setText((selected?"● ":"")+(row.page+1)+" / "+document.pageCount());row.card.setContentDescription("第 "+(row.page+1)+" 页"+(selected?"，当前页":"，点击跳转")+"，长按插入空白页");row.preview.invalidate();}
     void refresh(boolean force){
-        int page=document.currentPage(),count=document.pageCount();title.setText("页面 · "+count);insertButton.setContentDescription("在当前第 "+(page+1)+" 页之前或之后插入空白页");up.setEnabled(page>0);down.setEnabled(page+1<count);
+        int page=document.currentPage(),count=document.pageCount();title.setText("页面 · "+count);insertButton.setContentDescription("在当前第 "+(page+1)+" 页之前或之后插入空白页");appendButton.setContentDescription("在末尾追加第 "+(count+1)+" 页草稿纸");up.setEnabled(page>0);down.setEnabled(page+1<count);
         if(force||count!=previousCount)adapter.notifyDataSetChanged();else for(int i=0;i<list.getChildCount();i++)updateRow((Row)list.getChildAt(i).getTag());
         if(page!=previousPage&&(page<list.getFirstVisiblePosition()||page>list.getLastVisiblePosition()))list.setSelection(page);previousPage=page;previousCount=count;
+    }
+    void refreshSelection(){
+        int page=document.currentPage(),count=document.pageCount();
+        title.setText("页面 · "+count);up.setEnabled(page>0);down.setEnabled(page+1<count);
+        for(int i=0;i<list.getChildCount();i++){
+            Row row=(Row)list.getChildAt(i).getTag();
+            boolean selected=row.page==page;
+            row.border.setColor(selected?AppColors.SOFT:AppColors.BACKGROUND);
+            row.border.setStroke(dp(selected?2:1),selected?AppColors.ACCENT:AppColors.BORDER);
+            row.number.setText((selected?"● ":"")+(row.page+1)+" / "+count);
+            row.card.setContentDescription("第 "+(row.page+1)+" 页"+(selected?"，当前页":"，点击跳转")+"，长按插入空白页");
+        }
+        if(page!=previousPage&&(page<list.getFirstVisiblePosition()||page>list.getLastVisiblePosition()))list.setSelection(page);
+        previousPage=page;
     }
     private TextView label(String value,int size){TextView label=new TextView(getContext());label.setText(value);label.setTextColor(AppColors.INK);label.setTextSize(size);label.setGravity(Gravity.CENTER);return label;}
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}

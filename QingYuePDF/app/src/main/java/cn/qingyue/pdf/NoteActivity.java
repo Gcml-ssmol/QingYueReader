@@ -72,6 +72,8 @@ public final class NoteActivity extends ThemedActivity {
     private Dialog dialog;
     private SharedPreferences common, preferences;
     private String pendingExport;
+    private final android.os.Handler pageSyncHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable pendingPageSync = this::syncLibraryPages;
 
     private static final class ExportJob {
         final String noteId;
@@ -111,8 +113,10 @@ public final class NoteActivity extends ThemedActivity {
         makeHeader(); makeToolbar();
         canvas = new NoteCanvasView(this, document, noteId, new NoteCanvasView.Host() {
             @Override public void changed() { updateTools(); }
-            @Override public void pageAdded() { toast("已插入第 " + (document.currentPage()+1) + " 页"); refreshPageSidebars(true); }
-            @Override public void pageChanged() { syncLibraryPages(); }
+            @Override public void pageAdded() { toast("已插入第 " + (document.currentPage()+1) + " 页"); refreshPageSidebars(true); schedulePageSync(); }
+            @Override public void pageChanged() { refreshCurrentPage(); schedulePageSync(); }
+            @Override public void viewportPageChanged(int page) { refreshCurrentPage(); if(undo!=null){undo.setEnabled(canvas.canUndo());redo.setEnabled(canvas.canRedo());} }
+            @Override public void viewportSettled() { pageSyncHandler.removeCallbacks(pendingPageSync); syncLibraryPages(); }
             @Override public void readingScrolled() { if (!headerCollapsed) setCollapsed(true); }
             @Override public void error(String message) { if (!destroyed) { if (status != null) {status.setText("保存或操作失败"); status.setTextColor(0xffb75448);} if (resumed) showDialog(ReaderDialogs.message(NoteActivity.this, "笔记提示", message, true)); else toast(message); } }
         });
@@ -160,18 +164,7 @@ public final class NoteActivity extends ThemedActivity {
         pagesButton.setGravity(Gravity.CENTER); pagesButton.setBackground(NoteDialogs.shape(this, AppColors.SOFT, 12));
         pagesButton.setContentDescription("展开页面工作栏"); pagesButton.setOnClickListener(v -> showPages());
         header.addView(pagesButton, new LinearLayout.LayoutParams(dp(64), dp(36)));
-        addIcon(header, icon("more", "笔记来源、导出与设置", v -> {
-            android.app.AlertDialog menu = new android.app.AlertDialog.Builder(this)
-                    .setTitle("笔记操作")
-                    .setItems(new String[]{"查看来源链接", "导出 PDF（全部页面）", "导出 PNG（当前页）", "笔记设置"},
-                            (selected, which) -> {
-                                if (which == 0) showSources();
-                                else if (which == 1) beginExport(true);
-                                else if (which == 2) beginExport(false);
-                                else settings();
-                            }).create();
-            menu.show(); showDialog(menu);
-        }));
+        addIcon(header, icon("more", "笔记来源、导出、添加页面与设置", this::showActionMenu));
         root.addView(header, new LinearLayout.LayoutParams(-1, dp(64)));
     }
 
@@ -186,6 +179,15 @@ public final class NoteActivity extends ThemedActivity {
             choices.show(); showDialog(choices);
         });
         header.addView(button, new LinearLayout.LayoutParams(dp(68), -1));
+    }
+
+    private void showActionMenu(View anchor) {
+        if (canvas == null) return;
+        dismissPopup();
+        showDialog(NoteActionMenu.show(this, anchor, document.currentPage() + 1, document.pageCount(),
+                this::showSources, () -> beginExport(true), () -> beginExport(false),
+                () -> { canvas.finishGesture(); canvas.insertPage(document.pageCount()); refreshPageSidebars(true); },
+                this::settings));
     }
 
     private void beginExport(boolean pdf) {
@@ -301,7 +303,7 @@ public final class NoteActivity extends ThemedActivity {
     private void settings() {
         if (canvas == null) return;
         dismissPopup(); canvas.finishGesture();
-        Dialog pageSettings=new android.app.AlertDialog.Builder(this).setTitle("笔记设置").setItems(new String[]{"插入空白页（当前页前 / 后）", "切换页面方向（当前："+(horizontalPages?"左右":"上下")+"）", "笔迹与操作设置"},(d,which)->{if(which==0)showNoteInsertionOptions(document.currentPage());else if(which==1){horizontalPages=!horizontalPages;preferences.edit().putBoolean("horizontalPages",horizontalPages).apply();canvas.setHorizontalPages(horizontalPages);toast("已切换为"+(horizontalPages?"左右":"上下")+"滑动模式");}else toolOptions();}).create();pageSettings.show();showDialog(pageSettings);
+        Dialog pageSettings=new android.app.AlertDialog.Builder(this).setTitle("笔记设置").setItems(new String[]{"插入空白页（当前页前 / 后）", "页面浏览（当前："+(horizontalPages?"左右翻页":"纵向连续")+"）", "笔迹与操作设置"},(d,which)->{if(which==0)showNoteInsertionOptions(document.currentPage());else if(which==1){horizontalPages=!horizontalPages;preferences.edit().putBoolean("horizontalPages",horizontalPages).apply();canvas.setHorizontalPages(horizontalPages);toast("已切换为"+(horizontalPages?"左右翻页":"纵向连续")+"浏览");}else toolOptions();}).create();pageSettings.show();showDialog(pageSettings);
     }
     private void toolOptions(){showDialog(NoteDialogs.settings(this, stylusOnly, twoFingerUndo, (pen, undoEnabled) -> {
             stylusOnly = pen; twoFingerUndo = undoEnabled;
@@ -313,6 +315,7 @@ public final class NoteActivity extends ThemedActivity {
             public void select(int page){if(canvas==null)return;canvas.selectPage(page);refreshPageSidebars(true);if(modal&&dialog!=null)dialog.dismiss();}
             public void move(int from,int to){if(canvas!=null){canvas.movePage(from,to);refreshPageSidebars(true);}}
             public void insert(int page){showNoteInsertionOptions(page);}
+            public void append(){if(canvas!=null){canvas.finishGesture();canvas.insertPage(document.pageCount());refreshPageSidebars(true);}}
             public void close(){if(modal){if(dialog!=null)dialog.dismiss();}else{pagesExpanded=false;preferences.edit().putBoolean("pagesExpanded",false).apply();updatePageSidebar();}}
         });
     }
@@ -326,6 +329,12 @@ public final class NoteActivity extends ThemedActivity {
         }));
     }
     private void refreshPageSidebars(boolean force){if(pageSidebar!=null)pageSidebar.refresh(force);if(dialogSidebar!=null)dialogSidebar.refresh(force);}
+    private void refreshCurrentPage(){
+        if(pagesButton!=null)pagesButton.setText((document.currentPage()+1)+"/"+document.pageCount());
+        if(pageSidebar!=null)pageSidebar.refreshSelection();
+        if(dialogSidebar!=null)dialogSidebar.refreshSelection();
+    }
+    private void schedulePageSync(){pageSyncHandler.removeCallbacks(pendingPageSync);pageSyncHandler.postDelayed(pendingPageSync,450);}
     private void updatePageSidebar(){
         if(pageSidebar==null||readingBody==null)return;int width=readingBody.getWidth()>0?Math.round(readingBody.getWidth()/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
         int rail=ReaderSidebarLayout.width(width);boolean visible=pagesExpanded&&rail>0;pageSidebar.setVisibility(visible?View.VISIBLE:View.GONE);
@@ -576,11 +585,11 @@ public final class NoteActivity extends ThemedActivity {
     private void toast(String text) {Toast.makeText(this, text, Toast.LENGTH_LONG).show();}
     private static float clamp(float value, float minimum, float maximum) {return Float.isNaN(value) || Float.isInfinite(value) ? minimum : Math.max(minimum, Math.min(maximum, value));}
     @Override protected void onResume() {super.onResume(); resumed = true; consumeImage();}
-    @Override protected void onPause() {resumed = false; dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.finishGesture(); if(canvas.save())syncLibraryPages();} super.onPause();}
+    @Override protected void onPause() {resumed = false; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.finishGesture(); if(canvas.save())syncLibraryPages();} super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state) {super.onSaveInstanceState(state); state.putString("tool", tool); state.putBoolean("collapsed", headerCollapsed); state.putBoolean("pagesExpanded",pagesExpanded); state.putString("pendingExport", pendingExport);state.putBoolean("sourceConsumed",sourceConsumed);state.putLong("pendingSourceItemId",pendingSourceItemId);if(document!=null)state.putInt("currentPage",document.currentPage());}
     @Override protected void onNewIntent(Intent incoming){super.onNewIntent(incoming);setIntent(incoming);if(canvas!=null&&noteId.equals(incoming.getStringExtra("id"))&&incoming.hasExtra("page")){int page=incoming.getIntExtra("page",-1);if(page>=0&&page<document.pageCount())canvas.selectPage(page);}}
     @Override protected void onDestroy() {
-        destroyed = true; dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.dispose(); canvas = null;}
+        destroyed = true; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.dispose(); canvas = null;}
         if(editLease!=null){editLease.close();editLease=null;}
         if (isFinishing() && pendingExport != null) { EXPORT_JOBS.remove(pendingExport); pendingExport = null; }
         ImageJob job = noteId == null ? null : IMAGE_JOBS.get(noteId);
