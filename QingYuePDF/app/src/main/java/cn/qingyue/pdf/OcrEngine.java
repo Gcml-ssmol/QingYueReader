@@ -22,9 +22,18 @@ public final class OcrEngine {
 
     private OcrEngine() { }
 
+    public enum Language { CHINESE, MIXED, ENGLISH }
+    public enum Layout { BODY, SPARSE }
+
     /** Blocking worker-thread call. The input bitmap remains owned by the caller. */
     public static Result recognize(Context context, Bitmap image, final int page,
             final OcrCancellation cancellation, final Progress progress) throws IOException {
+        return recognize(context, image, page, Language.CHINESE, Layout.BODY, cancellation, progress);
+    }
+
+    public static Result recognize(Context context, Bitmap image, final int page,
+            Language language, Layout layout, final OcrCancellation cancellation,
+            final Progress progress) throws IOException {
         if (context == null || image == null || image.isRecycled())
             throw new IOException("没有可识别的图片");
         if (image.getWidth() < 16 || image.getHeight() < 16)
@@ -53,9 +62,11 @@ public final class OcrEngine {
             };
             cancellation.setStopper(stopper);
             cancellation.throwIfCancelled();
-            if (!api.init(dataRoot.getAbsolutePath(), "chi_sim+eng", TessBaseAPI.OEM_LSTM_ONLY))
+            OcrSelection selection = OcrSelection.fromIndices(language.ordinal(), layout.ordinal());
+            if (!api.init(dataRoot.getAbsolutePath(), selection.models, TessBaseAPI.OEM_LSTM_ONLY))
                 throw new IOException("离线 OCR 模型初始化失败");
-            api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO);
+            api.setPageSegMode(selection.sparse
+                    ? TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT : TessBaseAPI.PageSegMode.PSM_AUTO);
             api.setVariable("preserve_interword_spaces", "1");
             api.setVariable("user_defined_dpi", "300");
             api.setImage(image);

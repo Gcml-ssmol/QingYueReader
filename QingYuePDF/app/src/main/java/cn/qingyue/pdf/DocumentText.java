@@ -43,13 +43,14 @@ public final class DocumentText {
         String format,text;
         try {
             if(ole) { format="DOC"; text=doc(input,monitor); }
+            else if(zip && (extension.endsWith(".epub") || "application/epub+zip".equals(mime))) { format="EPUB"; text=EpubText.extract(input,monitor); }
             else if(zip) { format="DOCX"; text=docx(input,monitor); }
             else if(extension.endsWith(".txt") || "text/plain".equals(mime)) { format="TXT"; text=txt(input,monitor); }
-            else throw new IOException("支持 PDF、DOC、DOCX 和 TXT；这个文件的实际内容不属于可导入的格式");
+            else throw new IOException("支持 PDF、DOC、DOCX、EPUB 和 TXT；这个文件的实际内容不属于可导入的格式");
         } catch(IOException e) { throw e; }
         catch(RuntimeException e) { throw new IOException("文档可能已损坏、已加密，或内容超过可处理范围。请另存为未加密的 DOCX / PDF 后重试",e); }
         text=clean(text,monitor);
-        if(!hasVisibleText(text)) throw new IOException("没有找到可导入的正文文字。仅含图片的 Word 文件请先导出为 PDF");
+        if(!hasVisibleText(text)) throw new IOException("没有找到可导入的正文文字。仅含图片的文档请先导出为 PDF");
         active(monitor);report(monitor,input.length(),input.length());
         return new Result(format,text);
     }

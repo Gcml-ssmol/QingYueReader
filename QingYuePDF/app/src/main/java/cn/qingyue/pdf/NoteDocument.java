@@ -38,9 +38,11 @@ public final class NoteDocument {
             for(double v:points)if(!finite(v))throw new IllegalArgumentException("无效的笔记坐标");
             if(type==IMAGE&&(!image.matches("[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|webp)")||points[2]<=points[0]||points[3]<=points[1]))throw new IllegalArgumentException("无效的笔记图片");
             if(type==TEXT&&(text.isEmpty()||text.length()>16000||points[2]-points[0]<24||points[3]<=points[1]))throw new IllegalArgumentException("无效的文本框");
+            // For TEXT only, image stores an optional local qingyue://source URI (v2 wire slot).
+            if(type==TEXT&&!image.isEmpty()&&(!image.startsWith("qingyue://source?")||image.length()>60000))throw new IllegalArgumentException("无效的笔记来源链接");
         }
         public Item bounds(double x,double y,double w,double h){return new Item(id,type,color,width,new double[]{x,y,x+w,y+h},image,text);}
-        public Item withText(String value,float size,int ink,double height){return new Item(id,TEXT,ink,size,new double[]{left,top,right,top+height},"",value);}
+        public Item withText(String value,float size,int ink,double height){return new Item(id,TEXT,ink,size,new double[]{left,top,right,top+height},image,value);}
         public double left(){return left;}
         public double top(){return top;}
         public double right(){return right;}

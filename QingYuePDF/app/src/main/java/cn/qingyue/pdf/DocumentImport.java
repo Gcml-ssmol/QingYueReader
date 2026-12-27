@@ -12,7 +12,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 
-/** Convert local Office/plain text into a readable, annotatable A4 PDF. */
+/** Convert local Office, EPUB and plain text into a readable, annotatable A4 PDF. */
 public final class DocumentImport {
     private static final int PAGE_WIDTH=595, PAGE_HEIGHT=842, LEFT=44, TOP=62, BOTTOM=794, MAX_PAGES=400;
     private DocumentImport() {}
@@ -23,7 +23,7 @@ public final class DocumentImport {
         /** Completed output pages; total is -1 until conversion finishes. */
         void page(int completed,int total);
     }
-    /** Returns DOC, DOCX or TXT. Original Office layout and embedded media are not reproduced. */
+    /** Returns DOC, DOCX, EPUB or TXT. Original layout and embedded media are not reproduced. */
     public static String convert(Context context,File input,String displayName,String mime,File outputPdf) throws IOException {
         return convert(context,input,displayName,mime,outputPdf,null);
     }

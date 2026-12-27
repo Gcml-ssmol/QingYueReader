@@ -179,8 +179,8 @@ public final class DocumentDialogs {
     public static Dialog importOptions(Activity activity,String name,boolean convertible,ImportOption callback){
         CardDialog dialog=new CardDialog(activity);addTitle(dialog,"导入文档","book",AppColors.ACCENT_DARK);gap(dialog.body,12);
         TextView filename=text(activity,safe(name),15,AppColors.INK);filename.setTypeface(null,1);filename.setMaxLines(2);filename.setEllipsize(TextUtils.TruncateAt.END);dialog.body.addView(filename);gap(dialog.body,10);
-        TextView explanation=text(activity,convertible?"Word/TXT 会提取文字并重排为可批注 PDF。原版式、图片和复杂公式可能不完整。":"PDF 将复制到晴阅本地资料库。",13,AppColors.MUTED);explanation.setLineSpacing(dp(activity,4),1f);dialog.body.addView(explanation);
-        CheckBox keep=new CheckBox(activity);keep.setText("同时保留原 Word/TXT 附件");keep.setTextColor(AppColors.INK);keep.setTextSize(13);keep.setChecked(convertible);keep.setEnabled(convertible);keep.setPadding(0,dp(activity,12),0,dp(activity,8));dialog.body.addView(keep);
+        TextView explanation=text(activity,convertible?"EPUB / Word / TXT 会按正文重排为可批注 PDF。EPUB 按章节顺序阅读，图片仅保留说明文字，暂不还原原字体和 CSS；不支持受 DRM 保护的正文。":"PDF 将复制到晴阅本地资料库。",13,AppColors.MUTED);explanation.setLineSpacing(dp(activity,4),1f);dialog.body.addView(explanation);
+        CheckBox keep=new CheckBox(activity);keep.setText("同时保留原始文件附件");keep.setTextColor(AppColors.INK);keep.setTextSize(13);keep.setChecked(convertible);keep.setEnabled(convertible);keep.setPadding(0,dp(activity,12),0,dp(activity,8));dialog.body.addView(keep);
         gap(dialog.body,15);addButtons(dialog,"开始导入",AppColors.ACCENT,AppColors.ON_ACCENT,()->dialog.complete(callback==null?null:()->callback.chosen(keep.isChecked())));dialog.show();return dialog;
     }
 

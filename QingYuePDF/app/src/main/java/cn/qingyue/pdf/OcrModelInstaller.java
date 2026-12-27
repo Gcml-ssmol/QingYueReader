@@ -9,8 +9,8 @@ import java.util.Locale;
 /** Installs pinned tessdata assets into an app-private cache after verifying exact bytes. */
 public final class OcrModelInstaller {
     private static final Model[] MODELS = new Model[] {
-        new Model("chi_sim.traineddata", 2469156L,
-                "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730"),
+        new Model("chi_sim.traineddata", 13077423L,
+                "4fef2d1306c8e87616d4d3e4c6c67faf5d44be3342290cf8f2f0f6e3aa7e735b"),
         new Model("eng.traineddata", 4113088L,
                 "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2")
     };

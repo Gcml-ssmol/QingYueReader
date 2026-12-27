@@ -52,7 +52,16 @@ public final class NoteCanvasView extends View {
         NoteDocument.Item old=selectedText();double w=old==null?Math.min(300,Math.max(120,getWidth()*.55/zoom)):old.right()-old.left();
         double h=NoteTextLayout.height(value,size,ink,w),x=old==null?cx-w/2:old.left(),y=old==null?cy-h/2:old.top();
         if(!document.infinite()){x=clamp(x,0,Math.max(0,document.width-w));y=clamp(y,0,Math.max(0,document.height-h));}
-        try{NoteDocument.Item item=new NoteDocument.Item(old==null?document.newId():old.id,NoteDocument.TEXT,ink,size,new double[]{x,y,x+w,y+h},"",value);if(old==null)document.add(item);else document.replace(item);selected=item.id;tool="select";changed();}catch(IllegalArgumentException e){host.error(e.getMessage());}
+        try{NoteDocument.Item item=new NoteDocument.Item(old==null?document.newId():old.id,NoteDocument.TEXT,ink,size,new double[]{x,y,x+w,y+h},old==null?"":old.image,value);if(old==null)document.add(item);else document.replace(item);selected=item.id;tool="select";changed();}catch(IllegalArgumentException e){host.error(e.getMessage());}
+    }
+    public long insertSource(ReaderSourceLink source){
+        finishGesture();if(disposed)return 0;
+        String text=NoteSourceActions.body(source);double w=document.infinite()?360:Math.min(360,document.width-48);
+        double h=NoteTextLayout.height(text,17,0xff36302b,w),x=cx-w/2,y=cy-h/2;
+        if(!document.infinite()&&h>document.height-48){host.error("摘录超出当前纸张，请改用无限画布笔记");return 0;}
+        if(!document.infinite()){x=clamp(x,0,document.width-w);y=clamp(y,0,document.height-h);}
+        try{NoteDocument.Item item=new NoteDocument.Item(document.newId(),NoteDocument.TEXT,0xff36302b,17,new double[]{x,y,x+w,y+h},source.toUri(),text);document.add(item);selected=item.id;tool="select";changed();return item.id;}
+        catch(IllegalArgumentException failure){host.error(failure.getMessage());return 0;}
     }
     public int zoomPercent(){return (int)Math.round(zoom/baseZoom*100);}
     public void setZoomPercent(int percent){finishGesture();zoom=ZoomLimits.noteScale(baseZoom*Math.max(50,Math.min(300,percent))/100.0,baseZoom);constrainViewport();syncViewport();invalidate();}
@@ -61,7 +70,7 @@ public final class NoteCanvasView extends View {
     public void redo(){cancelGesture();if(document.redo()){selected=0;changed();}}
     public NoteDocument snapshot(){syncViewport();return document.copy();}
     public NoteDocument document(){return document;}
-    public void save(){if(disposed)return;finishGesture();syncViewport();try{NoteStore.save(getContext(),noteId,document);}catch(IOException|RuntimeException e){host.error("笔记保存失败："+e.getMessage());}}
+    public boolean save(){if(disposed)return false;finishGesture();syncViewport();try{NoteStore.save(getContext(),noteId,document);return true;}catch(IOException|RuntimeException e){host.error("笔记保存失败："+e.getMessage());return false;}}
     public void dispose(){if(disposed)return;save();disposed=true;bitmaps.evictAll();loading.clear();}
     private void changed(){syncViewport();NoteStore.saveAsync(getContext(),noteId,document,message->post(()->{if(!disposed)host.error(message);}));host.changed();invalidate();}
     private void syncViewport(){if(initialized){document.centerX=cx;document.centerY=cy;document.zoom=zoom;document.viewportSaved=true;}}
@@ -122,7 +131,7 @@ public final class NoteCanvasView extends View {
         float size=(float)clamp(imageOriginal.width*requestedHeight/Math.max(1,imageOriginal.bottom()-imageOriginal.top()),8,72);
         double h=NoteTextLayout.height(imageOriginal.text,size,imageOriginal.color,w);
         double ny=topHandle?ay-h:ay;if(!document.infinite())ny=clamp(ny,0,Math.max(0,document.height-h));
-        imagePreview=new NoteDocument.Item(imageOriginal.id,NoteDocument.TEXT,imageOriginal.color,size,new double[]{nx,ny,nx+w,ny+h},"",imageOriginal.text);return;}
+        imagePreview=new NoteDocument.Item(imageOriginal.id,NoteDocument.TEXT,imageOriginal.color,size,new double[]{nx,ny,nx+w,ny+h},imageOriginal.image,imageOriginal.text);return;}
         double ratio=(imageOriginal.right()-imageOriginal.left())/(imageOriginal.bottom()-imageOriginal.top());double ax=resizeCorner%2==0?imageOriginal.right():imageOriginal.left(),ay=resizeCorner<2?imageOriginal.bottom():imageOriginal.top();double signX=resizeCorner%2==0?-1:1,signY=resizeCorner<2?-1:1;double w=Math.max(dp(20)/zoom,Math.max((x-ax)*signX,(y-ay)*signY*ratio)),h=w/ratio;if(!document.infinite()){double maxW=signX<0?ax:document.width-ax,maxH=signY<0?ay:document.height-ay;double s=Math.min(1,Math.min(maxW/w,maxH/h));w*=s;h*=s;}if(w>.1&&h>.1)imagePreview=imageOriginal.bounds(signX<0?ax-w:ax,signY<0?ay-h:ay,w,h);}
     private int handleAt(NoteDocument.Item item,float x,float y){for(int i=0;i<4;i++)if(Math.hypot(x-sx(i%2==0?item.left():item.right()),y-sy(i<2?item.top():item.bottom()))<=dp(20))return i;return -1;}
     private NoteDocument.Item imageAt(double x,double y){List<NoteDocument.Item> items=document.items();for(int i=items.size()-1;i>=0;i--){NoteDocument.Item item=items.get(i);if((item.type==NoteDocument.IMAGE||item.type==NoteDocument.TEXT)&&item.near(x,y,0))return item;}return null;}

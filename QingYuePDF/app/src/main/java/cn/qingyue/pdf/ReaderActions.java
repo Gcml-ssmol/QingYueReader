@@ -66,7 +66,7 @@ public final class ReaderActions implements AutoCloseable {
                 mode.setTitle("文字选择");
                 menu.add(0,1,0,"复制").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
                 menu.add(0,2,1,"高亮").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-                menu.add(0,3,2,"复制来源").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+                menu.add(0,3,2,"摘录到笔记").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
                 return true;
             }
             @Override public boolean onPrepareActionMode(ActionMode mode,Menu menu){

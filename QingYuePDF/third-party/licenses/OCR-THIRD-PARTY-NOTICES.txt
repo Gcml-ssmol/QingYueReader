@@ -25,7 +25,12 @@ The Tesseract4Android 4.9.0 binary reports the following bundled native projects
   https://github.com/pnggroup/libpng/tree/v1.6.48
   See libpng-1.6.48-LICENSE.txt.
 
-tessdata_fast 4.1.0 models: chi_sim.traineddata and eng.traineddata
+tessdata_best model: chi_sim.traineddata
+  Source: https://github.com/tesseract-ocr/tessdata_best/tree/e12c65a915945e4c28e237a9b52bc4a8f39a0cec
+  License: Apache License 2.0; see Tesseract4Android-4.9.0-LICENSE.txt for
+  the complete Apache License 2.0 text.
+
+tessdata_fast 4.1.0 model: eng.traineddata
   Source: https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0
   License: Apache License 2.0; see Tesseract4Android-4.9.0-LICENSE.txt for
   the complete Apache License 2.0 text.

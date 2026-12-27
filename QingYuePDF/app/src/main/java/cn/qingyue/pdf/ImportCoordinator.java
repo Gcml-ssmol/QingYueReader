@@ -410,6 +410,7 @@ public final class ImportCoordinator {
     private static String extension(String format) {
         if ("DOC".equals(format)) return "doc";
         if ("DOCX".equals(format)) return "docx";
+        if ("EPUB".equals(format)) return "epub";
         return "txt";
     }
 

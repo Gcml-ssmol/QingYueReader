@@ -83,6 +83,17 @@ public final class OcrImageLoader {
 
     public static Loaded renderPdfPage(File pdf, int requestedPage, OcrCancellation cancellation)
             throws IOException {
+        return renderPdfPage(pdf, requestedPage, MAX_EDGE, MAX_PIXELS, cancellation);
+    }
+
+    /** A bounded display bitmap. Never use its coordinates for the OCR text layer. */
+    public static Loaded renderPdfPreview(File pdf, int requestedPage,
+            OcrCancellation cancellation) throws IOException {
+        return renderPdfPage(pdf, requestedPage, 1600, 2500000L, cancellation);
+    }
+
+    private static Loaded renderPdfPage(File pdf, int requestedPage, int maxEdge,
+            long maxPixels, OcrCancellation cancellation) throws IOException {
         if (pdf == null || !pdf.isFile()) throw new IOException("找不到当前 PDF");
         cancellation.throwIfCancelled();
         try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(pdf,
@@ -93,14 +104,14 @@ public final class OcrImageLoader {
                 throw new IOException("PDF 页码超出范围");
             int pageIndex = requestedPage;
             try (PdfRenderer.Page page = renderer.openPage(pageIndex)) {
-                double scale = Math.min(MAX_EDGE / (double)Math.max(page.getWidth(), page.getHeight()),
-                        Math.sqrt(MAX_PIXELS / (double)((long)page.getWidth() * page.getHeight())));
+                double scale = Math.min(maxEdge / (double)Math.max(page.getWidth(), page.getHeight()),
+                        Math.sqrt(maxPixels / (double)((long)page.getWidth() * page.getHeight())));
                 if (!(scale > 0.0) || Double.isInfinite(scale) || Double.isNaN(scale))
                     throw new IOException("PDF 页面尺寸无效");
                 long widthLong = Math.max(1L, Math.round(page.getWidth() * scale));
                 long heightLong = Math.max(1L, Math.round(page.getHeight() * scale));
-                if (widthLong > MAX_EDGE || heightLong > MAX_EDGE
-                        || widthLong * heightLong > MAX_PIXELS
+                if (widthLong > maxEdge || heightLong > maxEdge
+                        || widthLong * heightLong > maxPixels
                         || widthLong > Integer.MAX_VALUE || heightLong > Integer.MAX_VALUE)
                     throw new IOException("PDF 页面尺寸超过安全渲染上限");
                 int width = (int)widthLong, height = (int)heightLong;

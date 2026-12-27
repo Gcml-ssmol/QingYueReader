@@ -692,6 +692,29 @@ public final class BackupManager {
                     Collections.unmodifiableMap(new HashMap<>(ids)), cancellation);
             checkCancelled(cancellation);
         }
+        // Note TEXT.image stores a local source URI. Rewrite references while the restored
+        // note is still staged, so KEEP_BOTH cannot point a note at the pre-existing document.
+        if(remapped)for(LibraryItem note:restored)if(note.isNote()){
+            ItemFiles files=incoming.files.get(note.id);
+            if(files==null)continue;
+            for(String path:files.notes)if(path.endsWith("/document.qnote")){
+                checkCancelled(cancellation);
+                File staged=new File(app.getFilesDir(),".restore/"+transactionId+"/validated/"+path);
+                NoteDocument document;
+                try(FileInputStream input=new FileInputStream(staged)){document=NoteDocument.read(input);}
+                boolean changed=false;
+                for(NoteDocument.Item item:new ArrayList<>(document.items()))if(item.type==NoteDocument.TEXT&&!item.image.isEmpty()){
+                    ReaderSourceLink link;
+                    try{link=ReaderSourceLink.parse(item.image);}catch(IllegalArgumentException bad){throw new IOException("备份笔记含损坏的来源链接",bad);}
+                    String mapped=ids.get(link.documentId);
+                    if(mapped!=null&&!mapped.equals(link.documentId)){
+                        ReaderSourceLink updated=new ReaderSourceLink(mapped,link.documentName,link.page,link.x,link.y,link.quote);
+                        document.replace(new NoteDocument.Item(item.id,item.type,item.color,item.width,item.points,updated.toUri(),item.text));changed=true;
+                    }
+                }
+                if(changed)try(FileOutputStream output=new FileOutputStream(staged)){NoteDocument.write(output,document);output.getFD().sync();}
+            }
+        }
 
         File filesRoot = app.getFilesDir();
         File notesRoot = new File(filesRoot, "notes");

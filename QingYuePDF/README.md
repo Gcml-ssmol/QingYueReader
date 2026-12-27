@@ -1,6 +1,15 @@
-# 晴阅 1.10.0
+# 晴阅 1.11.0
 
-Android 本地文档阅读、手写批注与单页笔记应用。本版加入文本框、圆珠笔、铅笔和离线中英文 OCR，可导出带可搜索文字层的 PDF 副本。无网络权限，无账号要求；延续 1.9.3 的导航与删除兼容修复。
+Android 本地文档阅读、手写批注与单页笔记应用。本版加入 EPUB 正文导入、直接显示的文件夹导航、OCR 语言和版式选择，以及从笔记返回 PDF 原页的摘录功能。无网络权限，无账号要求；保留文本框、多种文具、可搜索 PDF 导出及导航与删除兼容修复。
+
+## 1.11.0 新增与改进
+
+- 导入 EPUB 2/3 中按章节顺序排列的 XHTML 正文，重新排版成可批注、可搜索的 PDF；导入时可保留 EPUB 原文件。支持中文章节路径、常用 XHTML 实体和未加密正文；图片仅保留可读取的替代说明，不还原图片、CSS 或电子书原版式。不是原生 EPUB 重排阅读器，受 DRM 保护的正文不支持。
+- 平板宽度达到 600 dp 时直接显示左侧文件夹列表；窄屏直接显示横向分类栏。可切换全部、未分类、各文件夹和最近删除，数量随整理和删除刷新，原有搜索、标签、收藏和排序继续可用。
+- OCR 使用精度优先的中文模型，默认「中文优先」，可选「中英混合」「英文」；页面版式可选「正文 / 常规页」或「稀疏 / 封面」。增加明确的页码标签、进度、低置信度提示，以及按需打开的原页预览。页面整体可滚动，主操作和保存/导出分开显示。
+- 阅读工具的「复制当前页来源」改为「摘录到笔记」。可新建无限画布或 A4 笔记，也可插入已有笔记；选中文字时同时插入摘录。笔记顶部「来源」可返回原 PDF 页和位置，仍提供复制本机来源链接。链接随笔记及 .qyb 备份保存，恢复成副本时更新目标文档编号。
+
+OCR 尚未获得截图中出错页面的原 PDF，未完成同一文件的识别对比；更换模型不等于已确认该页的错字修复。封面、艺术字和模糊扫描页仍需人工核对，精度优先模型会增加耗时。界面显示的是引擎置信度，不能当作实际准确率。来源回跳用于晴阅本机资料；删除原文后无法回跳，导出的笔记 PDF/PNG 仅显示来源文字。
 
 ## 1.10.0 新增功能
 
@@ -41,7 +50,7 @@ OPPO OPD2506 / Android 16 的导航闪退已有上方日志与真实 DEX 定位�
 ## 文档库与阅读增强功能
 
 - 文档库支持文件夹、标签、收藏、排序、批量整理、最近删除和恢复。彻底删除使用可恢复事务；索引读取异常时保留原始数据并提供扫描修复。
-- 导入 PDF、DOC、DOCX、TXT，支持进度、取消、重复文件识别，以及可选择保留 Word/文本原文件。新版索引会迁移原有文档和笔记记录。
+- 导入 PDF、EPUB、DOC、DOCX、TXT，支持进度、取消、重复文件识别，以及可选择保留 EPUB/Word/文本原文件。新版索引会迁移原有文档和笔记记录。
 - 工具菜单提供本地 `.qyb` 完整备份与恢复。恢复遇到相同编号时保留两份；备份含文档、笔记及图片、附件、笔迹、书签、文字高亮和最近一次清空批注的恢复数据。
 - PDF 阅读器增加页缩略图、原文目录、书签、批注页导航、搜索命中高亮和切换；有文字层的 PDF 可选中文字、复制、高亮和复制来源链接。
 - 增加局部橡皮、套索、几何图形与压感笔迹；清空页面批注后可恢复最近一次清空内容。缩放时按可见区域补充清晰图像。
@@ -52,14 +61,14 @@ OPPO OPD2506 / Android 16 的导航闪退已有上方日志与真实 DEX 定位�
 
 首页「导入」添加文件；文档右侧菜单可收藏、整理、重命名、移入最近删除。「工具」内有备份、恢复、最近删除、扫描修复和外观设置。恢复备份前会保留本地安全副本。
 
-PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、高级批注工具、来源链接、导出与恢复清空。导出 PDF 可填写例如 `3-12` 的范围；当前页 PNG 最长边不超过 4096 像素，且不超过 600 万像素，并根据可用堆限制降低尺寸。
+PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、高级批注工具、摘录到笔记、导出与恢复清空。摘录插入后，在笔记顶部点击「来源」选择条目即可返回原文；长摘录建议使用无限画布。导出 PDF 可填写例如 `3-12` 的范围；当前页 PNG 最长边不超过 4096 像素，且不超过 600 万像素，并根据可用堆限制降低尺寸。
 
 「新建笔记」仍采用稳定的单页编辑器：支持底纹、固定纸张或无限画布、书写、图形、图片、撤销与重做。标题栏「导出 PDF」可选择 PDF 或 PNG。固定纸张导出完整单页；无限画布按内容边界导出单页，空白画布按 A4。笔记 PNG 最长边 4096 像素，不超过 1600 万像素。导出不包含屏幕缩放标签。
 
 ## 使用边界
 
 - 双栏、录音、复习卡片、多页笔记与 WebDAV 同步未纳入本包。扫描件请先用 OCR 导出可搜索 PDF，再将副本导入以搜索、选字。
-- Word/文本按正文重新排版为 PDF，复杂版式、图片与表格样式不会完整保留；需要原样阅读时请先转换为 PDF。
+- EPUB/Word/文本按正文重新排版为 PDF，复杂版式、图片与表格样式不会完整保留；需要原样阅读时请先转换为 PDF。EPUB 文件上限 64 MB、解压条目合计 48 MB、单条目 8 MB、正文 200 万字符；重新排版后的文档最多 400 页，超限会提示而不截断导入。为保持离线导入，不载入外部资源或执行脚本。
 - `.qyb` 用于恢复可编辑资料。PDF/PNG 是阅读副本，不能替代完整备份；应用内书签保留在 `.qyb`，不新增为导出 PDF 的目录项。备份未加密，请自行选择保存位置。
 - PDF 指定页码导出会去掉原目录，原文内部跳转、页标签或表单可能仍引用原页码，重要文件请核对副本。导出失败或取消后，系统保存位置可能留有不完整文件。
 - PDF 导出途中退出阅读器、旋转或系统结束进程时需重新导出；笔记保存位置选择器支持普通旋转，进程被结束后需重新发起。导出时不要删除对应资料或图片。
@@ -68,18 +77,18 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 安装
 
-安装 `qingyue-pdf-1.10.0.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 15，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
+安装 `qingyue-pdf-1.11.0.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 16，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
 
 ## 构建与验证
 
 需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。依赖与许可证随源码提供；包含 Android Studio / Gradle 配置，未附 Gradle Wrapper。
 
     .\build-apk.ps1 -SdkRoot 'C:\path\to\android-sdk' -BuildDirectory 'C:\path\to\build'
-    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle,recognition
+    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle,recognition,library-sidebar
     .\tests\recognition\run-pdf-export.ps1 -FontFile '.\app\src\main\assets\ocr\ocr-font.ttf'
 
 构建目录若没有 `local-test.keystore`，脚本会生成新的本地测试签名；覆盖旧版需要原签名。私钥不随源码交付。脚本校验依赖、编译 Java/DEX、打包 PDF 字体资源与许可证，并对齐和验证签名。POI 未使用的桌面绘图与 OSGi 类存在既有 D8 警告；正文解析路径有真实依赖烟测。
 
 OCR 原生库、离线模型与字体均附来源和许可证，构建检查其 SHA-256 与 arm64 ELF 的 16 KB 对齐；原生库以不压缩方式写入 APK。静态中文字体合成过程见 `third-party/ocr/FONT-PROVENANCE.md`。
 
-本版审批记录和实际验证结果见 `delivery/1.10.0-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。
+本版审批记录和实际验证结果见 `delivery/1.11.0-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。

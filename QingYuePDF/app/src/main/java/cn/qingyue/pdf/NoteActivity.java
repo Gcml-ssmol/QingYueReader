@@ -60,7 +60,8 @@ public final class NoteActivity extends ThemedActivity {
     private final LinkedHashMap<String, IconButton> tools = new LinkedHashMap<>();
     private int color = ToolPreferences.BLACK;
     private float penSize = 2f, markerSize = 18f, eraserSize = 30f;
-    private boolean stylusOnly, twoFingerUndo, resumed, destroyed, headerCollapsed;
+    private boolean stylusOnly, twoFingerUndo, resumed, destroyed, headerCollapsed, sourceConsumed;
+    private long pendingSourceItemId;
     private PopupWindow popup;
     private Dialog dialog;
     private SharedPreferences common, preferences;
@@ -85,7 +86,8 @@ public final class NoteActivity extends ThemedActivity {
         penSize = clamp(preferences.getFloat("pen", 2f), .5f, 20f);
         markerSize = clamp(preferences.getFloat("marker", 18f), 4f, 60f);
         eraserSize = clamp(preferences.getFloat("eraser", 30f), 8f, 100f);
-        if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); pendingExport = state.getString("pendingExport"); }
+        pendingSourceItemId=state==null?getIntent().getLongExtra("pendingSourceItemId",0):state.getLong("pendingSourceItemId",getIntent().getLongExtra("pendingSourceItemId",0));
+        if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); pendingExport = state.getString("pendingExport"); sourceConsumed=state.getBoolean("sourceConsumed",false); }
         if (colorTool(tool)) color = ToolPreferences.color(preferences, tool, "color", common.getInt("inkColor", ToolPreferences.BLACK));
         root = NoteDialogs.column(this); root.setBackgroundColor(AppColors.BACKGROUND); root.setFitsSystemWindows(true); setContentView(root);
         try { document = NoteStore.load(this, noteId); }
@@ -104,6 +106,8 @@ public final class NoteActivity extends ThemedActivity {
         root.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         canvas.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {if (right > left && bottom > top) consumeImage();});
         setCollapsed(headerCollapsed); applyTool();
+        String incoming=getIntent().getStringExtra(NoteSourceActions.EXTRA_SOURCE);
+        if(incoming!=null&&!sourceConsumed)canvas.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{if(right>left&&bottom>top&&!sourceConsumed)consumeSource(incoming);});
     }
 
     private void makeHeader() {
@@ -113,6 +117,7 @@ public final class NoteActivity extends ThemedActivity {
         TextView title = NoteDialogs.label(this, name, 16, AppColors.INK); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END); title.setTypeface(null, 1); titles.addView(title);
         status = NoteDialogs.label(this, paperDescription() + " · 自动保存", 10, AppColors.MUTED); status.setSingleLine(true); status.setEllipsize(android.text.TextUtils.TruncateAt.END); status.setPadding(0, dp(3), 0, 0); titles.addView(status);
         header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView sources=NoteDialogs.label(this,"来源",12,AppColors.ACCENT_DARK);sources.setGravity(Gravity.CENTER);sources.setContentDescription("查看笔记中的来源链接");sources.setOnClickListener(v->showSources());header.addView(sources,new LinearLayout.LayoutParams(dp(48),-1));
         addExportButton();
         addIcon(header, icon("settings", "笔记设置", v -> settings()));
         root.addView(header, new LinearLayout.LayoutParams(-1, dp(59)));
@@ -204,6 +209,33 @@ public final class NoteActivity extends ThemedActivity {
         android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(selected==null?"插入文本框":"编辑文本框").setView(body).setNegativeButton("取消",null).setPositiveButton("保存",null).create();dialog.setOnShowListener(v -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {int size;try{size=Integer.parseInt(sizeInput.getText().toString().trim());}catch(NumberFormatException e){size=20;}size=Math.max(8,Math.min(72,size));if(content.getText().toString().trim().isEmpty()){content.setError("请输入文字");return;}canvas.putText(content.getText().toString(),size,palette[colors.getSelectedItemPosition()]);tool="select";applyTool();dialog.dismiss();}));dialog.show();showDialog(dialog);
     }
     private void chooseZoom(){if(canvas==null)return;String[] choices={"50%","75%","100%","125%","150%","200%","250%","300%","适应页面"};new android.app.AlertDialog.Builder(this).setTitle("缩放 · 当前 "+canvas.zoomPercent()+"%").setItems(choices,(d,index)->{if(index==8)canvas.fit();else canvas.setZoomPercent(new int[]{50,75,100,125,150,200,250,300}[index]);}).show();}
+    private void consumeSource(String uri){
+        if(sourceConsumed||canvas==null||destroyed||canvas.getWidth()<=0||canvas.getHeight()<=0)return;
+        try{
+            ReaderSourceLink source=ReaderSourceLink.parse(uri);
+            NoteDocument.Item existing=pendingSourceItemId>0?canvas.document().find(pendingSourceItemId):null;
+            if(existing==null||existing.type!=NoteDocument.TEXT||!uri.equals(existing.image)){
+                pendingSourceItemId=canvas.insertSource(source);
+                if(pendingSourceItemId==0){sourceConsumed=true;getIntent().removeExtra(NoteSourceActions.EXTRA_SOURCE);return;}
+                getIntent().putExtra("pendingSourceItemId",pendingSourceItemId);
+                tool="select";applyTool();
+            }
+            if(canvas.save()){sourceConsumed=true;getIntent().removeExtra(NoteSourceActions.EXTRA_SOURCE);getIntent().removeExtra("pendingSourceItemId");pendingSourceItemId=0;toast("已插入来源，可在顶部“来源”查看并返回原文");}
+            else toast("来源已留在当前画布，尚未保存；请检查存储空间后重试保存");
+        }catch(IllegalArgumentException bad){sourceConsumed=true;getIntent().removeExtra(NoteSourceActions.EXTRA_SOURCE);getIntent().removeExtra("pendingSourceItemId");pendingSourceItemId=0;toast("来源链接无效，未插入笔记");}
+    }
+    private void showSources(){
+        if(canvas==null)return;canvas.finishGesture();
+        ArrayList<ReaderSourceLink> links=new ArrayList<>();
+        for(NoteDocument.Item item:canvas.document().items())if(item.type==NoteDocument.TEXT&&!item.image.isEmpty())try{links.add(ReaderSourceLink.parse(item.image));}catch(IllegalArgumentException ignored){}
+        if(links.isEmpty()){showDialog(ReaderDialogs.message(this,"笔记来源","这份笔记还没有来源。阅读文档时可将当前页或摘录插入笔记。",true));return;}
+        String[] labels=new String[links.size()];for(int i=0;i<labels.length;i++)labels[i]=NoteSourceActions.label(links.get(i));
+        Dialog choices=new android.app.AlertDialog.Builder(this).setTitle("笔记来源 · 仅本机有效").setItems(labels,(d,index)->openSource(links.get(index))).setNegativeButton("关闭",null).create();choices.show();showDialog(choices);
+    }
+    private void openSource(ReaderSourceLink source){
+        try{if(canvas!=null&&!canvas.save())return;startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(source.toUri()),this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));finish();}
+        catch(RuntimeException failure){showDialog(ReaderDialogs.message(this,"无法打开来源","来源文档可能已移走或删除，请返回资料库检查。",true));}
+    }
     private void settings() {
         if (canvas == null) return;
         dismissPopup(); canvas.finishGesture();
@@ -445,7 +477,7 @@ public final class NoteActivity extends ThemedActivity {
     private static float clamp(float value, float minimum, float maximum) {return Float.isNaN(value) || Float.isInfinite(value) ? minimum : Math.max(minimum, Math.min(maximum, value));}
     @Override protected void onResume() {super.onResume(); resumed = true; consumeImage();}
     @Override protected void onPause() {resumed = false; dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.finishGesture(); canvas.save();} super.onPause();}
-    @Override protected void onSaveInstanceState(Bundle state) {super.onSaveInstanceState(state); state.putString("tool", tool); state.putBoolean("collapsed", headerCollapsed); state.putString("pendingExport", pendingExport);}
+    @Override protected void onSaveInstanceState(Bundle state) {super.onSaveInstanceState(state); state.putString("tool", tool); state.putBoolean("collapsed", headerCollapsed); state.putString("pendingExport", pendingExport);state.putBoolean("sourceConsumed",sourceConsumed);state.putLong("pendingSourceItemId",pendingSourceItemId);}
     @Override protected void onDestroy() {
         destroyed = true; dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.dispose(); canvas = null;}
         if (isFinishing() && pendingExport != null) { EXPORT_JOBS.remove(pendingExport); pendingExport = null; }

@@ -181,7 +181,7 @@ public final class ReaderDialogs {
         action(dialog,"pen","批注增强工具","圆珠笔、铅笔、局部橡皮、套索与规则图形",false,advanced);gap(dialog.body,8);
         if(selectText!=null){action(dialog,"select","选择 PDF 文字","拖动文字后复制、标亮或摘录到笔记",false,selectText);gap(dialog.body,8);}
         if(recognize!=null){action(dialog,"text","识别扫描文字（OCR）","离线识别中英文，导出可搜索 PDF 副本",false,recognize);gap(dialog.body,8);}
-        if(source!=null){action(dialog,"note","复制当前页来源","生成含文档和页码的可回跳链接",false,source);gap(dialog.body,8);}
+        if(source!=null){action(dialog,"note","摘录到笔记","保存当前页或选中文字，从笔记返回原页",false,source);gap(dialog.body,8);}
         action(dialog,"note","导出与分享","保留文字层的带批注 PDF，或导出当前页 PNG",false,export);gap(dialog.body,8);
         action(dialog,"settings","阅读设置",horizontal?"左右翻页 · 手势与阅读偏好":"上下滚动 · 手势与阅读偏好",false,settings);gap(dialog.body,8);
         if(zoom!=null){action(dialog,"fit","缩放比例","50%—300%，可输入数值或拖动滑条",false,zoom);gap(dialog.body,8);}
@@ -196,7 +196,7 @@ public final class ReaderDialogs {
         TextView preview=text(owner,safe(quote),14,AppColors.INK);preview.setMaxLines(5);preview.setLineSpacing(dp(owner,3),1f);preview.setPadding(dp(owner,13),dp(owner,12),dp(owner,13),dp(owner,12));preview.setBackground(shape(owner,AppColors.BACKGROUND,13));dialog.body.addView(preview,new LinearLayout.LayoutParams(-1,-2));gap(dialog.body,14);
         action(dialog,"note","复制文字","复制到系统剪贴板",false,copy);gap(dialog.body,8);
         action(dialog,"marker","文字高亮","保存为可定位的文字层高亮，与手绘荧光笔分开",false,highlight);gap(dialog.body,8);
-        action(dialog,"book","生成来源摘录","保留文档、页码、位置和原文，供学习笔记引用",false,source);dialog.show();return dialog;
+        action(dialog,"book","摘录到笔记","保留文档、页码与原文，可从笔记返回此处",false,source);dialog.show();return dialog;
     }
 
     public static Dialog bookmark(Activity owner,int page1Based,String initial,BookmarkSaved callback){
