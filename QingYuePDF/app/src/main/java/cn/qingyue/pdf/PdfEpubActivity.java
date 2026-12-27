@@ -113,10 +113,11 @@ public final class PdfEpubActivity extends ThemedActivity {
     private void build(){
         ScrollView screen=new ScrollView(this);screen.setFillViewport(true);screen.setBackgroundColor(AppColors.BACKGROUND);
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(18),dp(16),dp(18),dp(28));screen.addView(body);setContentView(screen);
+        body.setPadding(dp(18),dp(16),dp(18),dp(28));screen.addView(body);
+        setContentView(screen);UiSafeArea.install(this,screen,true);
         TextView heading=text("转换为 EPUB 电子书",22,AppColors.INK);heading.setTypeface(null,1);body.addView(heading);
         add(body,text(item.name+" · "+item.pages+" 页",12,AppColors.MUTED),6);
-        add(body,text("本机离线转换 · 默认 EPUB 3 · 原 PDF 不会修改",12,AppColors.ACCENT_DARK),8);
+        add(body,text("本机离线转换 · 原 PDF 不会修改",12,AppColors.ACCENT_DARK),8);
         LinearLayout setup=card();add(body,setup,18);
         add(setup,text("书籍信息",17,AppColors.INK),0);
         title=field("电子书标题");author=field("作者（可留空）");
@@ -126,8 +127,15 @@ public final class PdfEpubActivity extends ThemedActivity {
         allPages.setOnCheckedChangeListener((button,checked)->updateRange());add(setup,allPages,12);
         LinearLayout range=row();from=pageField("起始页");to=pageField("结束页");
         range.addView(from,new LinearLayout.LayoutParams(0,dp(48),1));range.addView(to,new LinearLayout.LayoutParams(0,dp(48),1));add(setup,range,4);
-        add(setup,text("指定页码包含起始页和结束页。先试转前 3 页，可检查 OCR 效果。",12,AppColors.MUTED),8);
-        add(setup,text("如果前 3 页是封面或目录，请取消“全部页面”，指定正文页试转。",12,AppColors.MUTED),5);
+        TextView rangeHelp=text("试转与页码说明  ▾",12,AppColors.ACCENT_DARK);
+        rangeHelp.setContentDescription("展开试转与页码说明");rangeHelp.setClickable(true);
+        add(setup,rangeHelp,8);
+        TextView rangeDetail=text("起止页均包含在内。可先试转 3 页检查 OCR；若前 3 页是封面或目录，可指定正文页试转。",12,AppColors.MUTED);
+        rangeDetail.setVisibility(View.GONE);add(setup,rangeDetail,5);
+        rangeHelp.setOnClickListener(v->{boolean open=rangeDetail.getVisibility()!=View.VISIBLE;
+            rangeDetail.setVisibility(open?View.VISIBLE:View.GONE);
+            rangeHelp.setText(open?"试转与页码说明  ▴":"试转与页码说明  ▾");
+            rangeHelp.setContentDescription(open?"收起试转与页码说明":"展开试转与页码说明");});
         coverFirstPage=new CheckBox(this);coverFirstPage.setText("将所选范围的第一页作为图片封面");
         coverFirstPage.setTextColor(AppColors.INK);coverFirstPage.setButtonTintList(android.content.res.ColorStateList.valueOf(AppColors.ACCENT_DARK));
         add(setup,coverFirstPage,8);

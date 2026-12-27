@@ -64,6 +64,11 @@ public final class AppearanceActivity extends ThemedActivity {
             tile(themes, "浅色 · 中性", "明亮界面\n与清晰层级", "mode", 1, mode, "light");
             tile(themes, "深色 · 中性", "低亮度\n阅读界面", "mode", 2, mode, "dark");
         }
+        heading(content, "阅读页面夜间显示", "只改变屏幕显示；PDF 照片可能变色，笔记附图保持原色");
+        int nightPages = UiDisplayMode.selected(this);
+        choice(content, "跟随界面主题", "深色界面自动显示夜间页面", "◐", UiDisplayMode.FOLLOW_THEME, nightPages, "nightPages", false);
+        choice(content, "保持原色", "PDF 页面与笔记画布照原色显示", "▤", UiDisplayMode.ORIGINAL, nightPages, "nightPages", false);
+        choice(content, "夜间页面", "PDF 页面照片可能变色；笔记附图保持原色", "☾", UiDisplayMode.NIGHT_PAGE, nightPages, "nightPages", true);
         heading(content, "笔记纸张", "纸张预览底色独立于界面主题");
         int paper = prefs.getInt("paper", 0);
         if (AppColors.isClassic()) {
@@ -180,7 +185,7 @@ public final class AppearanceActivity extends ThemedActivity {
                 int background = classic ? (AppColors.isDark() ? 0xff211d19 : 0xfffff5e9) : (AppColors.isDark() ? 0xff191919 : 0xfff8f8f7);
                 int surface = classic ? (AppColors.isDark() ? 0xff2d2722 : 0xfffffcf6) : (AppColors.isDark() ? 0xff222222 : 0xffffffff);
                 int soft = classic ? (AppColors.isDark() ? 0xff473426 : 0xffffe6cf) : (AppColors.isDark() ? 0xff323232 : 0xffececeb);
-                int accent = classic ? (AppColors.isDark() ? 0xffe6a36f : 0xffd8702a) : (AppColors.isDark() ? 0xfff2f2f1 : 0xff20201f);
+                int accent = classic ? (AppColors.isDark() ? 0xffffb783 : 0xffa6430c) : (AppColors.isDark() ? 0xffffb783 : 0xffa9490f);
                 round(canvas, 0, 0, width, height, 8, background);
                 round(canvas, dp(7), dp(7), width * .4f, dp(11), 2, accent);
                 round(canvas, dp(7), dp(17), width - dp(7), dp(35), classic ? 4 : 7, soft);

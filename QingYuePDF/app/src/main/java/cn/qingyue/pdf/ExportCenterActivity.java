@@ -33,7 +33,8 @@ public final class ExportCenterActivity extends ThemedActivity {
     @Override protected void onPause(){visible=false;handler.removeCallbacks(refresh);super.onPause();}
     @Override protected void onSaveInstanceState(Bundle out){out.putInt("filter",filter);super.onSaveInstanceState(out);}
     private void build(){scroll=new ScrollView(this);scroll.setBackgroundColor(AppColors.BACKGROUND);
-        LinearLayout body=column();body.setPadding(dp(18),dp(18),dp(18),dp(24));scroll.addView(body);setContentView(scroll);
+        LinearLayout body=column();body.setPadding(dp(18),dp(18),dp(18),dp(24));scroll.addView(body);
+        setContentView(scroll);UiSafeArea.install(this,scroll,false);
         TextView heading=text("导出中心",23,AppColors.INK);heading.setTypeface(null,1);body.addView(heading);
         add(body,text("本机导出任务 · 离开页面后仍可查看",12,AppColors.MUTED),5);
         LinearLayout tabRow=horizontal();tabs=new Button[4];String[] names={"全部","进行中","已完成","需处理"};
