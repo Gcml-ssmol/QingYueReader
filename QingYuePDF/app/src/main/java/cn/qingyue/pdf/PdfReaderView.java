@@ -25,6 +25,7 @@ public final class PdfReaderView extends View {
     private int initialPage,selectedPage;
     private double scroll;
     private float zoom=1,panX,panY;
+    private final ZoomBadge zoomBadge=new ZoomBadge();
     private boolean horizontalPaging;
     private float slideOffset;
     private int slideTarget=-1;
@@ -242,6 +243,7 @@ public final class PdfReaderView extends View {
             paint.setColor(Color.WHITE);paint.setStrokeWidth(dp(3));c.drawLine(sampleX-dp(8),sampleY,sampleX+dp(8),sampleY,paint);c.drawLine(sampleX,sampleY-dp(8),sampleX,sampleY+dp(8),paint);
             paint.setColor(AppColors.INK);paint.setStrokeWidth(dp(1));c.drawLine(sampleX-dp(8),sampleY,sampleX+dp(8),sampleY,paint);c.drawLine(sampleX,sampleY-dp(8),sampleX,sampleY+dp(8),paint);
         }
+        zoomBadge.draw(c,getWidth(),getResources().getDisplayMetrics().density,zoom);
     }
     private void sampleColor(float screenX,float screenY){
         sampleX=screenX;sampleY=screenY;sampleValid=false;if(layout==null)return;
@@ -366,7 +368,7 @@ public final class PdfReaderView extends View {
             if(twoFingerTap.pairPending())return true;
             float ox=e.getRawX()-e.getX(),oy=e.getRawY()-e.getY();
             float fx=(e.getX(0)+e.getX(1))/2+ox,fy=(e.getY(0)+e.getY(1))/2+oy,dist=(float)Math.hypot(e.getX(1)-e.getX(0),e.getY(1)-e.getY(0));
-            double anchorY=horizontalPaging?(focusY-oy-top(selectedPage))/pageWidth():scroll+(focusY-oy)/pageWidth();float anchorX=(focusX-ox-left())/pageWidth();zoom=Math.max(1,Math.min(5,zoom*(distance>0?dist/distance:1)));
+            double anchorY=horizontalPaging?(focusY-oy-top(selectedPage))/pageWidth():scroll+(focusY-oy)/pageWidth();float anchorX=(focusX-ox-left())/pageWidth();zoom=(float)ZoomLimits.clamp(zoom*(distance>0?dist/distance:1));
             panX=fx-ox-getWidth()/2f+(0.5f-anchorX)*pageWidth();
             if(horizontalPaging)panY=fy-oy-(getHeight()-(float)layout.height(selectedPage)*pageWidth())/2-(float)anchorY*pageWidth();
             else scroll=anchorY-(fy-oy)/pageWidth();

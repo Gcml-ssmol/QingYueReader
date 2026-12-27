@@ -20,25 +20,30 @@ final class BasicNoteExport {
 
     static void write(Context context, String noteId, NoteDocument note, Uri destination, boolean pdf) throws IOException {
         BasicNoteExportBounds area = BasicNoteExportBounds.forDocument(note);
-        try (OutputStream output = context.getContentResolver().openOutputStream(destination, "w")) {
-            if (output == null) throw new IOException("无法打开导出位置。");
-            if (pdf) {
-                int width = (int)Math.ceil(area.width), height = (int)Math.ceil(area.height);
-                PdfDocument document = new PdfDocument();
-                try {
-                    PdfDocument.Page page = document.startPage(new PdfDocument.PageInfo.Builder(width, height, 1).create());
-                    try { render(context, noteId, note, area, page.getCanvas(), width / area.width, height / area.height); }
-                    finally { document.finishPage(page); }
-                    document.writeTo(output);
-                } finally { document.close(); }
-            } else {
-                Bitmap bitmap = Bitmap.createBitmap(area.pixelsWide, area.pixelsHigh, Bitmap.Config.ARGB_8888);
-                try {
-                    render(context, noteId, note, area, new Canvas(bitmap), area.pixelsWide / area.width, area.pixelsHigh / area.height);
+        if (pdf) {
+            int width = (int)Math.ceil(area.width), height = (int)Math.ceil(area.height);
+            PdfDocument document = new PdfDocument();
+            try {
+                PdfDocument.Page page = document.startPage(new PdfDocument.PageInfo.Builder(width, height, 1).create());
+                try { render(context, noteId, note, area, page.getCanvas(), width / area.width, height / area.height); }
+                finally { document.finishPage(page); }
+                try (OutputStream output = openDestination(context, destination)) { document.writeTo(output); }
+            } finally { document.close(); }
+        } else {
+            Bitmap bitmap = Bitmap.createBitmap(area.pixelsWide, area.pixelsHigh, Bitmap.Config.ARGB_8888);
+            try {
+                render(context, noteId, note, area, new Canvas(bitmap), area.pixelsWide / area.width, area.pixelsHigh / area.height);
+                try (OutputStream output = openDestination(context, destination)) {
                     if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) throw new IOException("PNG 编码失败。");
-                } finally { bitmap.recycle(); }
-            }
+                }
+            } finally { bitmap.recycle(); }
         }
+    }
+
+    private static OutputStream openDestination(Context context, Uri destination) throws IOException {
+        OutputStream output = context.getContentResolver().openOutputStream(destination, "w");
+        if (output == null) throw new IOException("无法打开导出位置。");
+        return output;
     }
 
     private static void render(Context context, String noteId, NoteDocument note, BasicNoteExportBounds area, Canvas canvas, double sx, double sy) throws IOException {

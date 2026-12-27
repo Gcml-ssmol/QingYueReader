@@ -223,10 +223,17 @@ public class MainActivity extends ThemedActivity {
             ()->open(d),
             ()->trackDocumentDialog(DocumentDialogs.rename(this,d.name,name->{d.name=name;save();populate();})),
             ()->trackDocumentDialog(DocumentDialogs.remove(this,d.name,d.isNote(),()->{
-                if(d.isNote()){try{NoteStore.delete(this,d.id);}catch(IOException e){toast("笔记移除失败，请稍后重试");return;}docs.remove(d);save();populate();return;}
+                if(d.isNote()){try{NoteStore.delete(this,d.id);}catch(IOException e){toast("笔记移除失败，请稍后重试");return;}docs.remove(d);save();refreshAfterRemoval();return;}
                 if(file(d).exists()&&!file(d).delete()){toast("移除失败，请稍后重试");return;}
-                worker.execute(()->InkStore.deleteDocument(getFilesDir(),d.id));docs.remove(d);save();populate();
+                worker.execute(()->InkStore.deleteDocument(getFilesDir(),d.id));docs.remove(d);save();refreshAfterRemoval();
             }))));
+    }
+    private void refreshAfterRemoval(){
+        View focused=getCurrentFocus();if(focused!=null)focused.clearFocus();
+        if(root!=null)root.requestFocus();
+        if(docs.isEmpty()){
+            filter="";list=null;counter=null;showLibrary();
+        }else populate();
     }
     private void trackDocumentDialog(Dialog dialog){documentDialog=dialog;dialog.setOnDismissListener(v->{if(documentDialog==dialog)documentDialog=null;});}
     private IconButton icon(String kind,String label,View.OnClickListener action){

@@ -118,16 +118,16 @@ public final class NoteActivity extends ThemedActivity {
     }
 
     private void addExportButton() {
-        TextView button = NoteDialogs.label(this, "导出", 12, AppColors.ACCENT_DARK);
-        button.setGravity(Gravity.CENTER); button.setContentDescription("导出笔记");
+        TextView button = NoteDialogs.label(this, "导出 PDF", 12, AppColors.ACCENT_DARK);
+        button.setGravity(Gravity.CENTER); button.setContentDescription("导出 PDF 或 PNG");
         button.setOnClickListener(v -> {
             Dialog choices = new android.app.AlertDialog.Builder(this)
                     .setTitle("导出笔记")
-                    .setItems(new String[]{"PDF 文档", "PNG 图片"}, (dialog, which) -> beginExport(which == 0))
+                    .setItems(new String[]{"导出 PDF", "导出 PNG"}, (dialog, which) -> beginExport(which == 0))
                     .create();
             choices.show(); showDialog(choices);
         });
-        header.addView(button, new LinearLayout.LayoutParams(dp(44), -1));
+        header.addView(button, new LinearLayout.LayoutParams(dp(68), -1));
     }
 
     private void beginExport(boolean pdf) {

@@ -345,6 +345,7 @@ public final class DocumentDialogs {
         private final ScrollView scroll;
         private ViewTreeObserver.OnGlobalLayoutListener listener;
         private int width, height;
+        private boolean completed;
 
         CardDialog(Activity owner) {
             super(owner, resolveTheme(owner));
@@ -380,6 +381,8 @@ public final class DocumentDialogs {
         }
 
         void complete(Runnable action) {
+            if (completed || !isShowing()) return;
+            completed = true;
             dismiss();
             if (!owner.isFinishing() && !owner.isDestroyed() && action != null) action.run();
         }
