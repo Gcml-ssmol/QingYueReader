@@ -1,26 +1,20 @@
 package cn.qingyue.pdf;
 
+import static cn.qingyue.pdf.NoteDialogs.*;
+
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.graphics.Rect;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
-import android.view.Window;
-import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -28,7 +22,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -119,7 +112,7 @@ public final class ReaderDialogs {
         });
         setSwitchRowEnabled(twiceRow[0], values[1]);
         gap(dialog.body, 10);
-        TextView note = text(owner, "启用后，用双指同时轻点页面即可撤销。开启“连点两下才撤销”后，需连续轻点两次。撤销后可在画布底部点“重做”。", 12, AppColors.MUTED);
+        TextView note = label(owner, "启用后，用双指同时轻点页面即可撤销。开启“连点两下才撤销”后，需连续轻点两次。撤销后可在画布底部点“重做”。", 12, AppColors.MUTED);
         note.setLineSpacing(dp(owner, 3), 1f);
         dialog.body.addView(note, new LinearLayout.LayoutParams(-1, -2));
         if (nightOptions != null) {
@@ -143,13 +136,13 @@ public final class ReaderDialogs {
         page.setPadding(dp(owner, 14), dp(owner, 15), dp(owner, 14), dp(owner, 15));
         page.setBackground(shape(owner, AppColors.BACKGROUND, 14));
         page.addView(decoration(owner, "page", AppColors.ACCENT_DARK), new LinearLayout.LayoutParams(dp(owner, 28), dp(owner, 32)));
-        TextView label = text(owner, "第 " + Math.max(1, page1Based) + " 页", 16, AppColors.INK);
+        TextView label = label(owner, "第 " + Math.max(1, page1Based) + " 页", 16, AppColors.INK);
         label.setTypeface(null, 1);
         label.setPadding(dp(owner, 10), 0, 0, 0);
         page.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         dialog.body.addView(page, new LinearLayout.LayoutParams(-1, -2));
         gap(dialog.body, 17);
-        TextView note = text(owner, "清空后可立即撤销；即使离开页面，也可恢复最近一次清空前的内容。其他页面不受影响。", 13, AppColors.MUTED);
+        TextView note = label(owner, "清空后可立即撤销；即使离开页面，也可恢复最近一次清空前的内容。其他页面不受影响。", 13, AppColors.MUTED);
         note.setLineSpacing(dp(owner, 4), 1f);
         dialog.body.addView(note);
         gap(dialog.body, 24);
@@ -197,7 +190,7 @@ public final class ReaderDialogs {
 
     public static Dialog textSelection(Activity owner,String quote,Runnable copy,Runnable highlight,Runnable source){
         CardDialog dialog=new CardDialog(owner);title(dialog,"已选择文字","复制、标亮，或带页码摘录到笔记","select",false,true);gap(dialog.body,16);
-        TextView preview=text(owner,safe(quote),14,AppColors.INK);preview.setMaxLines(5);preview.setLineSpacing(dp(owner,3),1f);preview.setPadding(dp(owner,13),dp(owner,12),dp(owner,13),dp(owner,12));preview.setBackground(shape(owner,AppColors.BACKGROUND,13));dialog.body.addView(preview,new LinearLayout.LayoutParams(-1,-2));gap(dialog.body,14);
+        TextView preview=label(owner,safe(quote),14,AppColors.INK);preview.setMaxLines(5);preview.setLineSpacing(dp(owner,3),1f);preview.setPadding(dp(owner,13),dp(owner,12),dp(owner,13),dp(owner,12));preview.setBackground(shape(owner,AppColors.BACKGROUND,13));dialog.body.addView(preview,new LinearLayout.LayoutParams(-1,-2));gap(dialog.body,14);
         action(dialog,"note","复制文字","复制到系统剪贴板",false,copy);gap(dialog.body,8);
         action(dialog,"marker","文字高亮","保存为可定位的文字层高亮，与手绘荧光笔分开",false,highlight);gap(dialog.body,8);
         action(dialog,"book","摘录到笔记","保留文档、页码与原文，可从笔记返回此处",false,source);dialog.show();return dialog;
@@ -227,11 +220,11 @@ public final class ReaderDialogs {
         LinearLayout status = row(owner);
         status.setPadding(dp(owner, 13), dp(owner, 11), dp(owner, 13), dp(owner, 11));
         status.setBackground(shape(owner, AppColors.BACKGROUND, 12));
-        status.addView(text(owner, "当前第 " + current + " 页", 13, AppColors.ACCENT_DARK), new LinearLayout.LayoutParams(0, -2, 1));
-        status.addView(text(owner, "共 " + count + " 页", 12, AppColors.MUTED));
+        status.addView(label(owner, "当前第 " + current + " 页", 13, AppColors.ACCENT_DARK), new LinearLayout.LayoutParams(0, -2, 1));
+        status.addView(label(owner, "共 " + count + " 页", 12, AppColors.MUTED));
         dialog.body.addView(status, new LinearLayout.LayoutParams(-1, -2));
         gap(dialog.body, 20);
-        dialog.body.addView(text(owner, "目标页码", 12, AppColors.MUTED));
+        dialog.body.addView(label(owner, "目标页码", 12, AppColors.MUTED));
         gap(dialog.body, 8);
         EditText input = new EditText(owner);
         input.setSingleLine(true);
@@ -251,7 +244,7 @@ public final class ReaderDialogs {
         input.setBackground(inputShape);
         input.setMinimumHeight(dp(owner, 52));
         dialog.body.addView(input, new LinearLayout.LayoutParams(-1, -2));
-        TextView error = text(owner, "", 12, WARNING);
+        TextView error = label(owner, "", 12, WARNING);
         error.setVisibility(View.GONE);
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout.LayoutParams errorParams = new LinearLayout.LayoutParams(-1, -2);
@@ -320,7 +313,7 @@ public final class ReaderDialogs {
         LinearLayout detail = column(owner);
         detail.setPadding(dp(owner, 15), dp(owner, 14), dp(owner, 15), dp(owner, 14));
         detail.setBackground(shape(owner, error ? WARNING_SOFT : AppColors.BACKGROUND, 14));
-        TextView content = text(owner, safe(message), 14, AppColors.INK);
+        TextView content = label(owner, safe(message), 14, AppColors.INK);
         content.setLineSpacing(dp(owner, 4), 1f);
         detail.addView(content, new LinearLayout.LayoutParams(-1, -2));
         dialog.body.addView(detail, new LinearLayout.LayoutParams(-1, -2));
@@ -343,7 +336,7 @@ public final class ReaderDialogs {
         progress.setContentDescription(safe(title));
         dialog.body.addView(progress, new LinearLayout.LayoutParams(-1, dp(owner, 6)));
         gap(dialog.body, 15);
-        TextView detail = text(owner, safe(message), 13, AppColors.MUTED);
+        TextView detail = label(owner, safe(message), 13, AppColors.MUTED);
         detail.setLineSpacing(dp(owner, 3), 1f);
         dialog.body.addView(detail, new LinearLayout.LayoutParams(-1, -2));
         dialog.show();
@@ -358,11 +351,11 @@ public final class ReaderDialogs {
         heading.addView(icon, new LinearLayout.LayoutParams(dp(owner, 42), dp(owner, 42)));
         LinearLayout labels = column(owner);
         labels.setPadding(dp(owner, 11), 0, dp(owner, 3), 0);
-        TextView name = text(owner, title, 18, AppColors.INK);
+        TextView name = label(owner, title, 18, AppColors.INK);
         name.setTypeface(null, 1);
         labels.addView(name);
         if (subtitle != null && !subtitle.isEmpty()) {
-            TextView detail = text(owner, subtitle, 11, AppColors.MUTED);
+            TextView detail = label(owner, subtitle, 11, AppColors.MUTED);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
             params.topMargin = dp(owner, 5);
             labels.addView(detail, params);
@@ -380,12 +373,12 @@ public final class ReaderDialogs {
     }
 
     private static void section(LinearLayout body, String title, String subtitle) {
-        TextView label = text(body.getContext(), title, 13, AppColors.INK);
+        TextView label = label(body.getContext(), title, 13, AppColors.INK);
         label.setTypeface(null, 1);
         body.addView(label);
         if (subtitle != null) {
             gap(body, 5);
-            body.addView(text(body.getContext(), subtitle, 11, AppColors.MUTED));
+            body.addView(label(body.getContext(), subtitle, 11, AppColors.MUTED));
         }
     }
 
@@ -413,10 +406,10 @@ public final class ReaderDialogs {
         row.addView(symbol, new LinearLayout.LayoutParams(dp(owner, 40), dp(owner, 40)));
         LinearLayout labels = column(owner);
         labels.setPadding(dp(owner, 12), 0, dp(owner, 6), 0);
-        TextView heading = text(owner, title, 15, warning ? WARNING : AppColors.INK);
+        TextView heading = label(owner, title, 15, warning ? WARNING : AppColors.INK);
         heading.setTypeface(null, 1);
         labels.addView(heading);
-        TextView detail = text(owner, subtitle, 11, AppColors.MUTED);
+        TextView detail = label(owner, subtitle, 11, AppColors.MUTED);
         detail.setLineSpacing(dp(owner, 2), 1f);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(owner, 4);
@@ -452,13 +445,13 @@ public final class ReaderDialogs {
         IconButton icon = decoration(owner, kind, AppColors.ACCENT_DARK);
         icon.setBackground(shape(owner, AppColors.SOFT, 10));
         heading.addView(icon, new LinearLayout.LayoutParams(dp(owner, 34), dp(owner, 34)));
-        TextView label = text(owner, title, 14, AppColors.INK);
+        TextView label = label(owner, title, 14, AppColors.INK);
         label.setTypeface(null, 1);
         label.setPadding(dp(owner, 10), 0, 0, 0);
         heading.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         card.addView(heading, new LinearLayout.LayoutParams(-1, -2));
         gap(card, 9);
-        TextView content = text(owner, explanation, 12, AppColors.MUTED);
+        TextView content = label(owner, explanation, 12, AppColors.MUTED);
         content.setLineSpacing(dp(owner, 3), 1f);
         card.addView(content, new LinearLayout.LayoutParams(-1, -2));
         dialog.body.addView(card, new LinearLayout.LayoutParams(-1, -2));
@@ -512,125 +505,10 @@ public final class ReaderDialogs {
     }
 
     private static String safe(String value) { return value == null ? "" : value; }
-    private static int dp(Context context, float value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
-    private static LinearLayout column(Context context) {
-        LinearLayout view = new LinearLayout(context);
-        view.setOrientation(LinearLayout.VERTICAL);
-        return view;
-    }
-    private static LinearLayout row(Context context) {
-        LinearLayout view = new LinearLayout(context);
-        view.setGravity(Gravity.CENTER_VERTICAL);
-        return view;
-    }
-    private static TextView text(Context context, String value, int size, int color) {
-        TextView view = new TextView(context);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        return view;
-    }
-    private static GradientDrawable shape(Context context, int color, int radius) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(dp(context, radius));
-        if (!AppColors.isClassic() && radius > 0)
-            drawable.setStroke(dp(context, 1), color == AppColors.ACCENT ? AppColors.ACCENT : AppColors.BORDER);
-        return drawable;
-    }
     private static RippleDrawable ripple(Context context, int color, int radius) {
         return new RippleDrawable(ColorStateList.valueOf(0x22ad4a14), shape(context, color, radius), null);
     }
-    private static void gap(LinearLayout parent, int height) {
-        parent.addView(new View(parent.getContext()), new LinearLayout.LayoutParams(1, dp(parent.getContext(), height)));
-    }
 
-    /** The natural card size, constrained to the activity and the keyboard's visible frame. */
-    private static final class CardDialog extends Dialog {
-        final Activity owner;
-        final LinearLayout body;
-        private ViewTreeObserver.OnGlobalLayoutListener listener;
-        private int width, height;
-        private boolean completed;
-
-        CardDialog(Activity owner) {
-            super(owner, resolveTheme(owner));
-            this.owner = owner;
-            requestWindowFeature(Window.FEATURE_NO_TITLE);
-            setCanceledOnTouchOutside(true);
-            body = column(owner);
-            body.setPadding(dp(owner, 20), dp(owner, 21), dp(owner, 20), dp(owner, 22));
-            body.setFocusableInTouchMode(true);
-            ScrollView scroll = new ScrollView(owner);
-            scroll.setVerticalScrollBarEnabled(false);
-            scroll.setFillViewport(false);
-            scroll.setBackground(shape(owner, AppColors.SURFACE, 22));
-            scroll.setClipToOutline(true);
-            scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-            setContentView(scroll, new ViewGroup.LayoutParams(-1, -1));
-            Window window = getWindow();
-            if (window != null) {
-                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                window.setGravity(Gravity.CENTER);
-                window.setDimAmount(0.25f);
-                window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-            }
-        }
-
-        @Override public void show() {
-            super.show();
-            body.requestFocus();
-            if (getWindow() != null && listener == null) {
-                listener = this::fitWindow;
-                getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(listener);
-            }
-            fitWindow();
-        }
-
-        void complete(Runnable action) {
-            if(completed||!isShowing())return;
-            completed=true;
-            dismiss();
-            if (!owner.isFinishing() && !owner.isDestroyed() && action != null) action.run();
-        }
-
-        private void fitWindow() {
-            if (getWindow() == null) return;
-            Rect visible = UiMetrics.visibleFrame(owner.getWindow().getDecorView(), getWindow().getDecorView());
-            if (visible.width() <= 0 || visible.height() <= 0) return;
-            int nextWidth = UiMetrics.dialogWidth(owner, visible.width(), 390, 32);
-            body.measure(View.MeasureSpec.makeMeasureSpec(nextWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            int nextHeight = Math.max(1, Math.min(body.getMeasuredHeight(), visible.height() - dp(owner, 32)));
-            if (nextWidth != width || nextHeight != height) {
-                width = nextWidth;
-                height = nextHeight;
-                getWindow().setLayout(width, height);
-            }
-        }
-
-        private void release() {
-            if (getWindow() != null && listener != null) {
-                ViewTreeObserver observer = getWindow().getDecorView().getViewTreeObserver();
-                if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listener);
-                listener = null;
-            }
-            View focused = getCurrentFocus();
-            if (focused instanceof EditText) {
-                InputMethodManager keyboard = (InputMethodManager) owner.getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (keyboard != null) keyboard.hideSoftInputFromWindow(focused.getWindowToken(), 0);
-            }
-        }
-
-        @Override public void dismiss() { release(); super.dismiss(); }
-        @Override protected void onStop() { release(); super.onStop(); }
-
-        private static int resolveTheme(Context context) {
-            TypedValue value = new TypedValue();
-            context.getTheme().resolveAttribute(android.R.attr.alertDialogTheme, value, true);
-            return value.resourceId;
-        }
-    }
 
     interface Checked { void changed(boolean checked); }
 

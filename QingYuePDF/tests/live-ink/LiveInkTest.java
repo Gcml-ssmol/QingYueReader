@@ -215,6 +215,9 @@ public final class LiveInkTest {
         check(out[0] > 140 && out[0] <= 152.01f, "prediction lies ahead within the horizon, got " + out[0]);
         check(Math.abs(out[1] - 200) < .01f, "prediction stays on the line");
         check(predictor.predict(1041, 12, 5, out) && out[0] <= 145.01f, "prediction respects the distance cap");
+        predictor.add(900,-100,600);
+        predictor.add(1042,Float.NaN,Float.POSITIVE_INFINITY);
+        check(predictor.predict(1043,12,5,out)&&out[0]>140&&out[0]<=145.01f,"invalid and stale points are ignored");
     }
 
     private static void cornerAndStopPredictNothing() {

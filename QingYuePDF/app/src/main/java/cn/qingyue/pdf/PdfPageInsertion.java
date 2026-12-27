@@ -30,9 +30,13 @@ public final class PdfPageInsertion {
             block("资料正在恢复，请稍后重试",null);
             new Thread(()->{IOException error=new IOException("插页恢复未正常完成，原件已保留，请重启后重试");boolean success=false;try{
                 LibraryStore.recoveryGate("资料正在恢复，请稍后重试",Thread.currentThread());
-                synchronized(BackupManager.TRANSACTION_LOCK){locked(()->{recoverLocked(app);return null;});}
+                synchronized(BackupManager.TRANSACTION_LOCK){locked(()->{
+                    recoverLocked(app);
+                    BackupManager.recoverPendingRestores(app);
+                    return null;
+                });}
                 success=true;error=null;
-            }catch(IOException|RuntimeException failure){error=new IOException("插页恢复未完成，原件已保留，请勿清除应用数据："+failure.getMessage(),failure);}
+            }catch(IOException|RuntimeException failure){error=new IOException("资料恢复未完成，原件已保留，请勿清除应用数据："+failure.getMessage(),failure);}
             finally{
                 block(success?"":error.getMessage(),null);
                 synchronized(RECOVERY_LOCK){recovery.error=error;recovery.done=true;RECOVERY_LOCK.notifyAll();}

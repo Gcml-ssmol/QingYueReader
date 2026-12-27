@@ -28,7 +28,7 @@ public final class DocumentEditLease implements AutoCloseable {
         String key=key(context,documentId);
         synchronized(LOCK){
             if(!unavailable.isEmpty())throw new IOException(unavailable);
-            if(mutations.contains(key))throw new IOException("文档正在插页，请稍后重试");
+            if(mutations.contains(key))throw new IOException("文档正在变更，请稍后重试");
             if(exclusive&&editors.containsKey(key)||exclusiveEditors.contains(key))throw new IOException("这份笔记已在其他窗口编辑，请先关闭后重试");
             editors.put(key,editors.getOrDefault(key,0)+1);
             if(exclusive)exclusiveEditors.add(key);

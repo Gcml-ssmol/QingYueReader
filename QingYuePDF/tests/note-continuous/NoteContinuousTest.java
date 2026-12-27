@@ -43,11 +43,12 @@ public final class NoteContinuousTest {
         doc.selectPage(0);
         doc.add(stroke(doc, 60));
         doc.selectPage(1);
-        check(!doc.canUndo() && doc.items().size() == 1,
-                "switching pages must not expose another page's undo action");
+        check(doc.canUndo() && doc.undo() && doc.items().isEmpty() && doc.pageItems(0).size()==2,
+                "switching pages exposes only this page's last edit");
+        check(doc.redo() && doc.items().size()==1,"redo survives the page switch");
         doc.selectPage(0);
-        check(!doc.canUndo() && doc.items().size() == 2,
-                "revisiting a page must preserve ink without cross-page history");
+        check(doc.canUndo() && doc.items().size() == 2,
+                "revisiting a page must preserve ink and its local history");
         doc.add(stroke(doc, 80));
         check(doc.undo() && doc.items().size() == 2, "undo must affect only the active page");
         doc.redo();

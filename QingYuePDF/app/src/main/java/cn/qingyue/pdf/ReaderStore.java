@@ -11,7 +11,11 @@ public final class ReaderStore {
     static final class Loaded {
         final ReaderDocument document;
         final long revision;
-        Loaded(ReaderDocument document,long revision){this.document=document;this.revision=revision;}
+        final boolean writeFailed;
+        Loaded(ReaderDocument document,long revision){this(document,revision,false);}
+        Loaded(ReaderDocument document,long revision,boolean failed){
+            this.document=document;this.revision=revision;this.writeFailed=failed;
+        }
     }
     private static final class Pending {
         final long revision;
@@ -43,6 +47,16 @@ public final class ReaderStore {
         return new Loaded(document,currentRevision(key));
     }
 
+    /** A retry must never stage an old editor snapshot over another window's work.
+     * The latest pending snapshot remains readable even if storage is still full. */
+    static synchronized Loaded loadForReader(File directory,String documentId)throws IOException {
+        if(deleted.contains(key(file(directory,documentId))))throw new IOException("原文档已移除");
+        Loaded loaded=loadVersioned(directory,documentId);
+        try{saveStaged(directory,documentId,loaded.revision);}
+        catch(IOException|RuntimeException failure){return new Loaded(loaded.document,loaded.revision,true);}
+        return loaded;
+    }
+
     public static synchronized void save(File directory,String documentId,ReaderDocument document)throws IOException {
         long revision=stage(directory,documentId,document);saveStaged(directory,documentId,revision);
     }
@@ -68,15 +82,16 @@ public final class ReaderStore {
     }
 
     /** Writes only if this revision is still newest; superseded Activity work is a no-op. */
-    static synchronized void saveStaged(File directory,String documentId,long revision)throws IOException {
+    static synchronized boolean saveStaged(File directory,String documentId,long revision)throws IOException {
         File target=file(directory,documentId);String key=key(target);
         Pending staged=pending.get(key);
-        if(deleted.contains(key)||staged==null||staged.revision!=revision)return;
+        if(deleted.contains(key)||staged==null||staged.revision!=revision)return false;
         AtomicFile atomic=new AtomicFile(target);FileOutputStream output=null;
         try{output=atomic.startWrite();staged.document.write(output);atomic.finishWrite(output);}
         catch(IOException|RuntimeException problem){if(output!=null)atomic.failWrite(output);throw problem;}
         AtomicCommit.require(target);
         pending.remove(key);
+        return true;
     }
 
     static synchronized void flushPending(File directory,String documentId)throws IOException {File target=file(directory,documentId);Pending staged=pending.get(key(target));if(staged!=null)saveStaged(directory,documentId,staged.revision);}

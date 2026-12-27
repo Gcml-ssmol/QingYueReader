@@ -10,7 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Collection;
-import java.util.Map;
+
 import java.util.ArrayList;
 
 /** Always-visible library navigation. Folder names are document categories, not disk paths. */

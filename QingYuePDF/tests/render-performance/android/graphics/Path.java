@@ -4,6 +4,8 @@ public final class Path {
     public static long created,verbs;
     public float x,y;public long fingerprint=1;
     public Path(){created++;}
+    public void rewind(){x=y=0;fingerprint=1;}
+    public void set(Path other){x=other.x;y=other.y;fingerprint=other.fingerprint;}
     private void point(float x,float y){this.x=x;this.y=y;fingerprint=31*fingerprint+Float.floatToIntBits(x);fingerprint=31*fingerprint+Float.floatToIntBits(y);}
     public void moveTo(float x,float y){verbs++;point(x,y);}
     public void lineTo(float x,float y){verbs++;point(x,y);}

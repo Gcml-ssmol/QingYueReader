@@ -38,8 +38,8 @@ public final class EpubExportService extends Service {
                 (Build.VERSION.SDK_INT>=23?PendingIntent.FLAG_IMMUTABLE:0));
         Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this);
         return b.setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("正在导出："+task.title())
-                .setContentText(s.stage+" · "+s.completed+"/"+s.total+" 页").setContentIntent(open)
-                .setOngoing(true).setProgress(Math.max(1,s.total),s.completed,false).build();
+                .setContentText(s.percent+"% · "+s.stage+" · "+s.completed+"/"+s.total+" 页").setContentIntent(open)
+                .setOngoing(true).setProgress(100,s.percent,false).build();
     }
     @Override public void onTimeout(int startId,int fgsType){for(EpubConversionCoordinator.Session s:EpubConversionCoordinator.sessions())
         if(s.snapshot().state==EpubConversionCoordinator.State.RUNNING)

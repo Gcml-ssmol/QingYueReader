@@ -32,6 +32,7 @@ final class WritingPad extends LinearLayout implements NoteCanvasView.Host {
         title.addView(ui.button("back","返回设置",back));
         title.addView(ui.text("试写",19,INK,true),ui.weight());
         canvas = NoteCanvasView.scratchpad(context,document,this);
+        InkOptions.bind(canvas);
         canvas.setContentDescription("临时试写画布，支持手指和手写笔");
         canvas.setNightPageDisplay(UiDisplayMode.nightPage(context));
         SharedPreferences gestures = GesturePreferences.open(context);
@@ -75,6 +76,9 @@ final class WritingPad extends LinearLayout implements NoteCanvasView.Host {
         canvas.setTool(KINDS[index],COLORS[index],WIDTHS[index],false);
         canvas.setEraserSize(WIDTHS[4]);
         for (int i=0;i<tools.length;i++) tools[i].setActive(i==index);
+    }
+    @Override public void eraserFinished() {
+        if(InkOptions.returnPen(GesturePreferences.open(getContext())))use(pen);
     }
     int pen() { return pen; }
     void finishStroke() { canvas.finishGesture(); }

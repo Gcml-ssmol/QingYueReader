@@ -17,6 +17,10 @@ public final class OcrCancellationTest {
         broken.setStopper(()->{throw new UnsatisfiedLinkError("native stop unavailable");});
         try{broken.throwIfCancelled();throw new AssertionError("late stopper reset cancellation");}
         catch(InterruptedIOException expected){}
+        if(!OcrCancellation.exportMessage(true,true,"").contains("未完成文件"))throw new AssertionError("lost partial destination warning");
+        if(OcrCancellation.exportMessage(true,false,"").contains("未完成文件"))throw new AssertionError("destination untouched");
+        String failed=OcrCancellation.exportMessage(false,true,"空间不足");
+        if(!failed.contains("空间不足")||!failed.contains("未完成文件"))throw new AssertionError("failure reason missing");
         System.out.println("OcrCancellationTest passed");
     }
 }

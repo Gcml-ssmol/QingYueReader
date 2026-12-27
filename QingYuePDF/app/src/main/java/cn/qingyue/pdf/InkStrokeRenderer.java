@@ -26,7 +26,11 @@ public final class InkStrokeRenderer {
             if(key==null||geometry.points>maxPoints)return geometry;
             Iterator<Geometry> it=entries.values().iterator();
             while((retainedPoints+geometry.points>maxPoints||entries.size()>=maxEntries)&&it.hasNext()){
-                Geometry candidate=it.next();if(candidate.frame!=frame){retainedPoints-=candidate.points;it.remove();}}
+                Geometry candidate=it.next();
+                // Access-order puts all paths touched this frame at the end.
+                if(candidate.frame==frame)break;
+                retainedPoints-=candidate.points;it.remove();
+            }
             if(retainedPoints+geometry.points>maxPoints||entries.size()>=maxEntries)return geometry;
             geometry.frame=frame;entries.put(key,geometry);retainedPoints+=geometry.points;
             return geometry;
@@ -87,6 +91,77 @@ public final class InkStrokeRenderer {
     }
     public static void draw(Canvas canvas,Paint paint,InkPage.Stroke stroke){drawGeometry(canvas,paint,build(stroke),stroke.color,stroke.width);}
     public static void draw(Canvas canvas,Paint paint,InkPage.Stroke stroke,int displayColor){drawGeometry(canvas,paint,build(stroke),displayColor,stroke.width);}
+    /**
+     * PDF live input: append the part that can no longer change. Only the final
+     * pressure sample can be overwritten. A single composited path keeps marker
+     * opacity stable, including on self-intersections.
+     */
+    static final class Live implements InkPage.OutlineSink<RuntimeException> {
+        private float[] xy=new float[128];
+        private float[] pressure;
+        private final boolean polygon;
+        private final Path prefix=new Path(),complete=new Path();
+        private Path sink;
+        private int size,built;
+        Live(boolean variable,boolean lasso){pressure=variable?new float[64]:null;polygon=lasso;}
+        int size(){return size;}
+        float x(int i){return xy[2*i];}
+        float y(int i){return xy[2*i+1];}
+        float[] coordinates(){return Arrays.copyOf(xy,2*size);}
+        InkPage.Stroke stroke(int color,float width){
+            return new InkPage.Stroke(color,width,coordinates(),InkPage.KIND_FREEHAND,
+                pressure==null?null:Arrays.copyOf(pressure,size));
+        }
+        void add(float x,float y,float factor){
+            if(size>=InkPage.MAX_POINTS)return;
+            if(size>0&&Math.hypot(x-x(size-1),y-y(size-1))<.0005){
+                if(pressure!=null)pressure[size-1]=factor;
+                return;
+            }
+            if(polygon&&size>=512){
+                for(int i=1;i<size/2;i++){xy[i*2]=xy[i*4];xy[i*2+1]=xy[i*4+1];}
+                size/=2;built=0;prefix.rewind();
+            }
+            if(size*2>=xy.length){
+                xy=Arrays.copyOf(xy,xy.length*2);
+                if(pressure!=null)pressure=Arrays.copyOf(pressure,pressure.length*2);
+            }
+            xy[2*size]=x;xy[2*size+1]=y;
+            if(pressure!=null)pressure[size]=factor;
+            size++;
+        }
+        void endShape(float x,float y){xy[2]=x;xy[3]=y;size=2;}
+        public void move(float x,float y){sink.moveTo(x,y);}
+        public void line(float x,float y){sink.lineTo(x,y);}
+        public void curve(float a,float b,float c,float d,float e,float f){sink.cubicTo(a,b,c,d,e,f);}
+        public void close(){sink.close();}
+        void draw(Canvas canvas,Paint paint,int color,float width){
+            if(size==0)return;
+            paint.setColor(color);paint.setStrokeWidth(width);
+            paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+            if(pressure!=null){
+                sink=prefix;
+                InkPage.outline(xy,pressure,width,built,size-1,this);
+                built=size-1;
+                complete.set(prefix);sink=complete;
+                InkPage.outline(xy,pressure,width,built,size,this);
+                paint.setStyle(Paint.Style.FILL);
+            }else if(size==1){
+                paint.setStyle(Paint.Style.FILL);canvas.drawCircle(x(0),y(0),width/2,paint);return;
+            }else{
+                if(built==0){prefix.moveTo(x(0),y(0));built=1;}
+                for(;built<size;built++){
+                    int i=built-1;
+                    float mx=(x(i)+x(i+1))*.5f,my=(y(i)+y(i+1))*.5f;
+                    if(i==0)prefix.lineTo(mx,my);else prefix.quadTo(x(i),y(i),mx,my);
+                }
+                complete.set(prefix);complete.lineTo(x(size-1),y(size-1));
+                paint.setStyle(Paint.Style.STROKE);
+            }
+            canvas.drawPath(complete,paint);
+        }
+    }
+
     private static Geometry build(InkPage.Stroke stroke){
         float[] points=stroke.points;final Path path=new Path();
         if(stroke.pressures!=null){

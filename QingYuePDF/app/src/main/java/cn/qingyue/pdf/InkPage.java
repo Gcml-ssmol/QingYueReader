@@ -20,6 +20,7 @@ public final class InkPage {
         public final int kind;
         final float[] points;
         final float[] pressures;
+        final float left,top,right,bottom;
 
         /** Legacy/source-compatible uniform-width freehand stroke. */
         public Stroke(int color,float width,float[] points) {
@@ -31,9 +32,14 @@ public final class InkPage {
             if(!finite(width)||width<=0||width>0.1f||points==null||points.length<2
                     ||points.length%2!=0||points.length/2>MAX_POINTS||kind<KIND_FREEHAND
                     ||kind>KIND_ARROW) throw new IllegalArgumentException("Invalid stroke");
-            for(int i=0;i<points.length;i++)if(!finite(points[i])||points[i]<0
-                    ||points[i]>(i%2==0?1.0f:2147483648f))
-                throw new IllegalArgumentException("Invalid point");
+            float l=points[0],t=points[1],r=l,b=t;
+            for(int i=0;i<points.length;i+=2){
+                float x=points[i],y=points[i+1];
+                if(!finite(x)||!finite(y)||x<0||x>1||y<0||y>2147483648f)
+                    throw new IllegalArgumentException("Invalid point");
+                l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+            }
+            left=l;right=r;top=t;bottom=b;
             if(pressures!=null&&pressures.length!=points.length/2)
                 throw new IllegalArgumentException("Pressure count does not match points");
             if(pressures!=null)for(float pressure:pressures)if(!finite(pressure)
@@ -94,8 +100,16 @@ public final class InkPage {
         if(polygon==null||polygon.length<6||polygon.length%2!=0)
             throw new IllegalArgumentException("A lasso needs at least three points");
         validatePoints(polygon);
+        float l=polygon[0],t=polygon[1],r=l,b=t;
+        for(int i=2;i<polygon.length;i+=2){
+            l=Math.min(l,polygon[i]);r=Math.max(r,polygon[i]);
+            t=Math.min(t,polygon[i+1]);b=Math.max(b,polygon[i+1]);
+        }
         ArrayList<Integer> selected=new ArrayList<>();
-        for(int i=0;i<strokes.size();i++)if(touchesPolygon(strokes.get(i),polygon))selected.add(i);
+        for(int i=0;i<strokes.size();i++){
+            Stroke s=strokes.get(i);
+            if(s.right>=l&&s.bottom>=t&&s.left<=r&&s.top<=b&&touchesPolygon(s,polygon))selected.add(i);
+        }
         return Collections.unmodifiableList(selected);
     }
 
@@ -140,15 +154,32 @@ public final class InkPage {
 
     /** Locally removes only the portions swept by an eraser segment. */
     public boolean erasePartial(float ax,float ay,float bx,float by,float radius){
+        return erasePartial(ax,ay,bx,by,radius,false,null,false);
+    }
+    static boolean erasable(Stroke stroke,boolean marker,Integer rgb){
+        return (!marker||(stroke.color>>>24)==0x55)&&(rgb==null||((stroke.color^rgb)&0xffffff)==0);
+    }
+    /** A live preview keeps only its latest fragments. The host commits one edit on pen-up. */
+    boolean erasePartial(float ax,float ay,float bx,float by,float radius,boolean marker,Integer rgb,boolean preview){
         if(!finite(ax)||!finite(ay)||!finite(bx)||!finite(by)||!finite(radius)||radius<=0)
             throw new IllegalArgumentException("Invalid eraser sweep");
-        ArrayList<Stroke> next=new ArrayList<>();boolean changed=false;
-        for(Stroke stroke:strokes){
-            if(!hit(stroke,ax,ay,bx,by,radius)){next.add(stroke);continue;}
-            changed=true;int first=next.size();splitOutside(stroke,ax,ay,bx,by,radius,next);
+        ArrayList<Stroke> next=null;
+        for(int i=0;i<strokes.size();i++){
+            Stroke stroke=strokes.get(i);
+            if(!erasable(stroke,marker,rgb)||!hit(stroke,ax,ay,bx,by,radius)){
+                if(next!=null)next.add(stroke);
+                continue;
+            }
+            if(next==null){
+                next=new ArrayList<>(strokes.size());
+                for(int k=0;k<i;k++)next.add(strokes.get(k));
+            }
+            int first=next.size();splitOutside(stroke,ax,ay,bx,by,radius,next);
             if(stroke.kind==KIND_RECTANGLE||stroke.kind==KIND_ELLIPSE)joinClosedSeam(next,first);
         }
-        if(changed)replace(next);return changed;
+        if(next==null)return false;
+        if(preview)strokes=snapshot(next);else replace(next);
+        return true;
     }
 
     /** Creates an editable straight/rectangle/ellipse/arrow stroke. */
@@ -193,21 +224,23 @@ public final class InkPage {
         void close()throws E;
     }
     public static <E extends Exception> void outline(Stroke stroke,OutlineSink<E> sink)throws E {
-        float[] p=stroke.points;int n=p.length/2;
-        for(int i=0;i<n;i++){
-            float x=p[i*2],y=p[i*2+1],r=stroke.width*pressure(stroke,i)/2,k=r*.55228475f;
+        outline(stroke.points,stroke.pressures,stroke.width,0,stroke.points.length/2,sink);
+    }
+    static <E extends Exception> void outline(float[] p,float[] factors,float width,int first,int n,OutlineSink<E> sink)throws E {
+        for(int i=first;i<n;i++){
+            float x=p[i*2],y=p[i*2+1],r=width*pressure(factors,i)/2,k=r*.55228475f;
             sink.move(x+r,y);sink.curve(x+r,y+k,x+k,y+r,x,y+r);
             sink.curve(x-k,y+r,x-r,y+k,x-r,y);sink.curve(x-r,y-k,x-k,y-r,x,y-r);
             sink.curve(x+k,y-r,x+r,y-k,x+r,y);sink.close();
             if(i==0)continue;
             float ax=p[i*2-2],ay=p[i*2-1],dx=x-ax,dy=y-ay,len=(float)Math.hypot(dx,dy);
             if(len<=0)continue;
-            float ar=stroke.width*pressure(stroke,i-1)/2,nx=-dy/len,ny=dx/len;
+            float ar=width*pressure(factors,i-1)/2,nx=-dy/len,ny=dx/len;
             sink.move(ax-nx*ar,ay-ny*ar);sink.line(x-nx*r,y-ny*r);
             sink.line(x+nx*r,y+ny*r);sink.line(ax+nx*ar,ay+ny*ar);sink.close();
         }
     }
-    private static float pressure(Stroke stroke,int point){return stroke.pressures==null?1:Math.max(.15f,Math.min(1.5f,stroke.pressures[point]));}
+    private static float pressure(float[] factors,int point){return factors==null?1:Math.max(.15f,Math.min(1.5f,factors[point]));}
     private static void splitOutsidePath(Stroke stroke,float[] points,float[] sourcePressures,float ax,float ay,float bx,float by,float effective,List<Stroke> out){
         ArrayList<Float> segment=new ArrayList<>(),pressures=new ArrayList<>();int pointCount=points.length/2;
         for(int i=0;i<pointCount-1;i++){
@@ -300,6 +333,7 @@ public final class InkPage {
     public static float toPage(float position,float origin,float renderedWidth){return (position-origin)/renderedWidth;}
     public static boolean hit(Stroke s,float ax,float ay,float bx,float by,float radius){
         float r=radius+s.width/2;
+        if(s.right+r<Math.min(ax,bx)||s.left-r>Math.max(ax,bx)||s.bottom+r<Math.min(ay,by)||s.top-r>Math.max(ay,by))return false;
         if(s.points.length==2)return distance(s.points[0],s.points[1],ax,ay,bx,by)<=r;
         for(int i=2;i<s.points.length;i+=2){
             float cx=s.points[i-2],cy=s.points[i-1],dx=s.points[i],dy=s.points[i+1];

@@ -7,6 +7,15 @@ public final class InkInput {
     public static boolean canTouchDraw(boolean penOnly){return !penOnly;}
     /** Same stored alpha for PDF and note markers; existing colors remain untouched. */
     public static int markerColor(int color){return (color&0x00ffffff)|0x55000000;}
+    /** Pressure response changes only new samples, never a saved stroke or its geometry. */
+    static float pressure(float value,int curve){
+        if(curve==3)return .5f;
+        if(!(value>=0)||Float.isInfinite(value))return .5f;
+        float p=Math.min(1f,value);
+        if(curve==1)return (float)Math.sqrt(p);
+        if(curve==2)return p*p;
+        return p;
+    }
     /** Keeps lift-off's zero pressure from replacing the last drawn pressure. */
     public static final class PressureSamples {
         private float last;

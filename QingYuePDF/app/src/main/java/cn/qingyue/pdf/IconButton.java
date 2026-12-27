@@ -83,6 +83,9 @@ public final class IconButton extends View {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    String toolKind() { return kind; }
+    String caption() { return visualLabel==null ? title : visualLabel; }
+
     int toolWidth() {
         int width = UiMetrics.touch(getContext());
         if (!AppColors.isClassic() && visualLabel != null) {

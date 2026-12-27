@@ -11,6 +11,8 @@ $sources+=@(
     (Join-Path $PSScriptRoot 'android/content/ContentResolver.java'),
     (Join-Path $PSScriptRoot 'android/content/SharedPreferences.java'),
     (Join-Path $PSScriptRoot 'android/net/Uri.java'),
+    (Join-Path $PSScriptRoot 'android/system/Os.java'),
+    (Join-Path $PSScriptRoot 'android/system/ErrnoException.java'),
     (Join-Path $PSScriptRoot 'android/util/AtomicFile.java'),
     (Join-Path $PSScriptRoot 'android/os/ParcelFileDescriptor.java'),
     (Join-Path $PSScriptRoot 'android/graphics/pdf/PdfRenderer.java')

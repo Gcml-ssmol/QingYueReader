@@ -83,16 +83,62 @@ final class NoteEditorOps {
     }
     static double[] bounds(List<NoteDocument.Item> items,Set<Long> ids){
         double l=Double.POSITIVE_INFINITY,t=l,r=Double.NEGATIVE_INFINITY,b=r;
-        for(NoteDocument.Item item:items)if(ids.contains(item.id)){l=Math.min(l,item.left());t=Math.min(t,item.top());r=Math.max(r,item.right());b=Math.max(b,item.bottom());}
+        for(NoteDocument.Item item:items)if(ids==null||ids.contains(item.id)){l=Math.min(l,item.left());t=Math.min(t,item.top());r=Math.max(r,item.right());b=Math.max(b,item.bottom());}
         return l==Double.POSITIVE_INFINITY?null:new double[]{l,t,r,b};
     }
-    static List<NoteDocument.Item> wholeStrokeErase(List<NoteDocument.Item> source,double ax,double ay,double bx,double by,double radius){
-        ArrayList<NoteDocument.Item> kept=new ArrayList<>(source.size());
-        for(NoteDocument.Item item:source){
-            if(item.type==NoteDocument.IMAGE||item.type==NoteDocument.TEXT){kept.add(item);continue;}
-            List<NoteDocument.Item> cut=NoteDocument.eraseSweep(Collections.singletonList(item),ax,ay,bx,by,radius);
-            if(cut.size()==1&&cut.get(0)==item)kept.add(item);
+    /** Edges 0..2 are left/center/right; 3..5 are top/center/bottom. */
+    static List<NoteDocument.Item> align(List<NoteDocument.Item> items,Set<Long> ids,int edge){
+        if(ids.size()<2||edge<0||edge>5)throw new IllegalArgumentException("请先圈选至少两个对象");
+        double[] box=bounds(items,ids);
+        if(box==null)return items;
+        int axis=edge/3;
+        double part=(edge%3)*.5;
+        double target=(1-part)*box[axis]+part*box[axis+2];
+        ArrayList<NoteDocument.Item> result=new ArrayList<>(items.size());
+        for(NoteDocument.Item item:items){
+            if(ids.contains(item.id)){
+                double start=axis==0?item.left():item.top(),end=axis==0?item.right():item.bottom();
+                double delta=target-((1-part)*start+part*end);
+                if(Math.abs(delta)>1e-6)item=translated(item,axis==0?delta:0,axis==1?delta:0);
+            }
+            result.add(item);
         }
-        return kept;
+        return result;
+    }
+
+    static boolean canRotate(List<NoteDocument.Item> items,Set<Long> ids){
+        if(ids.isEmpty())return false;
+        for(NoteDocument.Item item:items)
+            if(ids.contains(item.id)&&(item.type==NoteDocument.TEXT||item.type==NoteDocument.IMAGE))return false;
+        return true;
+    }
+
+    static List<NoteDocument.Item> rotate(List<NoteDocument.Item> items,Set<Long> ids,boolean clockwise,double width,double height){
+        if(!canRotate(items,ids))throw new IllegalArgumentException("旋转仅支持手写笔迹和图形");
+        double[] box=bounds(items,ids);
+        if(box==null)return items;
+        double x=(box[0]+box[2])/2,y=(box[1]+box[3])/2;
+        double w=box[3]-box[1],h=box[2]-box[0];
+        if(width>0&&(w>width||h>height))throw new IllegalArgumentException("旋转后超出纸张，请先缩小选区");
+        double nx=width==0?x:Math.max(w/2,Math.min(width-w/2,x));
+        double ny=width==0?y:Math.max(h/2,Math.min(height-h/2,y));
+        int sign=clockwise?1:-1;
+        ArrayList<NoteDocument.Item> result=new ArrayList<>(items.size());
+        for(NoteDocument.Item item:items){
+            if(ids.contains(item.id)){
+                double[] p=item.points.clone();
+                for(int k=0;k<p.length;k+=2){
+                    double dx=p[k]-x,dy=p[k+1]-y;
+                    p[k]=nx-sign*dy;p[k+1]=ny+sign*dx;
+                }
+                item=item.withGeometry(p,item.width);
+            }
+            result.add(item);
+        }
+        return result;
+    }
+
+    static List<NoteDocument.Item> wholeStrokeErase(List<NoteDocument.Item> source,double ax,double ay,double bx,double by,double radius){
+        return NoteDocument.eraseSweep(source,ax,ay,bx,by,radius,true,false,null);
     }
 }

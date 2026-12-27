@@ -56,7 +56,31 @@ public final class NoteDocumentTest {
         NoteDocument snapshot=d.copy();d.remove(d.items().get(0).id);check(snapshot.items().size()==d.items().size()+1,"snapshot independent from undo/edit lists");
         NoteDocument multi=NoteDocument.create("ruled","A4");multi.add(new NoteDocument.Item(multi.newId(),NoteDocument.STROKE,0xff000000,2,new double[]{1,2,3,4},""));multi.centerX=123;multi.viewportSaved=true;multi.addPage();multi.add(new NoteDocument.Item(multi.newId(),NoteDocument.TEXT,0xff123456,18,new double[]{20,30,220,90},sourceUri,"第二页来源"));multi.centerY=456;multi.viewportSaved=true;multi.addPage();multi.movePage(2,1);check(multi.pageCount()==3&&multi.currentPage()==1,"page creation and reorder");multi.selectPage(0);check(multi.items().get(0).points[0]==1&&multi.centerX==123,"page contents and viewport restored");multi.selectPage(2);check(multi.items().get(0).text.equals("第二页来源")&&multi.centerY==456,"reordered text page restored");ByteArrayOutputStream pagesBytes=new ByteArrayOutputStream();NoteDocument.write(pagesBytes,multi);NoteDocument pagesRestored=NoteDocument.read(new ByteArrayInputStream(pagesBytes.toByteArray()));check(pagesRestored.pageCount()==3&&pagesRestored.currentPage()==2&&pagesRestored.items().get(0).image.equals(sourceUri),"v3 pages and source survive reopen");pagesRestored.selectPage(0);check(pagesRestored.items().get(0).points[0]==1,"first page ink survives reopen");
         ByteArrayOutputStream v2bytes=new ByteArrayOutputStream();DataOutputStream v2=new DataOutputStream(v2bytes);v2.writeInt(0x514e4f54);v2.writeInt(2);v2.writeUTF("grid");v2.writeUTF("A5");v2.writeBoolean(true);v2.writeDouble(12);v2.writeDouble(34);v2.writeDouble(1.25);v2.writeInt(1);v2.writeLong(9);v2.writeInt(NoteDocument.TEXT);v2.writeInt(0xff123456);v2.writeFloat(17);v2.writeUTF(sourceUri);v2.writeInt(4);for(double coordinate:new double[]{10,20,210,90})v2.writeDouble(coordinate);v2.writeUTF("旧版来源");v2.flush();NoteDocument v2read=NoteDocument.read(new ByteArrayInputStream(v2bytes.toByteArray()));check(v2read.pageCount()==1&&v2read.items().get(0).text.equals("旧版来源")&&v2read.items().get(0).image.equals(sourceUri)&&v2read.centerX==12,"v2 text/source migrates losslessly");
-        NoteDocument history=NoteDocument.create("blank","A4");history.add(new NoteDocument.Item(history.newId(),NoteDocument.STROKE,0xff000000,2,new double[]{1,1,2,2},""));history.addPage();history.add(new NoteDocument.Item(history.newId(),NoteDocument.STROKE,0xff000000,2,new double[]{3,3,4,4},""));check(history.undo()&&history.items().isEmpty(),"undo affects active page");history.selectPage(0);check(history.items().size()==1&&!history.canUndo(),"switching pages cannot undo ink on another page");
+        NoteDocument history=NoteDocument.create("blank","A4");
+        history.add(new NoteDocument.Item(history.newId(),NoteDocument.STROKE,0xff000000,2,new double[]{1,1,2,2},""));
+        String firstToken=history.pageToken(0);
+        long firstRevision=history.pageRevision(0);
+        history.addPage();
+        history.add(new NoteDocument.Item(history.newId(),NoteDocument.STROKE,0xff000000,2,new double[]{3,3,4,4},""));
+        NoteDocument frozen=history.copy();
+        check(history.undo()&&history.items().isEmpty(),"undo affects active page");
+        history.selectPage(0);
+        check(history.pageRevision(0)==firstRevision&&history.canUndo()&&!history.canRedo(),"undo and revision are page-local");
+        history.movePage(0,1);
+        check(history.pageToken(1).equals(firstToken)&&history.undo()&&history.items().isEmpty(),"history follows a moved page");
+        history.selectPage(0);
+        check(history.redo()&&history.items().get(0).points[0]==3,"redo restores only this page");
+        history.deletePage();
+        check(history.redo()&&history.items().get(0).points[0]==1,"deleting a page retains other histories");
+        history.clearPage();
+        check(frozen.pageCount()==2&&frozen.pageItems(0).size()==1&&frozen.pageItems(1).size()==1,"queued snapshot is isolated");
+        for(int i=1;i<500;i++){
+            history.addPage();
+            history.add(new NoteDocument.Item(history.newId(),NoteDocument.STROKE,0xff000000,2,new double[]{i,i},""));
+        }
+        check(!history.canAddPage()&&history.canUndo()&&history.copy().pageCount()==500,"500 pages remain navigable");
+        history.selectPage(0);
+        check(!history.canUndo()&&!history.canRedo(),"history budget is shared, not 30 snapshots per page");
         System.out.println("NoteDocumentTest passed: 21 paper/template combinations, two-axis coordinates, vector shapes, image geometry, undo/redo, serialization and corrupt data rejection.");
     }
 }

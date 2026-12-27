@@ -26,22 +26,23 @@ import static cn.qingyue.pdf.AppColors.*;
 /** Settings index and detail. Layout decisions use the inset-free window, including split screen. */
 public final class AppearanceActivity extends ThemedActivity {
     static final String ACTION = "libraryAction";
-    static final int APPEARANCE=0, WRITING=1, SEARCH=2, TRASH=3, BACKUP=4, RESTORE=5, REPAIR=6, REPORT=7, ABOUT=8;
+    static final int APPEARANCE=0, WRITING=1, SEARCH=2, TRASH=3, BACKUP=4, RESTORE=5, SAFETY=6, REPAIR=7, REPORT=8, ABOUT=9;
     private static final String[] TITLES = {"外观与主题","笔迹与操作","全库搜索","最近删除","导出整库备份",
-            "从备份恢复","扫描并修复资料库","故障记录","关于晴阅"};
-    private static final String[] GLYPHS = {"sun","pen","search","trash","backup","restore","repair","report","info"};
+            "从备份恢复","恢复前安全副本","扫描并修复资料库","故障记录","关于晴阅"};
+    private static final String[] GLYPHS = {"sun","pen","search","trash","backup","restore","backup","repair","report","info"};
     private static final String[] HINTS = {"深色 浅色 界面 风格 纸张 原色 夜间 经典 极简 阅读 显示",
             "手写笔 手指 手势 撤销 双指 试写 钢笔 圆珠笔 铅笔 荧光笔","查找 笔记 PDF","回收站 还原",
-            "导出 保存 qyb","还原 导入 qyb","索引 重建 修复","日志 诊断 异常","版本 信息"};
+            "导出 保存 qyb","还原 导入 qyb","清理 备份 导出 占用 空间 qyb","索引 重建 修复","日志 诊断 异常","版本 信息"};
     private static final String[] EXPLANATIONS = {"","","查找资料库里的 PDF、笔记和文本。",
             "查看已删除的资料，可以恢复到资料库，也可以彻底删除。",
             "把资料库打包为 .qyb 文件，保存位置由你选择。",
             "选择本机的 .qyb 文件。晴阅会先校验备份，遇到冲突时保留副本。",
+            "每次从备份恢复前，晴阅都会保存一份本机资料库副本。可以导出到其他位置，也可以逐份删除以释放空间。",
             "检查本机 PDF 和笔记，重建资料库索引。开始扫描前还会请你确认。",
             "查看或复制本机的故障记录，便于排查使用中遇到的问题。",
             "查看当前安装的晴阅版本及应用信息。"};
     private static final String[] COMMANDS = {"","","打开全库搜索","查看最近删除","选择保存位置",
-            "选择备份文件","检查资料库","查看故障记录","查看版本信息"};
+            "选择备份文件","管理安全副本","检查资料库","查看故障记录","查看版本信息"};
     private final SettingsViews ui = new SettingsViews(this);
     private SharedPreferences appearance, gestures;
     private LinearLayout host, index, entries, detail;
@@ -106,7 +107,9 @@ public final class AppearanceActivity extends ThemedActivity {
         if (pad != null) pad.finishStroke();
         return sample;
     }
+    private CardDialog inkOptions;
     @Override protected void onDestroy() {
+        if(inkOptions!=null)inkOptions.dismiss();
         if (pad != null) pad.close();
         super.onDestroy();
     }
@@ -432,6 +435,12 @@ public final class AppearanceActivity extends ThemedActivity {
         ui.rule(body);
     }
     private void writing(LinearLayout body) {
+        android.widget.Button feel=NoteDialogs.button(this,"压感、防抖与笔尖预览",false);
+        feel.setOnClickListener(v->inkOptions=InkOptions.writing(this));body.addView(feel,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(body,8);
+        android.widget.Button erase=NoteDialogs.button(this,"橡皮筛选与自动切笔",false);
+        erase.setOnClickListener(v->inkOptions=InkOptions.eraser(this,new int[0]));body.addView(erase,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(body,10);
         toggle(body,"仅手写笔绘制","开启后，手指只移动画布。","stylusOnly",true);
         Switch undo = toggle(body,"双指轻点撤销","两根手指同时轻点画布，撤销上一步编辑。","twoFingerUndo",true);
         Switch twice = toggle(body,"连点两下才撤销","连续两次双指轻点才撤销，避免误触。","twoFingerUndoTwice",false);

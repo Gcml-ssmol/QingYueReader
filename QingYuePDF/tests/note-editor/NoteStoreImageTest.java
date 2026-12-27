@@ -22,7 +22,25 @@ public final class NoteStoreImageTest {
         check(reopened.pageCount()==2&&reopened.pageItems(0).get(0).id!=reopened.pageItems(1).get(0).id,"saved duplicate pages keep separate item IDs");
         check(reopened.pageItems(0).get(0).image.equals(reopened.pageItems(1).get(0).image)&&NoteStore.imageExists(context,"first","shared_1.png"),"duplicated image reference survives save/reopen");
         for(int page=0;page<reopened.pageCount();page++)check(BasicNoteExportBounds.forItems(reopened,reopened.pageItems(page)).width>0,"export bounds accept duplicated image page");
+        NoteDocument.Item source=reopened.items().get(0),twice=source.withId(933);
+        NoteClipboard.copy("first",java.util.Arrays.asList(source,twice),new java.util.HashSet<>(java.util.Arrays.asList(source.id,twice.id)));
+        NoteClipboardFiles transfer=new NoteClipboardFiles();
+        java.util.List<NoteDocument.Item> paste=transfer.prepare(context,context.getFilesDir(),NoteClipboard.get(),"second");
+        String filename=paste.get(0).image;
+        check(!filename.equals(source.image)&&filename.equals(paste.get(1).image),"the destination owns just one new copy of repeated image data");
+        File second=new File(NoteStore.imagesDirectory(context,"second"),filename);
+        check(java.util.Arrays.equals(Files.readAllBytes(second.toPath()),Files.readAllBytes(image.toPath())),"copied image bytes identical");
+        NoteDocument.Item missing=new NoteDocument.Item(819,NoteDocument.IMAGE,-1,1,new double[]{0,0,32,32},"missing.png");
+        NoteClipboard.copy("first",java.util.Arrays.asList(source,missing),new java.util.HashSet<>(java.util.Arrays.asList(source.id,missing.id)));
+        try{
+            new NoteClipboardFiles().prepare(context,context.getFilesDir(),NoteClipboard.get(),"second");
+            throw new AssertionError("a failed image cannot be silently skipped");
+        }catch(IOException expected){}
+        check(second.getParentFile().list().length==1,"a failure on the second image rolls back the first one");
         NoteStore.delete(context,"first");check(!NoteStore.imageExists(context,"first","shared_1.png"),"deleted note cannot own clipboard images");
+        check(second.isFile(),"deleting the source leaves the pasted image intact");
+        transfer.rollback();
+        check(!second.exists(),"leaving the destination before applying rolls back only newly allocated files");
         System.out.println("note-editor store/image: OK");
     }
 }

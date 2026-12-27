@@ -2,6 +2,9 @@ package android.graphics;
 import java.util.*;
 /** Records transformed drawing commands; deliberately does not emulate Android rasterization. */
 public class Canvas {
+ public boolean hardware;
+ public boolean isHardwareAccelerated(){return hardware;}
+ public void drawRenderNode(RenderNode n){if(!n.hasDisplayList())throw new AssertionError("empty display list");commands.addAll(n.canvas.commands);}
  public static class Command {public final String kind;public final int color;public final double x,y;public final String text;Command(String k,int c,double x,double y,String t){kind=k;color=c;this.x=x;this.y=y;text=t;}}
  public final List<Command> commands=new ArrayList<>();private double tx,ty,sx=1,sy=1;private final List<double[]> stack=new ArrayList<>();
  public int save(){stack.add(new double[]{tx,ty,sx,sy});return stack.size();}

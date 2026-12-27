@@ -26,10 +26,10 @@ import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
+
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -72,9 +72,10 @@ public final class PdfEpubActivity extends ThemedActivity {
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         EpubConversionCoordinator.initialize(this);
-        String requestedSession=getIntent().getStringExtra(EXTRA_SESSION_ID);
+        String requestedSession=EpubConversionCoordinator.restoredSessionId(state!=null,
+                state==null?null:state.getString("sessionId"),getIntent().getStringExtra(EXTRA_SESSION_ID));
         session=EpubConversionCoordinator.find(requestedSession);
-        String id=getIntent().getStringExtra(EXTRA_DOC_ID);
+        String id=state==null?getIntent().getStringExtra(EXTRA_DOC_ID):state.getString("docId",getIntent().getStringExtra(EXTRA_DOC_ID));
         if(session!=null)id=session.documentId();
         for(LibraryItem candidate:LibraryStore.load(this).items)
             if(candidate.id.equals(id)&&!candidate.isNote()&&!candidate.isTrashed()){item=candidate;break;}
@@ -97,7 +98,8 @@ public final class PdfEpubActivity extends ThemedActivity {
             savedSessionId=state.getString("savedSessionId");
             savedUri=state.getParcelable("savedUri");
             saveJobId=state.getString("saveJobId");
-            if(session==null)session=EpubConversionCoordinator.find(state.getString("sessionId"));
+            if(session==null||!session.id().equals(savedSessionId)){savedUri=null;savedSessionId=null;}
+            if(session==null||!session.id().equals(pendingSaveSessionId))pendingSaveSessionId=null;
         }else{title.setText(session==null?suggestTitle(item.name):session.title());author.setText(session==null?"":session.author());
             from.setText(session==null?"1":String.valueOf(session.from()+1));to.setText(Integer.toString(session==null?item.pages:session.to()));
             allPages.setChecked(session==null||session.from()==0&&session.to()==item.pages);
@@ -106,9 +108,14 @@ public final class PdfEpubActivity extends ThemedActivity {
         updateRange();
         if(session!=null)session.attach(listener);
         else if(state!=null&&state.getString("sessionId")!=null)status.setText("原任务记录不可用，请从导出中心查看。");
-        saveJob=SaveJob.find(saveJobId);if(saveJob!=null)saveJob.attach(saveListener);
+        saveJob=SaveJob.find(saveJobId);
+        if(saveJob!=null&&saveJob.leasedSession==session)saveJob.attach(saveListener);
+        else{saveJob=null;saveJobId=null;}
         render(session==null?null:session.snapshot());
-        if(getIntent().getBooleanExtra(EXTRA_SAVE_NOW,false))MAIN.post(this::chooseSave);
+        if(state==null&&getIntent().getBooleanExtra(EXTRA_SAVE_NOW,false)){
+            getIntent().removeExtra(EXTRA_SAVE_NOW);
+            chooseSave();
+        }
     }
     private void build(){
         ScrollView screen=new ScrollView(this);screen.setFillViewport(true);screen.setBackgroundColor(AppColors.BACKGROUND);
@@ -149,7 +156,7 @@ public final class PdfEpubActivity extends ThemedActivity {
         status=text("填写信息后开始转换",13,AppColors.INK);add(task,status,0);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);add(task,progress,10);
         cancel=button("取消转换",this::askCancel);add(task,cancel,10);
-        continueTask=button("继续中断任务",()->{if(session!=null&&session.resume())startService();});add(task,continueTask,8);
+        continueTask=button("继续中断任务",()->{if(session!=null&&session.resume())startService();else toast("无法继续，请确认没有其他转换任务运行，并检查可用空间");});add(task,continueTask,8);
         add(task,button("打开导出中心",()->startActivity(new Intent(this,ExportCenterActivity.class))),8);
         warnings=text("",12,AppColors.MUTED);add(task,warnings,12);
         warningsToggle=button("查看需校订的页码",()->warningDetails.setVisibility(
@@ -300,16 +307,15 @@ public final class PdfEpubActivity extends ThemedActivity {
                 ||snapshot.state==EpubConversionCoordinator.State.CANCELED)?View.VISIBLE:View.GONE);
         continueTask.setText(snapshot!=null&&snapshot.state==EpubConversionCoordinator.State.CANCELED?"重新开始任务":"继续中断任务");
         editChapters.setEnabled(done);
-        save.setEnabled(done&&snapshot.kind==EpubConversionCoordinator.Kind.FULL);
+        save.setEnabled(done&&snapshot.kind==EpubConversionCoordinator.Kind.FULL&&!saving());
         if(done&&savedUri==null&&session!=null&&!session.savedUri().isEmpty()){
             savedSessionId=session.id();savedUri=Uri.parse(session.savedUri());}
         share.setEnabled(done&&snapshot.id.equals(savedSessionId)&&savedUri!=null);
         ocr.setEnabled(!running&&new File(getFilesDir(),item.id+".pdf").isFile());
         if(snapshot==null)return;
         if(running){
-            int pct=snapshot.total<=0?0:(int)(100L*snapshot.completed/snapshot.total);
-            progress.setProgress(Math.max(0,Math.min(100,pct)));
-            status.setText((snapshot.cancelRequested?"正在取消…":snapshot.stage)+" · " + snapshot.completed+"/"+snapshot.total+
+            progress.setProgress(snapshot.percent);
+            status.setText(snapshot.percent+"% · "+(snapshot.cancelRequested?"正在取消…":snapshot.stage)+" · " + snapshot.completed+"/"+snapshot.total+
                     (snapshot.pageIndex>=0?" · 第 "+(snapshot.pageIndex+1)+" 页":""));
             return;
         }
@@ -399,22 +405,25 @@ public final class PdfEpubActivity extends ThemedActivity {
             }
         }
     }
+    private boolean saving(){return pendingSaveSessionId!=null||(saveJob!=null&&!saveJob.finished);}
     private void chooseSave(){
+        if(destroyed||isFinishing()||saving())return;
         EpubConversionCoordinator.Snapshot current=session==null?null:session.snapshot();
         if(current==null||current.state!=EpubConversionCoordinator.State.COMPLETED||current.kind!=EpubConversionCoordinator.Kind.FULL)return;
-        pendingSaveSessionId=current.id;
+        pendingSaveSessionId=current.id;save.setEnabled(false);
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("application/epub+zip");intent.putExtra(Intent.EXTRA_TITLE,safeFileName(session.title())+".epub");
-        try{startActivityForResult(intent,CREATE_EPUB);}catch(ActivityNotFoundException error){toast("没有可用的系统文件选择器");}
+        try{startActivityForResult(intent,CREATE_EPUB);}catch(ActivityNotFoundException error){pendingSaveSessionId=null;save.setEnabled(true);toast("没有可用的系统文件选择器");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request!=CREATE_EPUB)return;
         String bound=pendingSaveSessionId;pendingSaveSessionId=null;
+        if(session!=null)save.setEnabled(EpubConversionCoordinator.canSave(session.id(),session.snapshot())&&!saving());
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
         EpubConversionCoordinator.Session original=EpubConversionCoordinator.find(bound);
         EpubConversionCoordinator.Snapshot source=original==null?null:original.snapshot();
-        if(!EpubConversionCoordinator.canSave(bound,source)){
+        if(session!=original||!EpubConversionCoordinator.canSave(bound,source)){
             toast("原转换结果已失效，请重新转换后保存");return;
         }
         try{getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION);}
@@ -456,7 +465,7 @@ public final class PdfEpubActivity extends ThemedActivity {
         out.putBoolean("all",allPages.isChecked());out.putBoolean("cover",coverFirstPage.isChecked());out.putFloat("previewSp",previewSp);
         out.putBoolean("deskew",deskew.isChecked());out.putString("chapterDraft",chapterDraft);out.putBoolean("manualChapters",manualChapters);
         out.putInt("suggestedOcrPage",suggestedOcrPage);
-        if(session!=null)out.putString("sessionId",session.id());
+        out.putString("docId",item.id);if(session!=null)out.putString("sessionId",session.id());
         out.putString("pendingSaveSessionId",pendingSaveSessionId);out.putString("savedSessionId",savedSessionId);
         out.putParcelable("savedUri",savedUri);out.putString("saveJobId",saveJobId);super.onSaveInstanceState(out);
     }

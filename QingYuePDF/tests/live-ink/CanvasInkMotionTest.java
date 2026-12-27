@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.SystemClock;
-import android.util.LruCache;
 import android.view.MotionEvent;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -183,7 +182,6 @@ public final class CanvasInkMotionTest {
         check(first == marker.color && second == ink.color, "the highlighter is painted before the ink it covers");
     }
 
-    @SuppressWarnings("unchecked")
     private static void markerOnScannedPage() throws Exception {
         Fixture f = new Fixture("infinite", 1);
         double[] line = {-12, -12, 12, 12};
@@ -192,8 +190,8 @@ public final class CanvasInkMotionTest {
         f.doc.add(new NoteDocument.Item(f.doc.newId(), NoteDocument.STROKE, oldMarker, 6, line, ""));
         double[] bounds = {-100, -100, 100, 100};
         f.doc.add(new NoteDocument.Item(f.doc.newId(), NoteDocument.IMAGE, -1, 1, bounds, "scan.png"));
-        LruCache<String, Bitmap> cache = (LruCache<String, Bitmap>) f.object("bitmaps");
-        cache.put("scan.png", new Bitmap());
+        NoteImageCache cache = (NoteImageCache) f.object("images");
+        cache.remember("scan.png",new Bitmap(),256);
         f.doc.add(new NoteDocument.Item(f.doc.newId(), NoteDocument.STROKE, black, 3, line, ""));
         List<Integer> expected = Arrays.asList(oldMarker, blue, 0, yellow, black);
 
@@ -205,7 +203,7 @@ public final class CanvasInkMotionTest {
         check(visibleInkAndImages(f).equals(expected), "lifting the pen preserves opacity and stacking");
 
         f.doc.add(new NoteDocument.Item(f.doc.newId(), NoteDocument.IMAGE, -1, 1, bounds, "cover.png"));
-        cache.put("cover.png", new Bitmap());
+        cache.remember("cover.png",new Bitmap(),256);
         List<Integer> withCover = new ArrayList<>(expected);
         withCover.add(0);
         check(visibleInkAndImages(f).equals(withCover), "a later opaque image still covers older marks");

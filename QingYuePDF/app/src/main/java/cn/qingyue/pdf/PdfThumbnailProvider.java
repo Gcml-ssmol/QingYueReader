@@ -40,6 +40,7 @@ public final class PdfThumbnailProvider implements AutoCloseable {
     }
     // Published bitmaps may still be attached to ImageViews/display lists. Drop our cache
     // reference and let GC free them after the last view releases them; never recycle here.
+    synchronized void trimMemory(){cache.clear();}
     private void trim(){long bytes=0;for(Bitmap bitmap:cache.values())bytes+=bitmap.getAllocationByteCount();Iterator<Map.Entry<Integer,Bitmap>> iterator=cache.entrySet().iterator();while(bytes>budget&&iterator.hasNext()){Bitmap bitmap=iterator.next().getValue();bytes-=bitmap.getAllocationByteCount();iterator.remove();}}
     @Override public synchronized void close(){if(closed)return;closed=true;generation++;worker.shutdownNow();pending.clear();main.removeCallbacksAndMessages(null);cache.clear();}
 }

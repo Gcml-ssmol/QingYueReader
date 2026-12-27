@@ -14,7 +14,11 @@ import java.util.regex.Pattern;
 
 /** Android storage/SAF adapter for {@link BackupArchive}. */
 public final class BackupManager {
-    static final Object TRANSACTION_LOCK = new Object();
+    static final Object TRANSACTION_LOCK = LibraryStore.FILE_TRANSACTIONS;
+    private static final Object SAFETY_LOCK = new Object();
+    private static final Set<File> activeSafetyFiles = new HashSet<>();
+    private static final String RESTORE_JOURNAL = "install-v1";
+    private static final Pattern SAFETY_NAME = Pattern.compile("safety-[0-9]{1,19}(-[0-9]{1,4})?\\.qyb");
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final int MAX_TREE_DEPTH = 16;
     private static final int MAX_TREE_FILES = 50_000;
@@ -226,12 +230,6 @@ public final class BackupManager {
         return selected;
     }
 
-    private static ArrayList<LibraryFolder> copyFolders(LibraryStore.State library) {
-        ArrayList<LibraryFolder> folders = new ArrayList<>();
-        for (LibraryFolder folder : library.folders) folders.add(folder.copy());
-        return folders;
-    }
-
     /**
      * Creates an immutable, self-validated file snapshot for sync or durable safety copies.
      * {@code target} must not exist; a sibling partial file is atomically renamed only after
@@ -254,27 +252,8 @@ public final class BackupManager {
         }
         File partial = new File(parent, "." + target.getName() + ".partial-"
                 + UUID.randomUUID().toString());
-        SourceSet sources;
         try {
-            synchronized (TRANSACTION_LOCK) {
-                synchronized (NoteStore.class) { synchronized (ReaderStore.class) { synchronized (InkStore.class) {
-                    checkCancelled(cancellation);
-                    ArrayList<LibraryItem> selected;
-                    ArrayList<LibraryFolder> folders;
-                    synchronized (LibraryStore.transactionLock()) {
-                        LibraryStore.State library = LibraryStore.load(app);
-                        selected = selectCurrentItems(items, library);
-                        folders = copyFolders(library);
-                    }
-                    settlePendingDocuments(app, selected, cancellation);
-                    sources = buildSources(app, selected, folders);
-                    try (FileOutputStream output = new FileOutputStream(partial)) {
-                        BackupArchive.write(output, sources.entries, sources.metadataJson, limits,
-                                archiveProgress(progress), archiveCancellation(cancellation));
-                        output.getFD().sync();
-                    }
-                } } }
-            }
+            writeSnapshot(app, items, partial, limits, progress, cancellation);
             PreparedSnapshot checked = validate(partial, limits, progress, cancellation);
             checkCancelled(cancellation);
             if (target.exists() || !partial.renameTo(target)) {
@@ -355,30 +334,9 @@ public final class BackupManager {
         if (!cache.isDirectory() && !cache.mkdirs()) throw new IOException("无法建立备份临时目录");
         File archive = File.createTempFile("export-", ".qyb", cache);
         File verify = new File(cache, "verify-" + UUID.randomUUID().toString());
-        SourceSet sources;
-        BackupArchive.Manifest manifest;
         try {
-            synchronized (TRANSACTION_LOCK) {
-                synchronized (NoteStore.class) { synchronized (ReaderStore.class) { synchronized (InkStore.class) {
-                    ArrayList<LibraryItem> selected;
-                    ArrayList<LibraryFolder> folders;
-                    synchronized (LibraryStore.transactionLock()) {
-                        LibraryStore.State library = LibraryStore.load(app);
-                        selected = selectCurrentItems(items, library);
-                        folders = copyFolders(library);
-                    }
-                    settlePendingDocuments(app, selected, cancellation);
-                    sources = buildSources(app, selected, folders);
-                    progress.onProgress("prepare", "正在整理本机资料", 0, -1, 0,
-                            sources.entries.size());
-                    try (FileOutputStream output = new FileOutputStream(archive)) {
-                        manifest = BackupArchive.write(output, sources.entries,
-                                sources.metadataJson, limits, archiveProgress(progress),
-                                archiveCancellation(cancellation));
-                        output.getFD().sync();
-                    }
-                } } }
-            }
+            WrittenSnapshot written = writeSnapshot(app, items, archive, limits, progress, cancellation);
+            BackupArchive.Manifest manifest = written.manifest;
             checkCancelled(cancellation);
             progress.onProgress("verify", "正在校验备份", 0, manifest.totalBytes, 0,
                     manifest.entries().size());
@@ -400,7 +358,7 @@ public final class BackupManager {
             }
             progress.onProgress("complete", "备份已保存", manifest.totalBytes,
                     manifest.totalBytes, manifest.entries().size(), manifest.entries().size());
-            return new Result(sources.itemCount, manifest.entries().size(), 0,
+            return new Result(written.itemCount, manifest.entries().size(), 0,
                     manifest.totalBytes, "");
         } finally {
             deleteTree(verify);
@@ -419,6 +377,89 @@ public final class BackupManager {
                                   Cancellation cancellation) throws IOException {
         return exportTo(context, destination, null, BackupArchive.Limits.defaults(), progress,
                 cancellation);
+    }
+
+    private static final class WrittenSnapshot {
+        final int itemCount;
+        final BackupArchive.Manifest manifest;
+        WrittenSnapshot(int itemCount, BackupArchive.Manifest manifest) {
+            this.itemCount = itemCount;
+            this.manifest = manifest;
+        }
+    }
+
+    private static WrittenSnapshot writeSnapshot(Context app, Collection<LibraryItem> items,
+            File outputFile, BackupArchive.Limits limits, Progress progress, Cancellation cancel)
+            throws IOException {
+        File staging = new File(app.getCacheDir(), "backup-sources-" + UUID.randomUUID());
+        if (!staging.mkdir()) throw new IOException("无法建立备份快照目录");
+        try {
+            progress.onProgress("prepare", "正在整理本机资料", 0, -1, 0, 0);
+            SourceSet frozen;
+            synchronized (TRANSACTION_LOCK) {
+                synchronized (TrashManager.class) { synchronized (NoteStore.class) {
+                    synchronized (ReaderStore.class) { synchronized (InkStore.class) {
+                        checkCancelled(cancel);
+                        LibraryStore.State library = LibraryStore.loadFresh(app);
+                        ArrayList<LibraryItem> selected = selectCurrentItems(items, library);
+                        settlePendingDocuments(app, selected, cancel);
+                        SourceSet sources = buildSources(app, selected, library.folders);
+                        frozen = freezeSources(sources, staging, limits, cancel);
+                    } }
+                } }
+            }
+            // Compression, sync, verification and SAF I/O never hold editor locks.
+            checkCancelled(cancel);
+            try (FileOutputStream output = new FileOutputStream(outputFile)) {
+                BackupArchive.Manifest manifest = BackupArchive.write(output, frozen.entries,
+                        frozen.metadataJson, limits, archiveProgress(progress), archiveCancellation(cancel));
+                output.getFD().sync();
+                return new WrittenSnapshot(frozen.itemCount, manifest);
+            }
+        } finally {
+            deleteTree(staging);
+        }
+    }
+
+    private static SourceSet freezeSources(SourceSet sources, File staging, BackupArchive.Limits limits,
+                                            Cancellation cancel) throws IOException {
+        if (sources.entries.size() > limits.maxEntries) throw new IOException("备份文件数量超过上限");
+        List<BackupArchive.EntrySource> frozen = new ArrayList<>();
+        byte[] buffer = new byte[BUFFER_SIZE];
+        long remaining = limits.maxTotalBytes;
+        for (BackupArchive.EntrySource entry : sources.entries) {
+            checkCancelled(cancel);
+            File file = entry.backingFile;
+            if (file == null || !file.isFile() || file.length() != entry.expectedSize())
+                throw new IOException("备份源文件已变化：" + entry.path());
+            if (entry.expectedSize() > limits.maxEntryBytes || entry.expectedSize() > remaining)
+                throw new IOException("备份大小超过上限：" + entry.path());
+            remaining -= entry.expectedSize();
+            File snapshot = new File(staging, Integer.toString(frozen.size()));
+            // Originals and PDFs are immutable or replaced by rename. Mutable sidecars are copied.
+            boolean linked = false;
+            if ("document".equals(entry.kind()) || "original".equals(entry.kind())) {
+                try {
+                    android.system.Os.link(file.getAbsolutePath(), snapshot.getAbsolutePath());
+                    linked = true;
+                } catch (android.system.ErrnoException | UnsupportedOperationException | SecurityException ignored) {
+                    // Filesystems without hard links use an isolated byte copy.
+                }
+            }
+            if (!linked) {
+                try (FileInputStream input = new FileInputStream(file);
+                     FileOutputStream output = new FileOutputStream(snapshot)) {
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        checkCancelled(cancel);
+                        output.write(buffer, 0, count);
+                    }
+                }
+            }
+            if (snapshot.length() != entry.expectedSize()) throw new IOException("备份源文件已变化：" + entry.path());
+            frozen.add(BackupArchive.EntrySource.fromFile(entry.path(), entry.kind(), entry.ownerId(), snapshot));
+        }
+        return new SourceSet(frozen, sources.metadataJson, sources.itemCount);
     }
 
     private static void settlePendingDocuments(Context app, Collection<LibraryItem> items,
@@ -479,12 +520,10 @@ public final class BackupManager {
                         archiveProgress(progress), archiveCancellation(cancellation));
             }
             checkCancelled(cancellation);
-            return restoreValidated(app, archive, transactionId, policy, progress, cancellation,
+            return restoreValidated(app, archive, transactionId, progress, cancellation,
                     learningRemapper, true);
         } finally {
-            deleteTree(transaction);
-            File[] left = restoreRoot.listFiles();
-            if (left != null && left.length == 0) restoreRoot.delete();
+            cleanupRestore(transaction);
         }
     }
 
@@ -520,12 +559,10 @@ public final class BackupManager {
                 archive = BackupArchive.extractValidated(input, validated, limits,
                         archiveProgress(progress), archiveCancellation(cancellation));
             }
-            return restoreValidated(app, archive, transactionId, policy, progress, cancellation,
+            return restoreValidated(app, archive, transactionId, progress, cancellation,
                     learningRemapper, createSafetyCopy);
         } finally {
-            deleteTree(transaction);
-            File[] left = restoreRoot.listFiles();
-            if (left != null && left.length == 0) restoreRoot.delete();
+            cleanupRestore(transaction);
         }
     }
 
@@ -538,7 +575,7 @@ public final class BackupManager {
 
     private static RestoreResult restoreValidated(Context app,
                                                   BackupArchive.ValidatedArchive archive,
-                                                  String transactionId, ConflictPolicy policy,
+                                                  String transactionId,
                                                   Progress progress, Cancellation cancellation,
                                                   LearningRemapper learningRemapper,
                                                   boolean createSafetyCopy)
@@ -549,28 +586,43 @@ public final class BackupManager {
             throw new IOException("备份中的资料索引损坏");
         }
         Incoming incoming = validateIncoming(decoded.items, archive.manifest);
+        checkCancelled(cancellation);
+        LibraryStore.State current = LibraryStore.loadFresh(app);
+        if (!current.allowSave || !current.damaged.isEmpty()) throw new IOException("当前资料库索引损坏，不能执行恢复");
+        File safetyCopy = null;
+        try {
+            if (createSafetyCopy) {
+                synchronized (SAFETY_LOCK) {
+                    File safetyDirectory = safetyDirectory(app);
+                    if (!safetyDirectory.isDirectory() && !safetyDirectory.mkdirs()) {
+                        throw new IOException("无法建立恢复前安全副本目录");
+                    }
+                    safetyCopy = uniqueSafetyFile(safetyDirectory);
+                    activeSafetyFiles.add(safetyCopy);
+                }
+                progress.onProgress("safety", "正在建立恢复前安全副本", 0, -1, 0, 1);
+                createSnapshot(app, current.items, safetyCopy, BackupArchive.Limits.defaults(), cancellation, progress);
+            }
+            return installRestore(app, archive, transactionId, progress, cancellation, learningRemapper,
+                    current, decoded, incoming, safetyCopy);
+        } finally {
+            if (safetyCopy != null) synchronized (SAFETY_LOCK) { activeSafetyFiles.remove(safetyCopy); }
+        }
+    }
+
+    private static RestoreResult installRestore(Context app, BackupArchive.ValidatedArchive archive,
+            String transactionId, Progress progress, Cancellation cancellation,
+            LearningRemapper learningRemapper, LibraryStore.State current, LibraryIndex.Result decoded,
+            Incoming incoming, File safetyCopy) throws IOException {
+        String originalFingerprint = current.revision;
         synchronized (TRANSACTION_LOCK) {
             checkCancelled(cancellation);
-            LibraryStore.State current = LibraryStore.load(app);
-            if (!current.allowSave) throw new IOException("当前资料库索引损坏，不能执行恢复");
-            String originalFingerprint = current.revision;
-            File safetyCopy = null;
-            if (createSafetyCopy) {
-                File safetyDirectory = new File(LibraryStore.directory(app), "backups");
-                if (!safetyDirectory.isDirectory() && !safetyDirectory.mkdirs()) {
-                    throw new IOException("无法建立恢复前安全副本目录");
-                }
-                File target = uniqueSafetyFile(safetyDirectory);
-                progress.onProgress("safety", "正在建立恢复前安全副本", 0, -1, 0, 1);
-                safetyCopy = createSnapshot(app, current.items, target,
-                        BackupArchive.Limits.defaults(), cancellation, progress).file;
-            }
             RestorePlan plan = planRestore(app, current.items, decoded.items, current.folders, decoded.folders, incoming,
                     transactionId, learningRemapper, cancellation);
             if (plan.combined.size() > LibraryIndex.MAX_ITEMS) {
                 throw new IOException("恢复后资料数量超过上限");
             }
-            LibraryStore.State beforeInstall = LibraryStore.load(app);
+            LibraryStore.State beforeInstall = LibraryStore.loadFresh(app);
             if (!beforeInstall.allowSave
                     || !originalFingerprint.equals(beforeInstall.revision)) {
                 throw new IOException("资料库在恢复期间发生变化，请重试");
@@ -578,6 +630,8 @@ public final class BackupManager {
 
             ArrayList<File> installed = new ArrayList<>();
             ArrayList<File> createdDirectories = new ArrayList<>();
+            File transaction = new File(app.getFilesDir(), ".restore/" + transactionId);
+            File journal = writeRestoreJournal(app, transaction, originalFingerprint, plan, cancellation);
             boolean indexCommitted = false;
             try {
                 int completed = 0;
@@ -609,7 +663,7 @@ public final class BackupManager {
                 return new RestoreResult(decoded.items.size(), archive.manifest.entries().size(),
                         plan.conflicts, archive.manifest.totalBytes, "", safetyCopy);
             } finally {
-                if (!indexCommitted) rollback(installed, createdDirectories);
+                if (indexCommitted || rollback(installed, createdDirectories)) journal.delete();
             }
         }
     }
@@ -904,32 +958,138 @@ public final class BackupManager {
         plan.moves.add(new Move(source, target, label));
     }
 
+    private static void cleanupRestore(File transaction) {
+        if (new File(transaction, RESTORE_JOURNAL).exists()) return;
+        deleteTree(transaction);
+        File root = transaction.getParentFile();
+        File[] left = root.listFiles();
+        if (left != null && left.length == 0) root.delete();
+    }
+
+    private static String relativePath(File root, File file) throws IOException {
+        String prefix = root.getCanonicalPath() + File.separator;
+        String path = file.getCanonicalPath();
+        if (!path.startsWith(prefix)) throw new IOException("恢复事务路径越界");
+        return path.substring(prefix.length()).replace(File.separatorChar, '/');
+    }
+
+    private static File journalPath(File root, String name) throws IOException {
+        File file = contained(root, name);
+        if (name.isEmpty() || !relativePath(root, file).equals(name))
+            throw new IOException("恢复事务路径无效");
+        return file;
+    }
+
+    // No payload is moved until the entire plan and checksum have been durably published.
+    private static File writeRestoreJournal(Context app, File transaction, String before,
+                                            RestorePlan plan, Cancellation cancel) throws IOException {
+        File root = app.getFilesDir(), staged = new File(transaction, "validated");
+        File tmp = new File(transaction, RESTORE_JOURNAL + ".tmp");
+        File journal = new File(transaction, RESTORE_JOURNAL);
+        MessageDigest digest = sha256Digest();
+        try (FileOutputStream raw = new FileOutputStream(tmp);
+             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(
+                     new java.security.DigestOutputStream(raw, digest)))) {
+            out.writeUTF(transaction.getName());
+            out.writeUTF(before);
+            out.writeUTF(LibraryStore.logicalRevision(plan.combined, plan.folders));
+            out.writeInt(plan.moves.size());
+            for (Move move : plan.moves) {
+                checkCancelled(cancel);
+                out.writeUTF(relativePath(staged, move.source));
+                out.writeUTF(relativePath(root, move.target));
+                out.writeUTF(LibraryStore.sha256(move.source));
+                int missing = 0;
+                for (File dir = move.target.getParentFile(); !dir.exists(); dir = dir.getParentFile()) missing++;
+                out.writeInt(missing);
+            }
+            out.flush();
+            raw.write(digest.digest());
+            raw.getFD().sync();
+        }
+        if (journal.exists() || !tmp.renameTo(journal)) throw new IOException("无法提交恢复事务清单");
+        return journal;
+    }
+
+    /** Startup gate runs before admitting document editors or any other index writer. */
+    static void recoverPendingRestores(Context app) throws IOException {
+        synchronized (TRANSACTION_LOCK) {
+            File root = new File(app.getFilesDir(), ".restore");
+            if (!root.exists()) return;
+            File[] directories = root.listFiles();
+            if (directories == null) throw new IOException("无法读取恢复事务目录");
+            for (File transaction : directories) {
+                if (!transaction.isDirectory() || !LibraryItem.isUuid(transaction.getName())) continue;
+                journalPath(root, transaction.getName());
+                File journal = new File(transaction, RESTORE_JOURNAL);
+                if (journal.exists()) {
+                    recoverInstall(app, transaction, journal);
+                    if (!journal.delete()) throw new IOException("恢复事务清单无法清理");
+                }
+                cleanupRestore(transaction);
+            }
+        }
+    }
+
+    private static void recoverInstall(Context app, File transaction, File journal) throws IOException {
+        LibraryStore.State state = LibraryStore.loadFresh(app);
+        if (!state.allowSave || !state.damaged.isEmpty()) throw new IOException("资料库索引异常，恢复事务已保留");
+        File root = app.getFilesDir(), staged = new File(transaction, "validated");
+        MessageDigest digest = sha256Digest();
+        ArrayList<File> installed = new ArrayList<>();
+        Set<File> parents = new HashSet<>();
+        try (DataInputStream in = new DataInputStream(new java.security.DigestInputStream(
+                new BufferedInputStream(new FileInputStream(journal)), digest))) {
+            if (!transaction.getName().equals(in.readUTF())) throw new IOException("恢复事务编号不符");
+            String before = in.readUTF(), after = in.readUTF();
+            boolean committed = !before.equals(after) && after.equals(state.revision);
+            if (!committed && !before.equals(state.revision))
+                throw new IOException("恢复期间索引发生变化，事务已保留");
+            int count = in.readInt();
+            if (count < 0 || count > MAX_TREE_FILES) throw new IOException("恢复清单大小异常");
+            for (int i = 0; i < count; i++) {
+                File source = journalPath(staged, in.readUTF());
+                String path = in.readUTF();
+                File target = journalPath(root, path);
+                String hash = in.readUTF();
+                int missing = in.readInt();
+                if (missing < 0 || missing >= path.split("/").length || path.startsWith(".")
+                        || path.startsWith("library/") && !path.startsWith("library/attachments/"))
+                    throw new IOException("恢复事务目标异常");
+                if (committed) {
+                    if (!target.isFile()) throw new IOException("已提交恢复的文件缺失");
+                    continue;
+                }
+                File dir = target.getParentFile();
+                for (int j = 0; j < missing; j++) { parents.add(dir); dir = dir.getParentFile(); }
+                if (source.exists() || !target.exists()) continue;
+                if (!target.isFile() || !hash.equals(LibraryStore.sha256(target)))
+                    throw new IOException("恢复文件已发生变化，原件已保留");
+                installed.add(target);
+            }
+            byte[] actual = digest.digest(), expected = new byte[actual.length];
+            in.readFully(expected);
+            if (in.read() != -1 || !MessageDigest.isEqual(actual, expected))
+                throw new IOException("恢复事务清单校验失败");
+        }
+        ArrayList<File> created = new ArrayList<>(parents);
+        Collections.sort(created, (a, b) -> Integer.compare(a.getPath().length(), b.getPath().length()));
+        if (!rollback(installed, created)) throw new IOException("恢复回滚未完成，已保留事务清单");
+    }
+
+    private static MessageDigest sha256Digest() throws IOException {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException impossible) { throw new IOException(impossible); }
+    }
+
     private static void install(File source, File target, List<File> installed,
                                 List<File> createdDirectories, Cancellation cancellation)
             throws IOException {
         checkCancelled(cancellation);
         ensureParents(target.getParentFile(), createdDirectories);
         if (target.exists()) throw new IOException("恢复目标已存在，拒绝覆盖：" + target.getName());
-        if (source.renameTo(target)) {
-            installed.add(target); return;
-        }
-        File temporary = new File(target.getParentFile(), "." + target.getName()
-                + ".restore-" + UUID.randomUUID().toString());
-        if (!temporary.createNewFile()) throw new IOException("无法建立恢复临时文件");
-        boolean complete = false;
-        try (InputStream input = new BufferedInputStream(new FileInputStream(source));
-             FileOutputStream output = new FileOutputStream(temporary)) {
-            byte[] buffer = new byte[BUFFER_SIZE]; int count;
-            while ((count = input.read(buffer)) != -1) {
-                checkCancelled(cancellation); output.write(buffer, 0, count);
-            }
-            output.getFD().sync(); complete = true;
-        } finally {
-            if (!complete) temporary.delete();
-        }
-        if (target.exists() || !temporary.renameTo(target)) {
-            temporary.delete(); throw new IOException("无法安装恢复文件：" + target.getName());
-        }
+        // Both roots are under filesDir. A missing staged source proves that its move ran.
+        if (!source.renameTo(target)) throw new IOException("无法安装恢复文件：" + target.getName());
         installed.add(target);
     }
 
@@ -946,11 +1106,16 @@ public final class BackupManager {
         }
     }
 
-    private static void rollback(List<File> installed, List<File> createdDirectories) {
-        for (int index = installed.size() - 1; index >= 0; index--) installed.get(index).delete();
+    private static boolean rollback(List<File> installed, List<File> createdDirectories) {
+        boolean complete = true;
+        for (int index = installed.size() - 1; index >= 0; index--) {
+            File target = installed.get(index);
+            if (target.exists() && !target.delete()) complete = false;
+        }
         for (int index = createdDirectories.size() - 1; index >= 0; index--) {
             createdDirectories.get(index).delete();
         }
+        return complete;
     }
 
     private static void addInkSources(File root, LibraryItem item,
@@ -1115,9 +1280,7 @@ public final class BackupManager {
     private static String stableFingerprint(Collection<LibraryItem> items,
                                             Collection<LibraryFolder> folders,
                                             BackupArchive.Manifest manifest) throws IOException {
-        MessageDigest digest;
-        try { digest = MessageDigest.getInstance("SHA-256"); }
-        catch (NoSuchAlgorithmException impossible) { throw new IOException(impossible); }
+        MessageDigest digest = sha256Digest();
         digestString(digest, BackupArchive.FORMAT);
         digestLong(digest, BackupArchive.FORMAT_VERSION);
         digestString(digest, LibraryIndex.encodeV2(items, folders, 0));
@@ -1163,12 +1326,85 @@ public final class BackupManager {
         return new String(result);
     }
 
+    static final class SafetyCopy {
+        final String name;
+        final long bytes, modified;
+        SafetyCopy(String name, long bytes, long modified) {
+            this.name = name;
+            this.bytes = bytes;
+            this.modified = modified;
+        }
+    }
+
+    private static File safetyDirectory(Context context) throws IOException {
+        File directory = new File(context.getFilesDir().getCanonicalFile(), "library/backups");
+        if (!directory.getCanonicalFile().equals(directory)) throw new IOException("安全副本目录无效");
+        return directory;
+    }
+
+    static List<SafetyCopy> safetyCopies(Context context) throws IOException {
+        synchronized (SAFETY_LOCK) {
+            File directory = safetyDirectory(context);
+            ArrayList<SafetyCopy> result = new ArrayList<>();
+            if (!directory.exists()) return result;
+            File[] files = directory.listFiles();
+            if (files == null) throw new IOException("无法读取安全副本目录");
+            for (File file : files) {
+                if (SAFETY_NAME.matcher(file.getName()).matches() && !activeSafetyFiles.contains(file) && file.isFile()
+                        && file.getCanonicalFile().equals(file)) {
+                    result.add(new SafetyCopy(file.getName(), file.length(), file.lastModified()));
+                }
+            }
+            Collections.sort(result, (a,b) -> Long.compare(b.modified, a.modified));
+            return result;
+        }
+    }
+
+    private static File requireSafetyCopy(Context context, SafetyCopy selected) throws IOException {
+        if (selected == null || selected.name == null || !SAFETY_NAME.matcher(selected.name).matches())
+            throw new IOException("请选择有效的安全副本");
+        File file = new File(safetyDirectory(context), selected.name);
+        if (activeSafetyFiles.contains(file)) throw new IOException("安全副本正在使用，请稍后重试");
+        if (!file.isFile() || !file.getCanonicalFile().equals(file)
+                || file.length() != selected.bytes || file.lastModified() != selected.modified)
+            throw new IOException("安全副本已变化，请重新选择");
+        return file;
+    }
+
+    static void deleteSafetyCopy(Context context, SafetyCopy selected) throws IOException {
+        synchronized (SAFETY_LOCK) {
+            if (!requireSafetyCopy(context, selected).delete()) throw new IOException("无法删除所选安全副本");
+        }
+    }
+
+    static Result exportSafetyCopy(Context context, SafetyCopy selected, Uri destination,
+                                   Progress progress, Cancellation cancel) throws IOException {
+        File source;
+        synchronized (SAFETY_LOCK) {
+            source = requireSafetyCopy(context, selected);
+            activeSafetyFiles.add(source);
+        }
+        try {
+            checkCancelled(cancel);
+            try (InputStream input = new BufferedInputStream(new FileInputStream(source))) {
+                OutputStream raw = context.getContentResolver().openOutputStream(destination, "wt");
+                if (raw == null) throw new IOException("无法写入所选位置");
+                try (OutputStream output = new BufferedOutputStream(raw)) {
+                    copy(input, output, selected.bytes, "copy", "正在导出安全副本", progress, cancel);
+                }
+            }
+            return new Result(0, 1, 0, selected.bytes, "");
+        } finally {
+            synchronized (SAFETY_LOCK) { activeSafetyFiles.remove(source); }
+        }
+    }
+
     private static File uniqueSafetyFile(File directory) throws IOException {
         long now = System.currentTimeMillis();
         for (int suffix = 0; suffix < 10_000; suffix++) {
             File candidate = new File(directory, "safety-" + now
                     + (suffix == 0 ? "" : "-" + suffix) + ".qyb");
-            if (!candidate.exists()) return candidate;
+            if (!candidate.exists() && !activeSafetyFiles.contains(candidate)) return candidate;
         }
         throw new IOException("无法分配恢复前安全副本文件名");
     }

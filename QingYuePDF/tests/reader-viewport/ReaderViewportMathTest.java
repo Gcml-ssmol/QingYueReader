@@ -33,7 +33,30 @@ public final class ReaderViewportMathTest {
                 tallerViewport,selectionY);
         near(tallerScroll+ReaderViewportMath.selectionProbe(tallerViewport),selectionY,
                 "resize retains selected page probe");
-        System.out.println("ReaderViewportMathTest OK");
+        for(boolean horizontal:new boolean[]{false,true}){
+            String value=new ReaderViewportMath.SavedPosition(2.75f,.12f,.8f).encode("abc",4096,18,6,horizontal);
+            ReaderViewportMath.SavedPosition saved=ReaderViewportMath.SavedPosition.decode(value,"abc",4096,18,6,horizontal);
+            check(saved!=null,"restore saved PDF position");
+            near(saved.zoom,2.75f,"restore zoom");near(saved.x,.12f,"restore x");near(saved.y,.8f,"restore y");
+            check(ReaderViewportMath.SavedPosition.decode(value,"abc",4096,18,6,!horizontal)==null,"direction changed");
+            check(ReaderViewportMath.SavedPosition.decode(value,"xyz",4096,18,6,horizontal)==null,"replaced PDF");
+            check(ReaderViewportMath.SavedPosition.decode(value,"abc",4096,19,6,horizontal)==null,"page insertion");
+            check(ReaderViewportMath.SavedPosition.decode(value,"abc",4096,18,5,horizontal)==null,"explicit jump");
+            for(String bad:new String[]{"","1|",value+"|",value.replace("2.75","NaN"),value.replace("0.12","Infinity")})
+                check(ReaderViewportMath.SavedPosition.decode(bad,"abc",4096,18,6,horizontal)==null,"invalid saved position");
+        }
+        check(ReaderPickerPolicy.decide("A","A",true,false,false)==ReaderPickerPolicy.Decision.WAIT_READER,"rotation awaits lease");
+        check(ReaderPickerPolicy.decide("A","A",false,true,false)==ReaderPickerPolicy.Decision.WAIT_METADATA,"rotation awaits sidecar");
+        check(ReaderPickerPolicy.decide("A","A",false,true,true)==ReaderPickerPolicy.Decision.DELIVER,"original PDF ready");
+        check(ReaderPickerPolicy.decide("A","B",false,true,true)==ReaderPickerPolicy.Decision.REJECT,"never target another PDF");
+        check(ReaderPickerPolicy.decide("A",null,false,false,false)==ReaderPickerPolicy.Decision.REJECT,"closed document");
+        check(ReaderPickerPolicy.decide("A","A",false,false,false)==ReaderPickerPolicy.Decision.REJECT,"open failed");
+        String first=ReaderPickerPolicy.fingerprint(new String("A"),"hash",1542,50);
+        check(first.equals(ReaderPickerPolicy.fingerprint(new String("A"),"hash",1542,50)),"index refresh cannot interrupt export");
+        check(!first.equals(ReaderPickerPolicy.fingerprint("A","hash",1542,51)),"page insertion changes identity");
+        check(!first.equals(ReaderPickerPolicy.fingerprint("B","hash",1542,50)),"different library record");
+        check(!first.equals(ReaderPickerPolicy.fingerprint("A","hash2",1542,50)),"source PDF replaced");
+        System.out.println("ReaderViewportMathTest and picker lifecycle checks OK");
     }
     private static void check(boolean value,String label){if(!value)throw new AssertionError(label);}
     private static void near(double actual,double expected,String label){

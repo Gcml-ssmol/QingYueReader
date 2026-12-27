@@ -61,9 +61,9 @@ public final class ExportCenterActivity extends ThemedActivity {
         }
         for(EpubConversionCoordinator.Session session:visibleSessions){Row row=rows.get(session.id());if(row==null)continue;
             EpubConversionCoordinator.Snapshot s=session.snapshot();row.status.setText(type(s)+" · "+status(s));
-            row.count.setText("已处理 "+s.completed+" / "+s.total+" 页"+
+            row.count.setText(s.percent+"% · 本阶段 "+s.completed+" / "+s.total+" 页"+
                     (s.pageIndex>=0?" · 原 PDF 第 "+(s.pageIndex+1)+" 页":""));
-            row.bar.setMax(Math.max(1,s.total));row.bar.setProgress(Math.max(0,Math.min(s.total,s.completed)));
+            row.bar.setMax(100);row.bar.setProgress(s.percent);
         }
     }
     private void makeCard(EpubConversionCoordinator.Session session){EpubConversionCoordinator.Snapshot s=session.snapshot();
@@ -84,7 +84,7 @@ public final class ExportCenterActivity extends ThemedActivity {
         }else if(s.state==EpubConversionCoordinator.State.INTERRUPTED||s.state==EpubConversionCoordinator.State.FAILED
                 ||s.state==EpubConversionCoordinator.State.CANCELED){
             action(actions,s.state==EpubConversionCoordinator.State.CANCELED?"重新开始":"继续",false,
-                    ()->{try{if(session.resume())startService();}catch(RuntimeException bad){showError(bad.getMessage());}render();});
+                    ()->{try{if(session.resume())startService();else showError("无法继续，请确认没有其他转换任务运行，并检查可用空间");}catch(RuntimeException bad){showError(bad.getMessage());}render();});
         }else if(s.state==EpubConversionCoordinator.State.RUNNING){
             action(actions,"取消",false,()->new AlertDialog.Builder(this).setMessage("取消这个导出任务？")
                     .setNegativeButton("返回",null).setPositiveButton("取消任务",(d,w)->{

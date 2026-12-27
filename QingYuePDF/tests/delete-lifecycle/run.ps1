@@ -15,7 +15,7 @@ if ($main -notmatch 'libraryAdapter\.dispose\(\)' -or
 # Validate the mapping in displayed order as well as the click and selection paths.
 $kinds = [regex]::Match($main, 'inkButtons\.clear\(\);\s*String\[\] kinds=\{([^}]+)\}').Groups[1].Value.Replace('"','').Split(',')
 $modes = [regex]::Match($main, 'PDF_QUICK_MODES\s*=\s*\{([^}]+)\}').Groups[1].Value.Split(',')
-$expected = @{hand=0;pen=1;ballpoint=10;pencil=11;marker=2;eraser=4}
+$expected = @{hand=0;pen=1;ballpoint=10;pencil=11;marker=2;eraser=4;wholeEraser=3;lasso=5;line=6;rectangle=7;circle=8;arrow=9}
 if ($kinds.Count -ne $expected.Count -or $modes.Count -ne $kinds.Count -or
     ($kinds | Sort-Object -Unique).Count -ne $expected.Count) {
     throw 'PDF tools must contain each quick tool once'

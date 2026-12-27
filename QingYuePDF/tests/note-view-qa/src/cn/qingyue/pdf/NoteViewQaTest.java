@@ -15,9 +15,19 @@ public final class NoteViewQaTest {
     static void check(boolean condition,String message){assertions++;if(!condition)throw new AssertionError(message);}
     static void close(double actual,double expected,double tolerance,String message){check(Math.abs(actual-expected)<=tolerance,message+" actual="+actual+" expected="+expected);}
     static final class Host implements NoteCanvasView.Host {
-        int added;
+        int added,autoReturn;
+        @Override public void eraserFinished(){autoReturn++;}
+        int durableChanges,failures,saved;
+        @Override public void pageChanged(){durableChanges++;}
+        @Override public void saveStateChanged(boolean saving,String problem){
+            if(!saving){if(problem==null)saved++;else failures++;}
+        }
         public void pageAdded(){added++;}
-        int changes,pages,settles,gestureUndos;public void gestureUndone(){gestureUndos++;}public void changed(){changes++;}public void error(String s){throw new AssertionError(s);}
+        int changes,pages,settles,gestureUndos;
+        boolean expectMissingImage;
+        public void gestureUndone(){gestureUndos++;}
+        public void changed(){changes++;}
+        public void error(String s){if(!expectMissingImage||!s.contains("原图片已丢失"))throw new AssertionError(s);}
         public void viewportPageChanged(int page){pages++;}public void viewportSettled(){settles++;}
     }
     static final class Fixture {
@@ -81,6 +91,15 @@ public final class NoteViewQaTest {
             }
             restored.fit();
             check(restored.zoomPercent()==100,"fit after resize restores the new baseline");
+            restored.layout(0,0,390,760);
+            check(restored.zoomPercent()==100,"narrow pane retains relative fit");
+            restored.setZoomPercent(175);
+            restored.layout(0,0,1050,700);
+            check(restored.zoomPercent()==175,"dragging a divider keeps user magnification");
+            NoteCanvasView rotated=new NoteCanvasView(f.context,restored.snapshot(),"qa",new Host());
+            rotated.restoreMagnification(restored.magnification());
+            rotated.layout(0,0,480,820);
+            check(rotated.zoomPercent()==175,"activity rotation restores saved percentage");
         }
     }
     static void pinchAndRestore()throws Exception{
@@ -130,6 +149,7 @@ public final class NoteViewQaTest {
         NoteDocument.Item text=f.doc.items().get(1);check(text.top()>=0&&text.bottom()<=f.doc.height,"text remains local to current page");
         f.view.insertImage("picture.png",400,300);check(f.doc.pageItems(1).size()==3,"image inserted on current page");
         NoteDocument.Item image=f.doc.items().get(2);check(image.top()>=0&&image.bottom()<=f.doc.height,"image remains local to current page");
+        close((image.right()-image.left())/(image.bottom()-image.top()),4.0/3,.0001,"image aspect");
         f.view.deleteSelected();check(f.doc.pageItems(1).size()==2,"selected image deletes from correct page");f.view.undo();check(f.doc.pageItems(1).size()==3,"image undo restores correct page");
     }
     static void selectionAndAppend()throws Exception {
@@ -752,10 +772,254 @@ public final class NoteViewQaTest {
         check(host.changes>0 && NoteStore.saves==saves,"scratchpad must not enqueue saves or write library files");
     }
 
+    static void saveReceiptAndRetry(){
+        for(int op=0;op<3;op++){
+            Fixture f=new Fixture(1);
+            NoteStore.failSave=true;
+            try{
+                if(op==0)f.view.addPage();else if(op==1)f.view.insertPage(0);else f.view.duplicatePage();
+                check(f.doc.pageCount()==2&&f.host.failures==1,"failed page remains editable in memory");
+                check(f.host.added==0&&f.host.durableChanges==0&&f.view.pageChangePending(),"failed page is not announced or indexed");
+                check(!f.view.save()&&f.view.pageChangePending(),"failed final barrier keeps editor open");
+            }finally{NoteStore.failSave=false;}
+            f.view.retrySave();
+            check(f.doc.pageCount()==2&&f.host.added==1&&f.host.durableChanges==1&&!f.view.pageChangePending(),"retry acknowledges only one page");
+            f.view.save();
+            check(f.host.added==1&&f.host.durableChanges==1,"a second flush does not announce the page again");
+        }
+        NoteImageLoader.Failures failures=new NoteImageLoader.Failures();
+        failures.record("missing.png");
+        check(failures.blocked("missing.png"),"temporary failure suppresses a decode loop");
+        android.os.SystemClock.now+=5100;
+        check(!failures.blocked("missing.png"),"failure expires without restarting the app");
+    }
+    static void exitReceiptAndRotation(){
+        Fixture f=new Fixture(1);
+        NoteStore.defer=true;
+        try{
+            NoteStore.failSave=true;
+            f.view.addPage();
+            NoteStore.failSave=false;
+            f.view.retrySave();
+            check(!f.view.isCurrentSaved(),"a scheduled write does not release the editor");
+            NoteStore.responses.remove().run();
+            check(f.host.failures==0&&!f.view.isCurrentSaved(),"an older error cannot cancel a newer barrier");
+            f.view.setZoomPercent(130);
+            NoteStore.responses.remove().run();
+            check(!f.view.isCurrentSaved()&&f.host.added==0,"a resized viewport must save before finishing");
+            NoteStore.responses.remove().run();
+            check(f.view.isCurrentSaved()&&f.host.added==1,"latest revision releases the editor");
+            f.view.retrySave();
+            int writes=NoteStore.saves,receipts=f.host.saved;
+            f.view.releaseAfterSave();
+            NoteStore.responses.remove().run();
+            check(NoteStore.saves==writes&&f.host.saved==receipts,"rotation releases the old view without another synchronous write or stale UI update");
+            Host nextHost=new Host();
+            NoteCanvasView next=new NoteCanvasView(f.context,f.doc,"qa",nextHost);
+            next.layout(0,0,800,600);next.retrySave();
+            NoteStore.responses.remove().run();
+            check(next.isCurrentSaved()&&nextHost.saved==1&&next.document()==f.doc,"retained editor confirms the current snapshot");
+        }finally{NoteStore.defer=NoteStore.failSave=false;NoteStore.responses.clear();}
+    }
+    static void missingPaste()throws Exception{
+        Fixture f=new Fixture("infinite",1);
+        f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.IMAGE,-1,1,new double[]{20,0,80,50},"image.png"));
+        selectBox(f);f.view.copySelection();
+        f.view.setTool("pen",0xff222222,2,true);
+        NoteStore.missingImage=f.host.expectMissingImage=true;
+        try{check(!f.view.pasteSelection(),"missing image reports failed paste");}
+        finally{NoteStore.missingImage=f.host.expectMissingImage=false;}
+        stroke(f,200,210,300,260);
+        check(f.doc.items().size()==2&&f.doc.items().get(1).type==NoteDocument.STROKE,"failed paste leaves the pen selected");
+    }
+
+    static void interruptedTurns()throws Exception{
+        for(int direction:new int[]{1,-1}){
+            Fixture f=new Fixture(3);
+            f.view.setHorizontalPages(true);f.view.setMotionEnabled(false);
+            f.view.selectPage(direction>0?0:2);f.view.fit();f.view.setMotionEnabled(true);
+            f.view.setTool("hand",0,2,true);
+            turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,160);
+            turnFinger(f,direction,MotionEvent.ACTION_UP,160);
+            paperEdges(f,true);
+            android.os.SystemClock.now+=32;
+            List<Double> before=paperEdges(f,true);
+            turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+            List<Double> after=paperEdges(f,true);
+            check(before.size()==2&&after.size()==2,"re-grabbing preserves the two visible sheets");
+            for(int i=0;i<2;i++)close(after.get(i),before.get(i),.5,"touch down must not snap an in-flight turn");
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,135);
+            turnFinger(f,direction,MotionEvent.ACTION_UP,135);
+            paperEdges(f,true);
+            android.os.SystemClock.now+=350;
+            check(paperEdges(f,true).size()==1&&f.doc.currentPage()==1+direction&&f.doc.pageCount()==3,"two rapid swipes advance exactly twice");
+        }
+        Fixture page=new Fixture(2);page.view.setHorizontalPages(true);page.view.fit();
+        turnFinger(page,1,MotionEvent.ACTION_DOWN,0);
+        turnFinger(page,1,MotionEvent.ACTION_MOVE,60);
+        turnFinger(page,1,MotionEvent.ACTION_UP,60);
+        paperEdges(page,true);android.os.SystemClock.now+=30;
+        double rebound=paperEdges(page,true).get(0);
+        turnFinger(page,1,MotionEvent.ACTION_DOWN,0);
+        close(paperEdges(page,true).get(0),rebound,.5,"short pull is re-grabbed at its rendered position");
+        turnFinger(page,1,MotionEvent.ACTION_MOVE,120);
+        turnFinger(page,1,MotionEvent.ACTION_UP,120);
+        check(page.doc.currentPage()==1,"re-grabbed pull can continue and commit");
+    }
+
+    static void samplesAndViewport()throws Exception{
+        Fixture f=new Fixture(2);
+        f.view.setZoomPercent(185);
+        drag(f,400,300,325,240);
+        double x=field(f.view,"cx"),y=field(f.view,"cy"),z=field(f.view,"zoom");
+        f.view.selectPage(1);f.view.setZoomPercent(115);f.view.selectPage(0);
+        close(field(f.view,"cx"),x,.001,"continuous page restores settled X");
+        close(field(f.view,"cy"),y,.001,"continuous page restores settled Y");
+        close(field(f.view,"zoom"),z,.001,"continuous page restores settled zoom");
+        int local=f.view.localInvalidations;
+        f.view.onTouchEvent(single(MotionEvent.ACTION_DOWN,2,320,240));
+        MotionEvent move=single(MotionEvent.ACTION_MOVE,2,400,320);
+        move.tilt=Float.NaN;
+        f.view.onTouchEvent(move);
+        f.view.onTouchEvent(single(MotionEvent.ACTION_UP,2,440,350));
+        check(f.view.localInvalidations>local&&f.doc.items().size()==1,"real pen samples use bounded redraw and tolerate invalid tilt");
+        f.view.selectPage(1);f.view.selectPage(0);f.view.undo();
+        check(f.doc.items().isEmpty()&&f.view.canRedo(),"active page undo works after navigation");
+        f.view.selectPage(1);f.view.selectPage(0);f.view.redo();
+        check(f.doc.items().size()==1&&f.doc.pageItems(1).isEmpty(),"redo cannot affect a different page");
+    }
+
+    static void editor120()throws Exception{
+        check(InkInput.pressure(.25f,1)>.25f&&InkInput.pressure(.25f,2)<.25f,"light and firm pressure response");
+        check(InkInput.pressure(.85f,3)==InkInput.pressure(.05f,3),"fixed pressure");
+        check(InkInput.pressure(Float.NaN,1)==.5f&&InkInput.pressure(2f,0)==1,"invalid pressure fallback");
+        OneEuroFilter raw=OneEuroFilter.forStrength(0),strong=OneEuroFilter.forStrength(3);
+        raw.filter(1,0,0);strong.filter(1,0,0);raw.filter(9,.9,0);strong.filter(9,.9,0);
+        check(raw.x()==.9&&strong.x()<raw.x(),"filter intensity observable on slow movement");
+        for(long heap:new long[]{64L<<20,128L<<20,512L<<20}){
+            int bytes=NoteImageCache.budget(heap);
+            check(bytes<=heap/10&&bytes<=20*1024*1024,"bounded bitmap cache");
+            for(int n:new int[]{1,2,4,35,500,10000}){
+                int edge=NoteImageCache.maxEdge(bytes,n);
+                check(edge>0&&edge<=2048&&4L*edge*edge*n<=bytes,"visible bitmap group fits heap "+heap+" "+n);
+            }
+        }
+        check(NoteImageLoader.sample(1280,256,192L<<20)==2,"preserve fine lines before filtered reduction");
+        check(NoteImageLoader.sample(1280,256,64L<<20)==4,"smaller preview scratch budget for compact heap");
+        check(NoteImageLoader.sample(1280,256,0)==8,"low-memory fallback");
+        Bitmap source=new Bitmap(640,400),preview=NoteImageLoader.downscale(source,256);
+        check(source.isRecycled()&&!preview.isRecycled()&&preview.getWidth()==256&&preview.getHeight()==160,"bounded filtered thumbnail");
+        Bitmap slim=NoteImageLoader.downscale(new Bitmap(1,923),16);
+        check(slim.getWidth()==1&&slim.getHeight()==16,"preserve thin images");
+        check(preview==NoteImageLoader.downscale(preview,512)&&!preview.isRecycled(),"never upsample a small original");
+        check(NoteImageCache.bucket(89)==128&&NoteImageCache.bucket(511)==512&&NoteImageCache.bucket(1100)==2048,"decode in stable size steps");
+        Fixture f=new Fixture("infinite",1);
+        long pen=f.doc.newId(),marker=f.doc.newId(),other=f.doc.newId();
+        f.doc.add(new NoteDocument.Item(pen,NoteDocument.STROKE,0xff123456,3,new double[]{-100,0,100,0},"","",new float[]{.3f,.8f},NoteDocument.STYLE_PEN));
+        f.doc.add(new NoteDocument.Item(marker,NoteDocument.STROKE,0x55ffcc00,15,new double[]{-80,0,120,0},"","",null,NoteDocument.STYLE_MARKER));
+        f.doc.add(new NoteDocument.Item(other,NoteDocument.LINE,0xffcc0000,2,new double[]{-90,8,130,8},""));
+        f.view.setTool("eraser",0,32,true);f.view.setWholeStrokeEraser(true);
+        f.view.tuneInk(0,2,true,true,true,true,null);
+        worldStroke(f,0,-45,0,40);
+        check(f.doc.find(marker)==null&&f.doc.find(pen)!=null&&f.doc.find(other)!=null,"note marker-only whole erasing leaves other objects");
+        check(f.host.autoReturn==1,"successful eraser stroke notifies the host once");
+        worldStroke(f,0,-45,0,40);check(f.host.autoReturn==1,"missed eraser stroke never signals a switch");
+        f.view.undo();
+        f.view.setWholeStrokeEraser(false);
+        f.view.tuneInk(0,1,true,true,true,false,0xff123456);
+        worldStroke(f,0,-45,0,40);
+        check(f.doc.items().size()==4&&f.doc.find(marker)!=null&&f.doc.find(other)!=null,"only the matching color splits");
+        check(f.host.autoReturn==2,"filtered partial erase signals one successful action");
+        f.view.undo();selectBox(f);check(f.view.selectionCount()==3,"selected ink group");
+        f.view.alignSelection(0);
+        close(f.doc.find(marker).left(),-100,.001,"align left of mixed strokes");
+        f.view.undo();selectBox(f);f.view.rotateSelection(true);
+        check(f.doc.find(pen).pressures[1]==.8f,"rotation retains pressure");
+        close(f.doc.find(pen).left(),f.doc.find(pen).right(),.001,"horizontal stroke becomes vertical");
+        f.view.rotateSelection(false);close(f.doc.find(pen).top(),0,.001,"inverse rotation");
+        check(f.view.copySelection(),"copy selected objects");
+        Fixture destination=new Fixture("A4",2);
+        NoteCanvasView otherNote=new NoteCanvasView(destination.context,destination.doc,"other-note",new Host());
+        otherNote.layout(0,0,800,600);
+        check(otherNote.pasteSelection()&&destination.doc.items().size()==3,"cross-note group paste as one operation");
+        otherNote.undo();check(destination.doc.items().isEmpty(),"group paste is one undo");
+        otherNote.redo();check(destination.doc.items().size()==3,"group paste redo");
+        String original=destination.doc.pageToken(0);
+        check(otherNote.changePages(NoteDocument.PageChange.MOVE,new int[]{0},1)&&destination.doc.pageToken(1).equals(original),"active page identity after reorder");
+        check(destination.doc.canUndo(),"reorder preserves original history");
+        otherNote.setReadOnly(true);
+        check(!otherNote.changePages(NoteDocument.PageChange.DELETE,new int[]{0},0)&&destination.doc.pageCount()==2,"read-only prevents page changes");
+        check(!otherNote.pasteSelection(),"read-only prevents shared paste");
+        NoteCanvasView scratch=NoteCanvasView.scratchpad(destination.context,NoteDocument.create("grid","infinite"),new Host());
+        check(!scratch.hasClipboard()&&!scratch.pasteSelection(),"scratchpad has no access to shared clipboard");
+    }
+    private static void insertedPhotoAtJoin()throws Exception{
+        Fixture f=new Fixture(2);f.view.setTool("hand",0xff000000,2,true);
+        drag(f,400,550,400,-300);
+        float top=screenY(f,1,0);
+        check(top>0&&top<500,"page join visible");
+        f.view.setTool("pen",0xff123456,4,true);stroke(f,350,top+16,420,top+20);
+        check(f.doc.currentPage()==1,"insert on second sheet");
+        double z=field(f.view,"zoom");double oldY=field(f.view,"cy");
+        check(f.view.insertImage("album.jpg",900,3200),"insert portrait photo");
+        NoteDocument.Item portrait=f.doc.items().get(f.doc.items().size()-1);
+        check(screenY(f,1,portrait.top())>top+4&&screenY(f,1,portrait.bottom())<596,"lower handles clipped offscreen at page break");
+        close((portrait.right()-portrait.left())/(portrait.bottom()-portrait.top()),9.0/32,.0001,"portrait aspect");
+        close(field(f.view,"zoom"),z,.0001,"image insertion changed zoom");
+        close(field(f.view,"cy"),oldY,.0001,"image insertion jumped page");
+    }
+    private static List<String> renderFingerprint(Fixture f,boolean hardware){
+        Canvas c=new Canvas();c.hardware=hardware;f.view.draw(c);
+        ArrayList<String> result=new ArrayList<>();
+        for(Canvas.Command cmd:c.commands)result.add(cmd.kind+"/"+cmd.color+"/"+cmd.x+"/"+cmd.y+"/"+cmd.text);
+        return result;
+    }
+    private static void checkLayer(Fixture f,String step){
+        check(renderFingerprint(f,false).equals(renderFingerprint(f,true)),"display list differs from vectors: "+step);
+    }
+    private static void denseLayer(){
+        Fixture f=new Fixture(2);
+        f.view.setHorizontalPages(true);f.view.fit();
+        for(int i=0;i<340;i++){
+            int y=30+i;
+            f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,0xff203040,2,new double[]{45,y,80,y+6,140,y},""));
+        }
+        int start=RenderNode.recordings;
+        checkLayer(f,"initial");
+        check(RenderNode.recordings==start,"moving viewport allocated layer");
+        checkLayer(f,"record");checkLayer(f,"reuse");
+        check(RenderNode.recordings==start+1,"did not reuse static strokes");
+        f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,0xffff4030,4,new double[]{150,100,170,120},""));
+        checkLayer(f,"append");check(RenderNode.recordings==start+1,"ordinary new ink rebuilt entire page");
+        f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,0x55ffcc00,16,new double[]{160,90,167,146},""));
+        checkLayer(f,"marker behind ink");check(RenderNode.recordings==start+2,"marker did not refresh overlay");
+        f.doc.undo();checkLayer(f,"undo");f.doc.redo();checkLayer(f,"redo");
+        f.view.setZoomPercent(170);checkLayer(f,"zoom");checkLayer(f,"zoom settled");
+        f.view.setNightPageDisplay(true);checkLayer(f,"night");checkLayer(f,"night settled");
+        int discarded=RenderNode.discards;
+        f.view.trimMemory();check(RenderNode.discards>discarded,"trim retained dense layer");
+        checkLayer(f,"after trim");checkLayer(f,"rebuilt");
+        f.view.selectPage(1);checkLayer(f,"other sheet");
+        f.view.selectPage(0);checkLayer(f,"back");
+        int before=RenderNode.recordings;
+        android.os.Build.VERSION.SDK_INT=28;checkLayer(f,"pre-29");checkLayer(f,"pre-29 reuse");
+        android.os.Build.VERSION.SDK_INT=30;
+        check(before==RenderNode.recordings,"old platform recorded new API layer");
+        f.doc.clearPage();checkLayer(f,"delete");
+    }
     public static void main(String[] args)throws Exception {
+        insertedPhotoAtJoin();
+        denseLayer();
+        editor120();
         scratchpadIsEphemeral();
         try {
             PalmInputDispatchTest.run();
+            saveReceiptAndRetry();
+            exitReceiptAndRotation();
+            missingPaste();
+            interruptedTurns();
+            samplesAndViewport();
             swipeToAppend();
             appendAnimation();
             horizontalTurnAnimation();

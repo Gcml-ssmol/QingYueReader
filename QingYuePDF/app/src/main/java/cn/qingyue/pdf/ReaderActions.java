@@ -31,6 +31,8 @@ public final class ReaderActions implements AutoCloseable {
     private String pendingText;private int pendingColor;private float pendingSize;
     private int metadataLoadToken;private boolean navigationRequested,navigationPagesRequested;
     private ReaderNavigationDialog.Selection pageInsertion;
+    private boolean metadataWriteFailed;
+    private Runnable refreshStatus;
 
     public ReaderActions(Activity owner,PdfReaderView view,File pdf,File directory,String documentId,String documentName,int pageCount){
         if(owner==null||view==null||pdf==null||directory==null)throw new IllegalArgumentException("Reader actions input");this.owner=owner;this.view=view;this.pdf=pdf;this.directory=directory;this.documentId=documentId;this.documentName=documentName==null?"":documentName;this.pageCount=pageCount;this.searchSession=PdfSearchDialog.retainedSession(pdf);view.setTextBoxListener(new PdfReaderView.TextBoxListener(){public void selected(ReaderDocument.TextBox box){editText(box,null);}public void moved(ReaderDocument.TextBox box,float x,float y){if(!requireWritableMetadata())return;try{recordTextUndo();document.updateTextBox(box,box.text,box.color,x,y,box.size);textChanged();}catch(RuntimeException problem){toast("文字框移动失败，请重试");}}public void placed(int page,float x,float y){if(pendingText!=null&&requireWritableMetadata()){try{ReaderDocument.TextBox preview=new ReaderDocument.TextBox("preview",page,pendingText,pendingColor,0,0,pendingSize,0);float maxX=Math.max(0,1-PdfTextBoxes.estimatedWidth(preview)),maxY=Math.max(0,view.pageHeight(page)-PdfTextBoxes.lines(pendingText).size()*PdfTextBoxes.lineHeight(preview));recordTextUndo();document.addTextBox(page,pendingText,pendingColor,Math.min(x,maxX),Math.min(y,maxY),pendingSize);if(PdfTextBoxes.estimatedWidth(preview)>1)toast("文字行过长，可点击文字框编辑并换行");pendingText=null;textChanged();}catch(RuntimeException problem){toast("文字框数量已达上限或内容无效");}}}});loadMetadata();
@@ -44,12 +46,40 @@ public final class ReaderActions implements AutoCloseable {
     public boolean metadataWritable(){return metadataReady&&metadataWritable;}
     public void whenMetadataReady(Runnable action){if(closed||action==null)return;if(metadataReady)action.run();else metadataCallbacks.add(action);}
     private void deliverMetadataCallbacks(){ArrayList<Runnable> ready=new ArrayList<>(metadataCallbacks);metadataCallbacks.clear();for(Runnable action:ready)action.run();}
-    private void loadMetadata(){final int token=++metadataLoadToken;io.execute(()->{try{ReaderStore.Loaded loaded=ReaderStore.loadVersioned(directory,documentId);main.post(()->{if(token==metadataLoadToken)publishMetadata(loaded);});try{ReaderStore.flushPending(directory,documentId);}catch(IOException ignored){} }catch(IOException|RuntimeException problem){main.post(()->{if(!closed&&token==metadataLoadToken){metadataReady=true;metadataWritable=false;toast("书签与文字高亮读取失败；为保护原数据，本次仅可阅读和复制");deliverMetadataCallbacks();}});}});}
+    void onMetadataStatus(Runnable refresh){refreshStatus=refresh;}
+    private void statusChanged(){if(!closed&&refreshStatus!=null)refreshStatus.run();}
+    String metadataProblem(){
+        if(metadataReady&&!metadataWritable)return "书签读取失败，点此重试";
+        return metadataWriteFailed?"书签或批注未保存，点此重试":null;
+    }
+    boolean retryMetadata(){
+        if(closed||metadataProblem()==null)return false;
+        if(metadataReady){metadataReady=false;metadataWritable=false;loadMetadata();}
+        return true;
+    }
+    private void loadMetadata(){
+        final int token=++metadataLoadToken;
+        io.execute(()->{
+            try{
+                ReaderStore.Loaded loaded=ReaderStore.loadForReader(directory,documentId);
+                main.post(()->{if(token==metadataLoadToken)publishMetadata(loaded);});
+            }catch(IOException|RuntimeException problem){
+                main.post(()->{
+                    if(closed||token!=metadataLoadToken)return;
+                    metadataReady=true;metadataWritable=false;statusChanged();
+                    toast("书签与文字高亮读取失败。点顶部状态重试，原数据不会被覆盖。");
+                    deliverMetadataCallbacks();
+                });
+            }
+        });
+    }
     private void publishMetadata(ReaderStore.Loaded loaded){
         if(closed)return;
         boolean published=ReaderStore.runIfCurrent(directory,documentId,loaded.revision,()->{if(documentRevision!=loaded.revision)textUndo.clear();document=loaded.document;documentRevision=loaded.revision;metadataReady=true;metadataWritable=true;view.setReaderDocument(document);});
-        if(published)deliverMetadataCallbacks();
-        if(!published)loadMetadata();
+        if(!published){loadMetadata();return;}
+        metadataWriteFailed=loaded.writeFailed;statusChanged();
+        if(loaded.writeFailed)toast("书签或批注未保存，请检查存储空间后点顶部状态重试。");
+        deliverMetadataCallbacks();
     }
     public void showSearch(){if(closed)return;dismissSearch();searchDialog=PdfSearchDialog.showDetailed(owner,pdf,searchSession,(result,hit)->{if(!closed)view.setSearchResults(searchSession.results(),result,hit);});}
     public boolean nextSearchHit(){return view.nextSearchHit();}
@@ -69,7 +99,7 @@ public final class ReaderActions implements AutoCloseable {
         try{navigationDialog=ReaderNavigationDialog.show(owner,pdf,directory,documentId,pageCount,view.page(),document,page->{if(!closed)view.jumpTo(page);},updated->{if(closed)return;document=updated;view.setReaderDocument(document);saveMetadata();});navigationDialog.setPageInsertion(pageInsertion);if(navigationPagesRequested)navigationDialog.showPages();}
         catch(RuntimeException|LinkageError problem){CrashDiagnostics.markStage("导航创建");CrashDiagnostics.record(owner,"导航打开失败",problem);toast("导航未能打开，可在首页工具中查看故障记录");}
     }
-    public void toggleBookmark(){if(!requireWritableMetadata()||actionDialog!=null)return;final int page=view.page();actionDialog=ReaderNavigationDialog.editBookmarkName(owner,page,"第 "+(page+1)+" 页",false,label->{if(!requireWritableMetadata())return;try{document.addBookmark(page,label);saveMetadata();toast("已添加书签");}catch(IllegalStateException limit){toast("书签数量已达上限");}});actionDialog.setOnDismissListener(v->actionDialog=null);}
+    public void toggleBookmark(){if(!requireWritableMetadata()||actionDialog!=null)return;final int page=view.page();actionDialog=ReaderNavigationDialog.editBookmarkName(owner,page,"第 "+(page+1)+" 页",false,label->{if(!requireWritableMetadata())return;try{document.addBookmark(page,label);saveMetadata("已添加书签");}catch(IllegalStateException limit){toast("书签数量已达上限");}});actionDialog.setOnDismissListener(v->actionDialog=null);}
     public void showAddText(){showAddText("");}
     /** Opens a multiline text editor, then lets the reader place its box on the PDF page. */
     public void showAddText(String initialText){if(!requireWritableMetadata())return;editText(null,initialText);}
@@ -116,7 +146,7 @@ public final class ReaderActions implements AutoCloseable {
                 if(item.getItemId()==1){if(view.copySelectedText())toast("文字已复制");}
                 else if(item.getItemId()==2){
                     if(!requireWritableMetadata())return true;
-                    try{view.highlightSelectedText(document,0xfff6c343);saveMetadata();toast("已保存文字高亮");}
+                    try{view.highlightSelectedText(document,0xfff6c343);saveMetadata("已保存文字高亮");}
                     catch(RuntimeException problem){toast("文字高亮数量已达上限");return true;}
                 }else if(item.getItemId()==3){
                     ReaderSourceLink source=ReaderSourceLink.selection(documentId,documentName,selected.page,selected.text,selected.boxes);
@@ -163,10 +193,30 @@ public final class ReaderActions implements AutoCloseable {
     public static Intent createPngDestination(String fileName){return new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png").putExtra(Intent.EXTRA_TITLE,safeName(fileName,".png"));}
     public static Intent share(Uri uri,String mimeType){return new Intent(Intent.ACTION_SEND).setType(mimeType).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);}
     private static String safeName(String name,String suffix){String value=(name==null?"":name).replaceAll("[\\\\/:*?\"<>|]","_").trim();if(value.length()==0)value="晴阅导出";if(value.length()>120)value=value.substring(0,120);if(!value.toLowerCase(java.util.Locale.ROOT).endsWith(suffix))value+=suffix;return value;}
-    private void saveMetadata(){
-        if(!metadataWritable)return;ReaderDocument snapshot=document.copy();long revision=ReaderStore.stageIfCurrent(directory,documentId,snapshot,documentRevision);
+    private void saveMetadata(){saveMetadata(null);}
+    private void saveMetadata(String success){
+        if(!metadataWritable)return;
+        // stageIfCurrent takes its own detached copy, including revision validation.
+        final long revision=ReaderStore.stageIfCurrent(directory,documentId,document,documentRevision);
         if(revision<0){dismissNavigation();metadataReady=false;metadataWritable=false;toast("书签与高亮已在另一窗口更新，正在重新读取");loadMetadata();return;}
-        documentRevision=revision;io.execute(()->{try{ReaderStore.saveStaged(directory,documentId,revision);}catch(IOException|RuntimeException problem){main.post(()->{if(!closed)toast("书签或文字高亮尚未保存，请检查空间后重试");});}});
+        documentRevision=revision;
+        io.execute(()->{
+            try{
+                boolean committed=ReaderStore.saveStaged(directory,documentId,revision);
+                if(committed)main.post(()->{
+                    if(closed||documentRevision!=revision)return;
+                    if(metadataWriteFailed){metadataWriteFailed=false;statusChanged();}
+                    if(success!=null)toast(success);
+                });
+            }catch(IOException|RuntimeException problem){reportWriteFailure(revision);}
+        });
+    }
+    private void reportWriteFailure(long revision){
+        main.post(()->{
+            if(closed||documentRevision!=revision)return;
+            metadataWriteFailed=true;statusChanged();
+            toast("书签、高亮或文字框尚未保存。请检查存储空间，点顶部状态或重新打开目录重试。");
+        });
     }
     private boolean requireWritableMetadata(){if(closed)return false;if(!metadataReady){toast("正在读取书签与高亮，请稍后再试");return false;}if(!metadataWritable){toast("原书签数据无法读取，本次不会覆盖它");return false;}return true;}
     private synchronized AtomicBoolean beginExport(ExportListener listener){if(activeExport!=null){fail(listener,"已有导出任务正在进行");return null;}activeExport=new AtomicBoolean();return activeExport;}
