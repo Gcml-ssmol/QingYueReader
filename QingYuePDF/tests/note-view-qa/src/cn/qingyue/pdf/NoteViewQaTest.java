@@ -159,8 +159,95 @@ public final class NoteViewQaTest {
         anchor.visible.set(0,0,0,0);Dialog fallback=NoteActionMenu.show(context,anchor,1,1,noop,noop,noop,noop,noop);
         check(fallback.getWindow().width>0&&fallback.getWindow().width<=360,"zero-frame fallback uses display size");
     }
+    static float wxScreen(Fixture f,double x)throws Exception{return (float)(400+(x-field(f.view,"cx"))*field(f.view,"zoom"));}
+    static float wyScreen(Fixture f,double y)throws Exception{return (float)(300+(y-field(f.view,"cy"))*field(f.view,"zoom"));}
+    static void worldStroke(Fixture f,double x,double y,double xx,double yy)throws Exception{stroke(f,wxScreen(f,x),wyScreen(f,y),wxScreen(f,xx),wyScreen(f,yy));}
+    static void selectBox(Fixture f)throws Exception{f.view.setTool("lasso",0,2,true);f.view.setLassoFreeform(false);worldStroke(f,-160,-160,190,110);}
+    static void editOperations()throws Exception {
+        Fixture f=new Fixture("infinite",1);
+        long ink=f.doc.newId(),text=f.doc.newId(),image=f.doc.newId(),shape=f.doc.newId();
+        f.doc.add(new NoteDocument.Item(ink,NoteDocument.STROKE,0x55ff3344,4,new double[]{-100,-100,-30,-100},""));
+        f.doc.add(new NoteDocument.Item(text,NoteDocument.TEXT,0xff334455,16,new double[]{-100,0,-20,40},"","draft text"));
+        f.doc.add(new NoteDocument.Item(image,NoteDocument.IMAGE,0xffffffff,1,new double[]{20,0,80,50},"image.png"));
+        f.doc.add(new NoteDocument.Item(shape,NoteDocument.RECTANGLE,0xff556677,3,new double[]{80,-100,140,-20},""));
+        f.view.setLassoFilter(NoteCanvasView.LASSO_ALL);selectBox(f);check(f.view.selectionCount()==4,"rectangle lasso selects four object kinds");
+        worldStroke(f,0,-25,30,15);close(f.doc.find(ink).left(),-70,.01,"group drag moves ink");close(f.doc.find(text).top(),40,.01,"group drag moves text");close(f.doc.find(image).left(),50,.01,"group drag moves image");
+        f.view.undo();close(f.doc.find(ink).left(),-100,.001,"one undo restores group drag");close(f.doc.find(image).left(),20,.001,"same undo restores image");
+        selectBox(f);worldStroke(f,140,50,180,80);check(f.doc.find(ink).width>4,"corner-handle gesture scales the selected group");check(f.doc.find(image).right()-f.doc.find(image).left()>60,"corner-handle gesture scales images too");f.view.undo();close(f.doc.find(ink).width,4,.001,"handle scale is one undo");
+        selectBox(f);f.view.scaleSelection(1.25f);close(f.doc.find(ink).width,5,.001,"selection scale adjusts width");check(f.doc.find(image).right()-f.doc.find(image).left()>60,"selection scale adjusts image bounds");f.view.undo();
+        selectBox(f);f.view.recolorSelection(0xff2464d6);check(f.doc.find(ink).color==0x552464d6,"recolor preserves marker alpha");check(f.doc.find(image).color==-1,"recolor preserves image");f.view.undo();
+        selectBox(f);f.view.copySelection();check(f.view.hasClipboard(),"copy populates local clipboard");f.view.pasteSelection();check(f.doc.items().size()==8,"paste copies all selected kinds");
+        Set<Long> ids=new HashSet<>();for(NoteDocument.Item item:f.doc.items())check(ids.add(item.id),"pasted ids are independent");
+        f.view.undo();check(f.doc.items().size()==4,"one undo removes entire pasted group");
+        selectBox(f);f.view.cutSelection();check(f.doc.items().isEmpty(),"cut removes group");f.view.undo();check(f.doc.items().size()==4,"undo cut restores group");
+        f.view.setLassoFilter(NoteCanvasView.LASSO_HANDWRITING);selectBox(f);check(f.view.selectionCount()==1,"lasso handwriting filter excludes text/images/shapes");
+        f.view.bringSelectionForward();check(f.doc.items().get(3).id==ink,"bring forward places at top");f.view.sendSelectionBackward();check(f.doc.items().get(0).id==ink,"send backward places at bottom");
+        f.view.setLassoFilter(NoteCanvasView.LASSO_ALL);f.view.setLassoFreeform(true);time+=400;
+        double[][] polygon={{-160,-160},{190,-160},{190,110},{-160,110},{-160,-160}};
+        f.view.onTouchEvent(single(0,2,wxScreen(f,polygon[0][0]),wyScreen(f,polygon[0][1])));
+        for(int i=1;i<polygon.length;i++)f.view.onTouchEvent(single(2,2,wxScreen(f,polygon[i][0]),wyScreen(f,polygon[i][1])));
+        f.view.onTouchEvent(single(1,2,wxScreen(f,-160),wyScreen(f,-160)));check(f.view.selectionCount()==4,"freeform production gesture selects group");
+        f.view.deleteSelection();check(f.doc.items().isEmpty(),"delete selection removes all kinds");f.view.undo();check(f.doc.items().size()==4,"delete selection is one undo");
+    }
+    static void eraserPagesAndInfinite()throws Exception {
+        Fixture f=new Fixture("infinite",1);
+        f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,0xff333333,4,new double[]{-100,0,100,0},""));
+        f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,0xff333333,4,new double[]{-100,120,100,120},""));
+        f.view.setTool("eraser",0,20,true);f.view.setWholeStrokeEraser(true);worldStroke(f,0,-5,0,5);
+        check(f.doc.items().size()==1&&f.doc.items().get(0).top()==120,"whole stroke eraser removes only touched full path");f.view.undo();check(f.doc.items().size()==2,"whole stroke erase is one undo");
+        f.view.setWholeStrokeEraser(false);worldStroke(f,0,-5,0,5);check(f.doc.items().size()==3,"partial eraser still retains both sides");f.view.undo();
+        f.view.setTool("hand",0,2,true);int count=f.doc.items().size();worldStroke(f,-100,-100,100,100);check(f.doc.items().size()==count,"hand mode stylus input is read-only");
+        f.view.setZoomPercent(1000);check(f.view.zoomPercent()==1000,"infinite supports ten times zoom");
+        f.view.resetOrigin();close(field(f.view,"cx"),0,.001,"reset origin x");close(field(f.view,"cy"),0,.001,"reset origin y");check(f.view.zoomPercent()==1000,"origin retains scale");
+        NoteDocument copy=f.view.snapshot();NoteCanvasView restored=new NoteCanvasView(f.context,copy,"qa",new Host());restored.layout(0,0,800,600);check(restored.zoomPercent()==1000,"ten times zoom survives reopen");f.view.fit();check(f.view.zoomPercent()==100,"fit returns default scale");
+        Fixture paper=new Fixture(2);stroke(paper,300,150,400,200);long original=paper.doc.items().get(0).id;
+        paper.view.duplicatePage();check(paper.doc.pageCount()==3&&paper.doc.currentPage()==1,"duplicate page inserts independent page");check(paper.doc.items().get(0).id!=original,"duplicated items use fresh ids");
+        paper.view.clearPage();check(paper.doc.items().isEmpty()&&paper.doc.pageItems(0).size()==1,"clear affects selected page only");paper.view.undo();check(paper.doc.items().size()==1,"clear page undo restores content");
+        paper.view.deletePage();check(paper.doc.pageCount()==2&&paper.doc.pageItems(0).size()==1,"delete copied page preserves original");
+        paper.view.setZoomPercent(1000);check(paper.view.zoomPercent()==300,"finite page retains 300 percent ceiling");
+    }
+    static void presetsAndDisabledMenus(){
+        ArrayList<NotePenPresets.Preset> presets=NotePenPresets.read(null);check(presets.size()==3,"pen box defaults");
+        String wire=NotePenPresets.write(presets);ArrayList<NotePenPresets.Preset> read=NotePenPresets.read(wire);
+        check(read.size()==3&&read.get(2).width==18,"pen presets roundtrip");check(NotePenPresets.read("").isEmpty(),"intentionally emptied pen box stays empty");
+        check(NotePenPresets.read("pen,ff000000,NaN;pen,ff000000,100;lasso,ff000000,2").isEmpty(),"invalid presets rejected");
+        for(int i=0;i<20;i++)presets.add(new NotePenPresets.Preset("pen",0xff001000+i,2));check(NotePenPresets.read(NotePenPresets.write(presets)).size()==8,"pen box remains bounded");
+        Context context=new Context();View anchor=new View(context);final int[] calls={0};
+        Dialog menu=NoteActionMenu.showActions(context,anchor,"selection",new NoteActionMenu.Action("×","Disabled","No selection",null),new NoteActionMenu.Action("+","Enabled","Action",()->calls[0]++));
+        List<View> rows=new ArrayList<>();walk(menu.content,rows);rows.get(0).performClick();check(calls[0]==0&&menu.shown,"unavailable action neither runs nor dismisses");
+        rows.get(1).performClick();check(calls[0]==1&&!menu.shown,"enabled action works alongside disabled row");
+    }
+
+    static void longEdgePull(Fixture f){
+        time+=400;f.view.onTouchEvent(single(0,1,700,300));f.view.onTouchEvent(single(2,1,650,300));time+=500;
+        f.view.onTouchEvent(single(2,1,100,300));f.view.onTouchEvent(single(1,1,100,300));
+    }
+    static void shapeInteriorSelection()throws Exception{
+        Fixture f=new Fixture("infinite",1);f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.CIRCLE,0xff333333,2,new double[]{-100,-100,100,100},""));
+        f.view.setTool("lasso",0,2,true);f.view.setLassoFreeform(false);worldStroke(f,-10,-10,10,10);check(f.view.selectionCount()==0,"rectangle lasso does not select empty circle interior");
+        f.doc.clearPage();f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,0xff333333,2,new double[]{-100,-100,100,100},""));
+        worldStroke(f,-90,60,-60,90);check(f.view.selectionCount()==0,"lasso does not select empty diagonal bounding-box corner");
+        worldStroke(f,-10,-10,10,10);check(f.view.selectionCount()==1,"lasso selects actual diagonal path crossing");
+    }
+    static void readOnlyAndLegacy()throws Exception{
+        Fixture f=new Fixture(1);stroke(f,200,150,300,200);int objects=f.doc.items().size();
+        f.view.setHorizontalPages(true);f.view.fit();f.view.setTool("hand",0,2,true);f.view.setReadOnly(true);
+        longEdgePull(f);check(f.doc.pageCount()==1,"read-only edge pull cannot append a page");
+        f.view.setTool("pen",0,2,false);stroke(f,200,150,300,200);check(f.doc.items().size()==objects,"read-only blocks stylus even if tool is pen");
+        time+=400;f.view.onTouchEvent(single(0,4,200,150));f.view.onTouchEvent(single(1,4,300,200));check(f.doc.items().size()==objects,"read-only blocks hardware eraser");
+        f.view.addPage();f.view.insertPage(0);f.view.duplicatePage();f.view.deletePage();f.view.clearPage();f.view.putText("blocked",16,0xff000000);f.view.insertImage("blocked.png",20,20);f.view.undo();f.view.redo();
+        check(f.doc.pageCount()==1&&f.doc.items().size()==objects,"read-only rejects public mutation APIs");
+        f.view.setReadOnly(false);f.view.setTool("hand",0,2,true);f.view.fit();longEdgePull(f);check(f.doc.pageCount()==2,"control gesture really appends in editable hand mode");
+        Fixture legacy=new Fixture("infinite",3);
+        check(NoteEditorPresentation.hasPageNavigation(legacy.doc),"legacy multi-canvas keeps navigation");
+        check(NoteEditorPresentation.pdfScope(legacy.doc).contains("3 张独立画布"),"legacy PDF scope includes all canvases");
+        for(int i=0;i<3;i++){legacy.view.selectPage(i);legacy.view.putText("canvas "+i,16,0xff123456);}
+        for(int i=0;i<3;i++){legacy.view.selectPage(i);check(legacy.doc.items().get(0).text.equals("canvas "+i),"legacy canvas remains reachable");check(NoteEditorPresentation.pagePosition(legacy.doc).equals("画布 "+(i+1)+"/3"),"legacy position label follows selection");}
+        Fixture single=new Fixture("infinite",1);check(!NoteEditorPresentation.hasPageNavigation(single.doc),"new single infinite has location UI");check(NoteEditorPresentation.pagePosition(single.doc).equals("无限草稿"),"single infinite label");
+    }
+
     public static void main(String[] args)throws Exception {
-        try {pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
+        try {shapeInteriorSelection();readOnlyAndLegacy();editOperations();eraserPagesAndInfinite();presetsAndDisabledMenus();pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
         catch(Throwable error){error.printStackTrace();System.exit(1);}
     }
 }

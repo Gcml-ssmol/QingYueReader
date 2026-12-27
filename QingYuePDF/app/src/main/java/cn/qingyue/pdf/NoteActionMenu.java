@@ -17,26 +17,31 @@ final class NoteActionMenu {
 
     static Dialog show(Context context, View anchor, int page, int count, Runnable sources,
                        Runnable pdf, Runnable png, Runnable append, Runnable settings) {
+        return showActions(context, anchor, "笔记操作",
+                new Action("↗", "查看来源", "打开笔记里的来源链接", sources),
+                new Action("PDF", "导出 PDF", "导出全部 " + count + " 页", pdf),
+                new Action("PNG", "导出 PNG", "仅导出当前第 " + page + " 页", png),
+                new Action("+", "追加空白页", "在第 " + count + " 页之后继续书写", append),
+                new Action("⚙", "笔记设置", "插页、页面方向与书写选项", settings));
+    }
+
+    static final class Action {
+        final String symbol, heading, detail; final Runnable run;
+        Action(String symbol, String heading, String detail, Runnable run) {
+            this.symbol=symbol; this.heading=heading; this.detail=detail; this.run=run;
+        }
+    }
+    static Dialog showActions(Context context, View anchor, String heading, Action... actions) {
         Dialog dialog = new Dialog(context);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout content = NoteDialogs.column(context);
         content.setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12));
         content.setBackground(NoteDialogs.shape(context, AppColors.SURFACE, 22));
-
-        TextView title = NoteDialogs.label(context, "笔记操作", 18, AppColors.INK);
+        TextView title = NoteDialogs.label(context, heading, 18, AppColors.INK);
         title.setTypeface(null, 1);
         title.setPadding(dp(context, 6), dp(context, 3), 0, dp(context, 9));
         content.addView(title);
-        row(context, content, dialog, "↗", "查看来源", "打开笔记里的来源链接", sources);
-        row(context, content, dialog, "PDF", "导出 PDF", "导出全部 " + count + " 页", pdf);
-        row(context, content, dialog, "PNG", "导出 PNG", "仅导出当前第 " + page + " 页", png);
-        View divider = new View(context);
-        divider.setBackgroundColor(AppColors.BORDER);
-        LinearLayout.LayoutParams dividerSize = new LinearLayout.LayoutParams(-1, dp(context, 1));
-        dividerSize.setMargins(dp(context, 6), dp(context, 6), dp(context, 6), dp(context, 6));
-        content.addView(divider, dividerSize);
-        row(context, content, dialog, "+", "追加空白页", "在第 " + count + " 页之后继续书写", append);
-        row(context, content, dialog, "⚙", "笔记设置", "插页、页面方向与书写选项", settings);
+        for(Action action: actions) row(context, content, dialog, action.symbol, action.heading, action.detail, action.run);
 
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(false);
@@ -77,10 +82,12 @@ final class NoteActionMenu {
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setPadding(dp(context, 7), dp(context, 6), dp(context, 7), dp(context, 6));
         line.setBackground(NoteDialogs.shape(context, AppColors.SURFACE, 12));
-        line.setClickable(true);
+        line.setClickable(action != null);
+        line.setEnabled(action != null);
+        line.setAlpha(action == null ? .42f : 1f);
         line.setFocusable(true);
         line.setContentDescription(heading + "，" + detail);
-        line.setOnClickListener(v -> { dialog.dismiss(); action.run(); });
+        if(action != null) line.setOnClickListener(v -> { dialog.dismiss(); action.run(); });
         TextView badge = NoteDialogs.label(context, symbol, symbol.length() > 1 ? 11 : 20, AppColors.ACCENT_DARK);
         badge.setTypeface(null, 1);
         badge.setGravity(Gravity.CENTER);

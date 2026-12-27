@@ -193,6 +193,12 @@ public final class IconButton extends View {
             case "arrow":
                 line(c, 4, 20, 20, 4); poly(c, false, 11, 4, 20, 4, 20, 13);
                 break;
+            case "lasso":
+                rect.set(3,3,20,17);c.drawOval(rect,paint);path.reset();path.moveTo(17,16);path.cubicTo(23,19,11,24,9,18);c.drawPath(path,paint);break;
+            case "read":
+                path.reset();path.moveTo(2,12);path.cubicTo(7,3,17,3,22,12);path.cubicTo(17,21,7,21,2,12);c.drawPath(path,paint);c.drawCircle(12,12,3,paint);break;
+            case "penbox":
+                rect.set(3,7,21,21);c.drawRoundRect(rect,2,2,paint);line(c,7,3,7,17);line(c,12,2,12,17);line(c,17,4,17,17);break;
             case "select":
                 poly(c, true, 5, 3, 19, 12, 12, 13, 9, 20);
                 line(c, 12, 13, 17, 21);

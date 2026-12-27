@@ -86,6 +86,25 @@ public final class NoteDocument {
     private void storePage(){Page p=pages.get(currentPage);p.items=items;p.x=centerX;p.y=centerY;p.zoom=zoom;p.saved=viewportSaved;}
     public void selectPage(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();if(index==currentPage)return;storePage();currentPage=index;Page p=pages.get(index);items=p.items;centerX=p.x;centerY=p.y;zoom=p.zoom;viewportSaved=p.saved;undo.clear();redo.clear();}
     public int addPage(){return insertPage(pages.size());}
+    /** Copies the active paper after itself. Image items keep this note's image filename. */
+    public int duplicatePage(){
+        if(pages.size()>=MAX_PAGES)throw new IllegalStateException("页数已达上限");
+        storePage();Page source=pages.get(currentPage);
+        ArrayList<Item> copied=new ArrayList<>(source.items.size());
+        for(Item item:source.items)copied.add(new Item(newId(),item.type,item.color,item.width,item.points,item.image,item.text));
+        int inserted=currentPage+1;
+        pages.add(inserted,new Page(copied,source.x,source.y,source.zoom,source.saved));
+        selectPage(inserted);return inserted;
+    }
+    /** Clearing an active page is one undoable edit. */
+    public void clearPage(){if(!items.isEmpty())commit(new ArrayList<>());}
+    /** Deletes the active page, keeping at least one sheet in the note. */
+    public int deletePage(){
+        if(pages.size()==1)throw new IllegalStateException("至少保留一页纸张");
+        pages.remove(currentPage);currentPage=Math.min(currentPage,pages.size()-1);
+        Page page=pages.get(currentPage);items=page.items;centerX=page.x;centerY=page.y;zoom=page.zoom;viewportSaved=page.saved;
+        undo.clear();redo.clear();return currentPage;
+    }
     /** Inserts an empty page before index (0..pageCount), selecting the new page. */
     public int insertPage(int index){if(index<0||index>pages.size())throw new IndexOutOfBoundsException();if(pages.size()>=MAX_PAGES)throw new IllegalStateException("页数已达上限");storePage();pages.add(index,new Page(new ArrayList<>(),width/2,height/2,1,false));if(currentPage>=index)currentPage++;selectPage(index);return currentPage;}
     public void movePage(int from,int to){if(from<0||to<0||from>=pages.size()||to>=pages.size())throw new IndexOutOfBoundsException();if(from==to)return;storePage();Page active=pages.get(currentPage);Page moved=pages.remove(from);pages.add(to,moved);currentPage=pages.indexOf(active);undo.clear();redo.clear();}
@@ -93,6 +112,8 @@ public final class NoteDocument {
     public Item find(long id){for(Item item:items)if(item.id==id)return item;return null;}
     public void add(Item item){List<Item> next=new ArrayList<>(items);next.add(item);commit(next);}
     public void replace(Item item){List<Item> next=new ArrayList<>(items);for(int i=0;i<next.size();i++)if(next.get(i).id==item.id){next.set(i,item);commit(next);return;}}
+    /** Applies group transforms, paste, delete or layer order as one history entry. */
+    public void applyItems(List<Item> next){if(next==null)throw new IllegalArgumentException("无效的笔记项目");if(!items.equals(next))commit(new ArrayList<>(next));}
     public void remove(Set<Long> ids){List<Item> next=new ArrayList<>();for(Item item:items)if(!ids.contains(item.id))next.add(item);if(next.size()!=items.size())commit(next);}
     public void remove(long id){remove(Collections.singleton(id));}
     /** Commits one eraser gesture as one history entry. Preview pieces may share their source id. */
@@ -156,7 +177,7 @@ public final class NoteDocument {
         System.arraycopy(first.points,2,joined,last.points.length,first.points.length-2);
         pieces.set(firstIndex,new Item(first.id,STROKE,first.color,first.width,joined,""));pieces.remove(pieces.size()-1);
     }
-    private static List<double[]> erasablePaths(Item item){
+    static List<double[]> erasablePaths(Item item){
         double[] p=item.points;if(item.type==STROKE||item.type==LINE)return Collections.singletonList(p);
         if(item.type==ARROW){double[] a=arrowHeads(p,item.width);return Arrays.asList(new double[]{p[0],p[1],p[2],p[3]},
                 new double[]{p[2],p[3],a[0],a[1]},new double[]{p[2],p[3],a[2],a[3]});}
@@ -166,7 +187,7 @@ public final class NoteDocument {
         for(int i=0;i<=segments;i++){double angle=2*Math.PI*i/segments;outline[i*2]=(l+r)/2+(r-l)/2*Math.cos(angle);outline[i*2+1]=(t+b)/2+(b-t)/2*Math.sin(angle);}
         return Collections.singletonList(outline);
     }
-    private static boolean segmentsNear(double ax,double ay,double bx,double by,double cx,double cy,double dx,double dy,double radius){
+    static boolean segmentsNear(double ax,double ay,double bx,double by,double cx,double cy,double dx,double dy,double radius){
         double ux=bx-ax,uy=by-ay,vx=dx-cx,vy=dy-cy,den=ux*vy-uy*vx;
         if(Math.abs(den)>1e-12){double wx=cx-ax,wy=cy-ay,s=(wx*vy-wy*vx)/den,t=(wx*uy-wy*ux)/den;if(s>=0&&s<=1&&t>=0&&t<=1)return true;}
         return segmentDistance(ax,ay,cx,cy,dx,dy)<=radius||segmentDistance(bx,by,cx,cy,dx,dy)<=radius||

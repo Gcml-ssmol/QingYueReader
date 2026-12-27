@@ -16,4 +16,9 @@ final class ZoomLimits {
     static double noteScale(double absoluteScale, double base) {
         return base * clamp(absoluteScale / base);
     }
+    /** Infinite notes may zoom farther, while the persisted v3 absolute scale stays <=32. */
+    static double noteInfiniteScale(double absoluteScale, double base) {
+        if (Double.isNaN(absoluteScale) || Double.isInfinite(absoluteScale)) return base;
+        return Math.max(.025, Math.min(32, base * Math.max(.5, Math.min(10, absoluteScale / base))));
+    }
 }
