@@ -3,6 +3,8 @@ package cn.qingyue.pdf;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -215,14 +217,35 @@ public final class DocumentDialogs {
     }
 
     public static Dialog tools(Activity activity,Runnable backup,Runnable restore,Runnable trash,Runnable rebuild,
-            Runnable globalSearch,Runnable sync,Runnable learning,Runnable ocr,Runnable appearance,Runnable faultReport){
+            Runnable globalSearch,Runnable sync,Runnable learning,Runnable ocr,Runnable appearance,Runnable faultReport,Runnable about){
         CardDialog dialog=new CardDialog(activity);addTitle(dialog,"设置","settings",AppColors.ACCENT_DARK);gap(dialog.body,14);
-        String[] titles={"导出整库备份","从备份恢复","最近删除","扫描并修复资料库","全库搜索","同步","学习资源","OCR 识别","外观与主题","故障记录"};
-        String[] hints={"通过系统文件选择器保存 .qyb","严格校验后保留冲突副本","恢复或彻底删除","从本机 PDF 与笔记重建索引","搜索 PDF、笔记与文本","打开本地同步中心","打开学习与复习中心","识别扫描件与图片文字","调整浅色、深色与纸张显示","查看或复制本机诊断信息"};
-        String[] icons={"book","undo","trash","settings","search","horizontal","note","image","sun","note"};
-        Runnable[] actions={backup,restore,trash,rebuild,globalSearch,sync,learning,ocr,appearance,faultReport};
+        String[] titles={"导出整库备份","从备份恢复","最近删除","扫描并修复资料库","全库搜索","同步","学习资源","OCR 识别","外观与主题","故障记录","关于晴阅"};
+        String[] hints={"通过系统文件选择器保存 .qyb","严格校验后保留冲突副本","恢复或彻底删除","从本机 PDF 与笔记重建索引","搜索 PDF、笔记与文本","打开本地同步中心","打开学习与复习中心","识别扫描件与图片文字","调整浅色、深色与纸张显示","查看或复制本机诊断信息","查看当前版本号"};
+        String[] icons={"book","undo","trash","settings","search","horizontal","note","image","sun","note","info"};
+        Runnable[] actions={backup,restore,trash,rebuild,globalSearch,sync,learning,ocr,appearance,faultReport,about};
         for(int i=0;i<titles.length;i++){final Runnable action=actions[i];if(action==null)continue;LinearLayout item=operation(activity,icons[i],titles[i],hints[i],i==2);makeAction(item,i==2?REMOVE_SOFT:AppColors.BACKGROUND,titles[i],()->dialog.complete(action));dialog.body.addView(item);gap(dialog.body,8);}
         dialog.show();return dialog;
+    }
+
+    public static Dialog about(Activity activity) {
+        String version = "暂时无法读取";
+        try {
+            // Read the installed APK so future releases never display a stale UI version.
+            PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            if (!TextUtils.isEmpty(info.versionName)) version = info.versionName;
+        } catch (PackageManager.NameNotFoundException ignored) { }
+        CardDialog dialog = new CardDialog(activity);
+        addTitle(dialog, "关于晴阅", "info", AppColors.ACCENT_DARK);
+        gap(dialog.body, 22);
+        TextView versionLabel = text(activity, "版本号：" + version, 18, AppColors.INK);
+        versionLabel.setTextIsSelectable(true);
+        dialog.body.addView(versionLabel, new LinearLayout.LayoutParams(-1, -2));
+        gap(dialog.body, 24);
+        Button close = button(activity, "知道了", AppColors.ACCENT, AppColors.ON_ACCENT);
+        close.setOnClickListener(v -> dialog.dismiss());
+        dialog.body.addView(close, new LinearLayout.LayoutParams(-1, -2));
+        dialog.show();
+        return dialog;
     }
 
     public static Dialog rename(Activity activity, String oldName, Rename callback) {

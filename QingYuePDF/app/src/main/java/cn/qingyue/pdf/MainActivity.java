@@ -423,7 +423,7 @@ public class MainActivity extends ThemedActivity {
     private void finishBatch(){finishBatch(false);}
     private void finishBatch(boolean afterDelete){save();selectedIds.clear();batchMode=false;showLibrary(afterDelete);}
     private void openGlobalSearch(){reloadLibraryOnResume=true;startActivity(new Intent(this,GlobalSearchActivity.class));}
-    private void showLibraryTools(){trackDocumentDialog(DocumentDialogs.tools(this,this::chooseBackupDestination,this::chooseBackupSource,()->{trashMode=true;batchMode=false;favoritesOnly=false;selectedFolder="";selectedTag="";selectedIds.clear();showLibrary();},this::rebuildLibrary,this::openGlobalSearch,null,null,null,()->{reloadLibraryOnResume=true;startActivity(new Intent(this,AppearanceActivity.class));},this::showFaultReport));}
+    private void showLibraryTools(){trackDocumentDialog(DocumentDialogs.tools(this,this::chooseBackupDestination,this::chooseBackupSource,()->{trashMode=true;batchMode=false;favoritesOnly=false;selectedFolder="";selectedTag="";selectedIds.clear();showLibrary();},this::rebuildLibrary,this::openGlobalSearch,null,null,null,()->{reloadLibraryOnResume=true;startActivity(new Intent(this,AppearanceActivity.class));},this::showFaultReport,()->trackDocumentDialog(DocumentDialogs.about(this))));}
     private void promptNewFaultReport(){
         if(dead||isFinishing()||!CrashDiagnostics.claimNewFatalPrompt(this))return;
         new AlertDialog.Builder(this).setTitle("发现上次运行的故障记录")
