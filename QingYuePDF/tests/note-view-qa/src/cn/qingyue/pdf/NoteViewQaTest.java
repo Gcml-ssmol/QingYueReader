@@ -523,6 +523,127 @@ public final class NoteViewQaTest {
             check(f.doc.pageCount()==2&&f.host.added==1,"disabled animation still adds one page");
         }
     }
+    static void turnFinger(Fixture f,int direction,int action,float distance){
+        f.view.onTouchEvent(single(action,MotionEvent.TOOL_TYPE_FINGER,400-direction*distance,300));
+    }
+    static Canvas.Command inkMark(Fixture f,int color){
+        Canvas canvas=new Canvas();
+        f.view.draw(canvas);
+        for(Canvas.Command c:canvas.commands){
+            if(c.kind.equals("circle")&&c.color==color)return c;
+        }
+        throw new AssertionError("missing ink from page "+Integer.toHexString(color));
+    }
+    static double inkX(Fixture f,int color){return inkMark(f,color).x;}
+    static void zoomedNeighbor(int direction)throws Exception{
+        Fixture f=new Fixture(3);
+        int color=0xff0c3868;
+        f.view.setMotionEnabled(false);
+        f.view.setHorizontalPages(true);
+        f.view.setTool("hand",0xff000000,2,true);
+        f.view.selectPage(1+direction);
+        f.view.fit();
+        f.view.setZoomPercent(300);
+        drag(f,400,300,400-direction*90,230);
+        double zoom=field(f.view,"zoom"),cx=field(f.view,"cx"),cy=field(f.view,"cy");
+        // Two dots near the visible leading edge distinguish saved zoom from a fitted preview.
+        for(int i=0;i<2;i++){
+            double x=cx-direction*(340-i*50)/zoom;
+            f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,color+i,4,
+                    new double[]{x,cy-70/zoom},""));
+        }
+        Canvas.Command saved=inkMark(f,color);
+        double spacing=inkX(f,color+1)-saved.x;
+        f.view.selectPage(1);
+        f.view.fit();
+        f.view.setMotionEnabled(true);
+        turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+        turnFinger(f,direction,MotionEvent.ACTION_MOVE,210);
+        Canvas.Command preview=inkMark(f,color);
+        check(preview.x>0&&preview.x<800,"panned neighbor appears inside the viewport");
+        close(inkX(f,color+1)-preview.x,spacing,1,"preview uses stored magnification");
+        close(preview.y,saved.y,1,"preview preserves vertical pan");
+        check(f.view.zoomPercent()==100,"neighbor preview does not alter current zoom");
+        turnFinger(f,direction,MotionEvent.ACTION_UP,210);
+        close(inkX(f,color),preview.x,1,"zoomed neighbor stays aligned at release");
+        android.os.SystemClock.now+=300;
+        Canvas.Command landed=inkMark(f,color);
+        close(landed.x,saved.x,1,"landing restores saved horizontal pan");
+        close(landed.y,saved.y,1,"landing restores saved vertical pan");
+        check(f.view.zoomPercent()==300,"landing restores saved magnification");
+    }
+    static void horizontalTurnAnimation()throws Exception{
+        for(int direction:new int[]{1,-1}){
+            zoomedNeighbor(direction);
+            Fixture f=new Fixture(3);
+            int source=0xff113355,neighbor=0xff883344,target=1+direction;
+            f.view.setMotionEnabled(false);
+            f.view.setHorizontalPages(true);
+            f.view.selectPage(target);
+            f.view.fit();
+            double x=direction==1?30:f.doc.width-30;
+            f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,neighbor,4,
+                    new double[]{x,f.doc.height/2},""));
+            double landing=inkX(f,neighbor);
+            f.view.selectPage(1);
+            f.view.fit();
+            f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.STROKE,source,4,
+                    new double[]{f.doc.width/2,f.doc.height/2},""));
+            f.view.setTool("pen",0xff000000,2,true);
+            f.view.setMotionEnabled(true);
+            double origin=inkX(f,source);
+            turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,75);
+            double shortPull=inkX(f,source);
+            check((origin-shortPull)*direction>20,"short turn drags the current ink");
+            turnFinger(f,direction,MotionEvent.ACTION_UP,75);
+            close(inkX(f,source),shortPull,1,"short turn returns from its release position");
+            android.os.SystemClock.now+=45;
+            double bounce=inkX(f,source);
+            check((bounce-shortPull)*direction>0&&(origin-bounce)*direction>0,"short turn eases back");
+            android.os.SystemClock.now+=300;
+            close(inkX(f,source),origin,1,"short turn restores current page");
+            check(f.doc.currentPage()==1,"short turn does not switch pages");
+            check(f.view.canUndo(),"short turn keeps the original undo stack");
+
+            turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,140);
+            turnFinger(f,direction,MotionEvent.ACTION_CANCEL,140);
+            paperEdges(f,true);
+            android.os.SystemClock.now+=300;
+            close(inkX(f,source),origin,1,"system cancellation releases both papers");
+            check(f.doc.currentPage()==1,"cancelled turn preserves current page");
+
+            turnFinger(f,direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,130);
+            double early=inkX(f,neighbor);
+            turnFinger(f,direction,MotionEvent.ACTION_MOVE,180);
+            double outgoing=inkX(f,source),incoming=inkX(f,neighbor);
+            check(incoming>0&&incoming<800,"adjacent ink is visible before release");
+            close((early-incoming)*direction,50,2,"adjacent ink follows finger motion");
+            check(f.doc.currentPage()==1&&f.view.visiblePage()==1,"preview keeps original selected");
+            check(f.view.canUndo(),"previewing adjacent ink preserves the source undo stack");
+            turnFinger(f,direction,MotionEvent.ACTION_UP,180);
+            android.os.SystemClock.now+=45;
+            close(inkX(f,source),outgoing,1,"outgoing ink stays aligned across release");
+            close(inkX(f,neighbor),incoming,1,"neighbor stays aligned across release");
+            android.os.SystemClock.now+=60;
+            double middle=inkX(f,neighbor);
+            check((incoming-middle)*direction>0&&(middle-landing)*direction>0,"neighbor advances toward saved position");
+            android.os.SystemClock.now+=300;
+            close(inkX(f,neighbor),landing,1,"neighbor settles at saved position");
+            check(f.doc.currentPage()==target&&f.view.visiblePage()==target,"one turn selects the adjacent page");
+            check(f.doc.pageCount()==3&&f.host.added==0,"turn never appends");
+
+            f.view.setMotionEnabled(false);
+            turnFinger(f,-direction,MotionEvent.ACTION_DOWN,0);
+            turnFinger(f,-direction,MotionEvent.ACTION_MOVE,160);
+            check(paperEdges(f,true).size()==2,"direct manipulation works without system animations");
+            turnFinger(f,-direction,MotionEvent.ACTION_UP,160);
+            close(inkX(f,source),origin,1,"disabled animations land immediately");
+            check(f.doc.currentPage()==1&&f.doc.pageCount()==3,"opposite turn returns to source");
+        }
+    }
     static void shapeInteriorSelection()throws Exception{
         Fixture f=new Fixture("infinite",1);f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.CIRCLE,0xff333333,2,new double[]{-100,-100,100,100},""));
         f.view.setTool("lasso",0,2,true);f.view.setLassoFreeform(false);worldStroke(f,-10,-10,10,10);check(f.view.selectionCount()==0,"rectangle lasso does not select empty circle interior");
@@ -609,6 +730,7 @@ public final class NoteViewQaTest {
             PalmInputDispatchTest.run();
             swipeToAppend();
             appendAnimation();
+            horizontalTurnAnimation();
             palmTwoFingerUndo();shapeInteriorSelection();readOnlyAndLegacy();insertionChoiceThroughCanvas();editOperations();eraserPagesAndInfinite();presetsAndDisabledMenus();pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();textDraftAndPageTarget();delayedImageTarget();delayedTextDismiss();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
         catch(Throwable error){error.printStackTrace();System.exit(1);}
     }

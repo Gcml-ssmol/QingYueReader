@@ -50,15 +50,17 @@ public final class NoteCanvasView extends View {
     private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private boolean canPullPage, hintShown, showDirection;
     private float pagePull;
+    private int turnDirection; // -1 previous, 1 next, 0 blank paper at the end
     private PaperTransition paperTransition;
 
     // Only the view moves during a pull. The document owns the final viewport as soon as we commit.
     private final class PaperTransition {
         final double oldX = cx, oldY = cy, oldZoom = zoom;
-        final int oldCount = document.pageCount();
+        final int oldCount = document.pageCount(), oldPage = document.currentPage();
+        final int direction = turnDirection;
         final float distance = previewDistance();
         long start = -1;
-        boolean added;
+        boolean committed;
     }
     private final Runnable hideDirection = () -> { showDirection = false; invalidate(); };
     private int resizeCorner;
@@ -135,7 +137,20 @@ public final class NoteCanvasView extends View {
     private boolean continuous(){return pageLayout!=null&&!horizontalPages;}
     public void setHorizontalPages(boolean horizontal){if(horizontalPages==horizontal)return;finishGesture();slideItems=null;syncViewport();if(initialized&&pageLayout!=null)cy+=horizontal?-pageLayout.top(document.currentPage()):pageLayout.top(document.currentPage());horizontalPages=horizontal;hintShown=false;baseZoom=fittedScale();constrainViewport();syncViewport();invalidate();}
     public int visiblePage(){return continuous()&&initialized?pageLayout.nearest(cy,document.pageCount()):document.currentPage();}
-    public void selectPage(int index){finishGesture();syncViewport();int from=document.currentPage();captureSlide();document.selectPage(index);selected=0;selection.clear();if(continuous()&&initialized){cy=pageLayout.top(index)+Math.min(document.height/2,getHeight()/(2*zoom));constrainViewport();syncViewport();}else{initialized=false;onSizeChanged(getWidth(),getHeight(),getWidth(),getHeight());}beginSlide(Integer.compare(index,from));persistPageChange();}
+    public void selectPage(int index){selectPage(index, true);}
+
+    private void selectPage(int index, boolean usePageSlide) {
+        finishGesture();
+        syncViewport();
+        int from = document.currentPage();
+        if (usePageSlide) captureSlide();
+        document.selectPage(index);
+        selected = 0;
+        selection.clear();
+        focusNewPage();
+        if (usePageSlide) beginSlide(Integer.compare(index, from));
+        persistPageChange();
+    }
     public void addPage(){appendPage(true);}
 
     private void appendPage(boolean usePageSlide) {
@@ -309,11 +324,11 @@ public final class NoteCanvasView extends View {
     private void drawPagePull(Canvas canvas) {
         PaperTransition transition = paperTransition;
         float progress = 0;
-        boolean added = transition != null && transition.added;
+        boolean committed = transition != null && transition.committed;
         if (transition != null) {
             long now = SystemClock.uptimeMillis();
             if (transition.start < 0) transition.start = now;
-            float t = (now - transition.start) / (added ? 250f : 165f);
+            float t = (now - transition.start) / (committed ? 250f : 165f);
             if (t >= 1) {
                 paperTransition = null;
                 drawVisiblePages(canvas, document.pageCount());
@@ -325,15 +340,19 @@ public final class NoteCanvasView extends View {
 
         float pulled = transition == null ? previewDistance() : transition.distance;
         int count = transition == null ? document.pageCount() : transition.oldCount;
+        int from = transition == null ? document.currentPage() : transition.oldPage;
+        int direction = transition == null ? turnDirection : transition.direction;
         double restX = cx, restY = cy, restZoom = zoom;
         float edge = (horizontalPages ? getWidth() : getHeight()) + dp(12);
         float outgoing = pulled * (1 - progress);
         float incoming = edge - outgoing;
-        if (added) {
+        if (committed) {
             // Meet the real page at its exact landing position, including margins at low zoom.
-            float landing = horizontalPages ? sx(0)
-                    : (float)(getHeight() / 2.0 + (pageLayout.top(count) - cy) * zoom);
-            incoming -= (edge - landing) * progress;
+            if (direction == 0) {
+                float landing = horizontalPages ? sx(0)
+                        : (float)(getHeight() / 2.0 + (pageLayout.top(count) - cy) * zoom);
+                incoming -= (edge - landing) * progress;
+            }
             outgoing += progress * (horizontalPages ? edge : (float)((cy - transition.oldY) * zoom));
         }
 
@@ -344,8 +363,14 @@ public final class NoteCanvasView extends View {
                 cy = transition.oldY;
                 zoom = transition.oldZoom;
             }
-            canvas.translate(horizontalPages ? -outgoing : 0, horizontalPages ? 0 : -outgoing);
-            drawVisiblePages(canvas, count);
+            if (horizontalPages) {
+                canvas.translate(direction < 0 ? outgoing : -outgoing, 0);
+                canvas.clipRect(0, 0, getWidth(), getHeight());
+                drawPage(canvas, from);
+            } else {
+                canvas.translate(0, -outgoing);
+                drawVisiblePages(canvas, count);
+            }
         } finally {
             canvas.restoreToCount(saved);
             cx = restX;
@@ -353,9 +378,27 @@ public final class NoteCanvasView extends View {
             zoom = restZoom;
         }
 
-        // Reuse the normal paper renderer, including rules and night colors, without inserting a page.
         saved = canvas.save();
         try {
+            if (direction != 0) {
+                int target = from + direction;
+                if (!committed) {
+                    zoom = document.pageZoom(target, baseZoom);
+                    cx = document.pageCenterX(target);
+                    cy = document.pageCenterY(target);
+                    constrainViewport();
+                }
+                // The visible paper edge enters first, even when fitted pages have wide margins.
+                float margin = Math.max(0, sx(0));
+                float travel = edge - margin;
+                float offset = (travel - Math.min(pulled, travel)) * (1 - progress);
+                if (!committed) offset += travel * progress;
+                canvas.translate(direction * offset, 0);
+                canvas.clipRect(0, 0, getWidth(), getHeight());
+                drawPage(canvas, target);
+                return;
+            }
+            // Preview blank paper with the actual template and night colors.
             if (horizontalPages) {
                 zoom = baseZoom;
                 cx = getWidth() / (2 * zoom);
@@ -387,7 +430,7 @@ public final class NoteCanvasView extends View {
     }
 
     private void drawPageHint(Canvas canvas) {
-        if (!fingerNavigates() || multi || slideItems != null || paperTransition != null) return;
+        if (!fingerNavigates() || multi || turnDirection != 0 || slideItems != null || paperTransition != null) return;
         if (pagePull <= 0) {
             if (active >= 0 || flinging || hovering || !atDocumentEnd()) return;
             if (!hintShown) {
@@ -544,6 +587,7 @@ public final class NoteCanvasView extends View {
             multi=false;pinch.reset();pageDrag.reset();
             if (showDirection) { showDirection = false; invalidate(); }
             pagePull = 0;
+            turnDirection = 0;
             canPullPage = !panOnly && event.getToolType(index) == MotionEvent.TOOL_TYPE_FINGER
                     && fingerNavigates() && (horizontalPages ? document.currentPage() == document.pageCount() - 1
                     : wyGlobal(getHeight()) >= pageLayout.top(document.pageCount() - 1));
@@ -580,15 +624,16 @@ public final class NoteCanvasView extends View {
         else if(action==MotionEvent.ACTION_UP){
             sample(event,i);move(event.getX(i),event.getY(i));
             int turn=actionMode==3&&!document.infinite()&&!continuous()?pageTurn(event.getX(i),event.getY(i)):0;
-            boolean add = canPullPage && pagePull >= dp(APPEND_DP);
+            boolean add = turnDirection == 0 && canPullPage && pagePull >= dp(APPEND_DP);
             boolean previewing = pagePull > 0;
             PaperTransition transition = previewing && motionEnabled ? new PaperTransition() : null;
             boolean scrolled=scrollNotified,coast=actionMode==3&&panStarted;finishGesture();
             int target=document.currentPage()+turn;
             if (previewing) {
                 if (add) appendPage(false);
+                else if (turn != 0 && target >= 0 && target < document.pageCount()) selectPage(target, false);
                 if (transition != null) {
-                    transition.added = document.pageCount() > transition.oldCount;
+                    transition.committed = document.currentPage() != transition.oldPage;
                     paperTransition = transition;
                     invalidate();
                 }
@@ -735,20 +780,23 @@ public final class NoteCanvasView extends View {
             }
             double oldX=cx,oldY=cy;
             float dx=x-lastX,dy=y-lastY;
-            if (canPullPage) {
-                if (horizontalPages) dx = pageDrag.retract(dx);
-                else dy = pageDrag.retract(dy);
-            }
+            if (horizontalPages && pagePull > 0) dx = pageDrag.retract(dx);
+            else if (canPullPage && !horizontalPages) dy = pageDrag.retract(dy);
             cx-=dx/zoom;cy-=dy/zoom;constrainViewport();
             if (horizontalPages || canPullPage) {
                 float consumed = (float)(-(horizontalPages ? cx-oldX : cy-oldY) * zoom);
                 pageDrag.add(horizontalPages ? dx : dy, consumed);
             }
-            if (canPullPage) {
+            if (canPullPage || (horizontalPages && !activePen && !document.infinite())) {
                 float totalX = x - gestureStartX, totalY = y - gestureStartY;
-                float pull = horizontalPages ? pageDrag.forwardPull(totalX, totalY)
+                float pull = horizontalPages ? pageDrag.pagePull(totalX, totalY)
                         : pageDrag.forwardPull(totalY, totalX);
-                if (pull >= dp(APPEND_DP) && pagePull < dp(APPEND_DP)) {
+                int direction = (int)Math.signum(pull);
+                int target = document.currentPage() + direction;
+                turnDirection = horizontalPages && target >= 0 && target < document.pageCount() ? direction : 0;
+                if (turnDirection != 0) pull = Math.abs(pull);
+                else if (!canPullPage || pull < 0) pull = 0;
+                if (turnDirection == 0 && pull >= dp(APPEND_DP) && pagePull < dp(APPEND_DP)) {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 }
                 pagePull = pull;
@@ -805,7 +853,7 @@ public final class NoteCanvasView extends View {
         }
     }catch(IllegalArgumentException e){host.error(e.getMessage());didChange=false;}clearGesture();if(didChange)changed();else{syncViewport();if(selectionChanged)host.changed();invalidate();}settleViewport();}
     private void cancelGesture(){endFling();clearGesture();syncViewport();settleViewport();invalidate();}
-    private void clearGesture(){canPullPage=false;pagePull=0;actionMode=0;active=-1;activePen=false;gesturePage=-1;preview=null;live.clear();predictedCount=0;prediction.reset();snapType=0;removeCallbacks(snapCheck);erasePreview=null;eraseFailed=false;imageOriginal=null;imagePreview=null;lassoPath.clear();groupOriginal.clear();groupPreview.clear();groupBounds=null;}
+    private void clearGesture(){canPullPage=false;pagePull=0;turnDirection=0;actionMode=0;active=-1;activePen=false;gesturePage=-1;preview=null;live.clear();predictedCount=0;prediction.reset();snapType=0;removeCallbacks(snapCheck);erasePreview=null;eraseFailed=false;imageOriginal=null;imagePreview=null;lassoPath.clear();groupOriginal.clear();groupPreview.clear();groupBounds=null;}
     private void constrainViewport(){zoom=limitZoom(zoom);if(document.infinite()){if(!NoteDocument.finite(cx)||!NoteDocument.finite(cy)){cx=0;cy=0;}return;}double halfW=getWidth()/(2*zoom),halfH=getHeight()/(2*zoom);cx=document.width<halfW*2?document.width/2:clamp(cx,halfW,document.width-halfW);double total=continuous()?pageLayout.totalHeight(document.pageCount()):document.height;cy=total<halfH*2?total/2:clamp(cy,halfH,total-halfH);}
     private void updateCenteredPage(){if(!continuous()||!initialized||(actionMode!=3&&!multi&&!flinging))return;int page=pageLayout.nearest(cy,document.pageCount());if(page==document.currentPage())return;syncViewport();document.selectPage(page);selected=0;selection.clear();renderPage=page;viewportPageDirty=true;host.viewportPageChanged(page);}
     private void settleViewport(){if(viewportPageDirty){viewportPageDirty=false;host.viewportSettled();}}
