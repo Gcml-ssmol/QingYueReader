@@ -24,6 +24,7 @@ public final class BasicNoteExportBoundsTest {
                 new double[]{0, 0, 20000, 0}, ""));
         try { BasicNoteExportBounds.forDocument(far); throw new AssertionError("oversized page accepted"); }
         catch (java.io.IOException expected) { }
+        NoteDocument pages=NoteDocument.create("blank","infinite");pages.add(new NoteDocument.Item(pages.newId(),NoteDocument.STROKE,0xff000000,2,new double[]{-100,0,-50,20},""));pages.addPage();pages.add(new NoteDocument.Item(pages.newId(),NoteDocument.STROKE,0xff000000,2,new double[]{700,900,750,950},""));BasicNoteExportBounds first=BasicNoteExportBounds.forItems(pages,pages.pageItems(0)),second=BasicNoteExportBounds.forItems(pages,pages.pageItems(1));if(first.left>=0||second.left<650||second.top<850)throw new AssertionError("multi-page PDF needs per-page bounds");
     }
 
     private static void check(NoteDocument document, double x, double y) throws Exception {

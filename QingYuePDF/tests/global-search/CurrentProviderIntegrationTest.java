@@ -20,6 +20,11 @@ public final class CurrentProviderIntegrationTest {
             if(channel.equals(hit.channel))return true;
         return false;
     }
+    private static int pageOf(GlobalSearchEngine engine,String query,String channel){
+        for(GlobalSearchEngine.Result hit:engine.search(query).results)
+            if(channel.equals(hit.channel))return hit.page;
+        return -1;
+    }
     public static void main(String[] args)throws Exception {
         Path root=Files.createTempDirectory("qingyue-current-search-");
         Context context=new Context(root.toFile());
@@ -32,7 +37,11 @@ public final class CurrentProviderIntegrationTest {
             NoteDocument note=NoteStore.create(context,NOTE,"blank","A4");
             note.add(new NoteDocument.Item(note.newId(),NoteDocument.TEXT,0xff000000,16f,
                     new double[]{10,10,150,80},"","uniquenoteword"));
+            note.addPage();
+            note.add(new NoteDocument.Item(note.newId(),NoteDocument.TEXT,0xff000000,16f,
+                    new double[]{10,10,150,80},"","secondpagenoteword"));
             NoteStore.save(context,NOTE,note);
+            noteItem.pages=note.pageCount();
             String before=RecognitionOcrFingerprint.sha256(pdf,()->false);
             pdfItem.hash="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
             LibraryStore.save(context,Arrays.asList(pdfItem,noteItem));
@@ -47,6 +56,23 @@ public final class CurrentProviderIntegrationTest {
                     new GlobalSearchProviderSource(context,new RecognitionReaderTextProvider()));
             engine.refresh(sources,()->false,null);
             check(has(engine,"uniquenoteword",GlobalSearchSource.CHANNEL_NOTE_TEXT),"real note TEXT missing");
+            check(pageOf(engine,"uniquenoteword",GlobalSearchSource.CHANNEL_NOTE_TEXT)==0,
+                    "first note page number wrong when second page is active");
+            check(pageOf(engine,"secondpagenoteword",GlobalSearchSource.CHANNEL_NOTE_TEXT)==1,
+                    "second note page TEXT missing or page number wrong");
+            GlobalSearchLibrarySource.LibraryDocument descriptor=
+                    new GlobalSearchLibrarySource.LibraryDocument(noteItem,
+                            new File(context.getFilesDir(),"notes/"+NOTE+"/document.qnote"));
+            String fingerprintBefore=new RecognitionNoteTextProvider().fingerprint(context,descriptor,()->false);
+            note.movePage(1,0);
+            NoteStore.save(context,NOTE,note);
+            String fingerprintAfter=new RecognitionNoteTextProvider().fingerprint(context,descriptor,()->false);
+            check(!fingerprintBefore.equals(fingerprintAfter),"page reorder left fingerprint unchanged");
+            engine.refresh(sources,()->false,null);
+            check(pageOf(engine,"secondpagenoteword",GlobalSearchSource.CHANNEL_NOTE_TEXT)==0,
+                    "reordered second page kept stale search page number");
+            check(pageOf(engine,"uniquenoteword",GlobalSearchSource.CHANNEL_NOTE_TEXT)==1,
+                    "reordered first page kept stale search page number");
             check(has(engine,"uniqueocrword",GlobalSearchSource.CHANNEL_OCR_TEXT),"real OCR sidecar missing");
             check(has(engine,"uniquereaderword","reader_text"),"real reader text box missing");
             OcrSidecar.save(context,PDF,0,pdfItem.hash,"legacyconvertedword");

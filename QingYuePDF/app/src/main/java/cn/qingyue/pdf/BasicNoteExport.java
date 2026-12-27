@@ -13,6 +13,7 @@ import android.net.Uri;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.List;
 
 /** Renders one frozen note document directly to a user-selected destination. */
 final class BasicNoteExport {
@@ -21,18 +22,15 @@ final class BasicNoteExport {
     static void write(Context context, String noteId, NoteDocument note, Uri destination, boolean pdf) throws IOException {
         BasicNoteExportBounds area = BasicNoteExportBounds.forDocument(note);
         if (pdf) {
-            int width = (int)Math.ceil(area.width), height = (int)Math.ceil(area.height);
             PdfDocument document = new PdfDocument();
             try {
-                PdfDocument.Page page = document.startPage(new PdfDocument.PageInfo.Builder(width, height, 1).create());
-                try { render(context, noteId, note, area, page.getCanvas(), width / area.width, height / area.height); }
-                finally { document.finishPage(page); }
+                for(int index=0;index<note.pageCount();index++){List<NoteDocument.Item> items=note.pageItems(index);BasicNoteExportBounds pageArea=BasicNoteExportBounds.forItems(note,items);int width=(int)Math.ceil(pageArea.width),height=(int)Math.ceil(pageArea.height);PdfDocument.Page page=document.startPage(new PdfDocument.PageInfo.Builder(width,height,index+1).create());try{render(context,noteId,note,items,pageArea,page.getCanvas(),width/pageArea.width,height/pageArea.height);}finally{document.finishPage(page);}}
                 try (OutputStream output = openDestination(context, destination)) { document.writeTo(output); }
             } finally { document.close(); }
         } else {
             Bitmap bitmap = Bitmap.createBitmap(area.pixelsWide, area.pixelsHigh, Bitmap.Config.ARGB_8888);
             try {
-                render(context, noteId, note, area, new Canvas(bitmap), area.pixelsWide / area.width, area.pixelsHigh / area.height);
+                render(context, noteId, note, note.items(), area, new Canvas(bitmap), area.pixelsWide / area.width, area.pixelsHigh / area.height);
                 try (OutputStream output = openDestination(context, destination)) {
                     if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) throw new IOException("PNG 编码失败。");
                 }
@@ -46,7 +44,7 @@ final class BasicNoteExport {
         return output;
     }
 
-    private static void render(Context context, String noteId, NoteDocument note, BasicNoteExportBounds area, Canvas canvas, double sx, double sy) throws IOException {
+    private static void render(Context context, String noteId, NoteDocument note, List<NoteDocument.Item> items, BasicNoteExportBounds area, Canvas canvas, double sx, double sy) throws IOException {
         canvas.drawColor(AppColors.EXPORT_PAPER);
         canvas.save();
         canvas.scale((float)sx, (float)sy);
@@ -63,7 +61,7 @@ final class BasicNoteExport {
                 for (double x = Math.ceil(area.left / spacing) * spacing; x <= right; x += spacing)
                     canvas.drawLine((float)x, (float)area.top, (float)x, (float)bottom, paint);
         }
-        for (NoteDocument.Item item : note.items()) drawItem(context, noteId, canvas, paint, item);
+        for (NoteDocument.Item item : items) drawItem(context, noteId, canvas, paint, item);
         canvas.restore();
     }
 

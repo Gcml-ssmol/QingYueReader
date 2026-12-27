@@ -216,7 +216,7 @@ public final class DocumentDialogs {
 
     public static Dialog tools(Activity activity,Runnable backup,Runnable restore,Runnable trash,Runnable rebuild,
             Runnable globalSearch,Runnable sync,Runnable learning,Runnable ocr,Runnable appearance,Runnable faultReport){
-        CardDialog dialog=new CardDialog(activity);addTitle(dialog,"资料库工具","settings",AppColors.ACCENT_DARK);gap(dialog.body,14);
+        CardDialog dialog=new CardDialog(activity);addTitle(dialog,"设置","settings",AppColors.ACCENT_DARK);gap(dialog.body,14);
         String[] titles={"导出整库备份","从备份恢复","最近删除","扫描并修复资料库","全库搜索","同步","学习资源","OCR 识别","外观与主题","故障记录"};
         String[] hints={"通过系统文件选择器保存 .qyb","严格校验后保留冲突副本","恢复或彻底删除","从本机 PDF 与笔记重建索引","搜索 PDF、笔记与文本","打开本地同步中心","打开学习与复习中心","识别扫描件与图片文字","调整浅色、深色与纸张显示","查看或复制本机诊断信息"};
         String[] icons={"book","undo","trash","settings","search","horizontal","note","image","sun","note"};

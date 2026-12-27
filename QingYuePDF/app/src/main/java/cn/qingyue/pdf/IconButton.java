@@ -123,6 +123,18 @@ public final class IconButton extends View {
 
     private void drawIcon(Canvas c) {
         switch (kind) {
+            case "gear":
+                for (int i = 0; i < 8; i++) {
+                    double angle = i * Math.PI / 4;
+                    float x1 = 12 + (float)Math.cos(angle) * 8;
+                    float y1 = 12 + (float)Math.sin(angle) * 8;
+                    float x2 = 12 + (float)Math.cos(angle) * 10;
+                    float y2 = 12 + (float)Math.sin(angle) * 10;
+                    line(c, x1, y1, x2, y2);
+                }
+                c.drawCircle(12, 12, 7.5f, paint);
+                c.drawCircle(12, 12, 2.7f, paint);
+                break;
             case "note":
                 rect.set(5, 3, 20, 21);
                 c.drawRoundRect(rect, 2, 2, paint);

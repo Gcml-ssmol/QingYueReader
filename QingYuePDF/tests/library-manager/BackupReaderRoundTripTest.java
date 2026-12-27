@@ -123,7 +123,9 @@ public final class BackupReaderRoundTripTest {
         String uri=ReaderSourceLink.page(sourceId,"source PDF",1).toUri();
         NoteDocument.Item text=new NoteDocument.Item(note.newId(),NoteDocument.TEXT,0xff336699,22,
                 new double[]{30,40,230,110},uri,"备份中文 English\nline 2");
-        note.add(text);NoteStore.save(context,id,note);
+        note.add(text);note.addPage();
+        note.add(new NoteDocument.Item(note.newId(),NoteDocument.TEXT,0xff336699,22,
+                new double[]{30,40,230,110},uri,"第二页来源"));note.selectPage(0);NoteStore.save(context,id,note);
         LibraryItem item=new LibraryItem();item.id=id;item.name="text note";item.type="note";
         LibraryStore.save(context,Arrays.asList(item,source));
         File archive=new File(root,"text.qyb");BackupManager.createSnapshot(context,
@@ -141,6 +143,9 @@ public final class BackupReaderRoundTripTest {
         check(sourceCopy!=null,"source PDF copy missing");
         check(ReaderSourceLink.parse(restored.items().get(0).image).documentId.equals(sourceCopy.id),
                 "KEEP_BOTH note source still points at original PDF");
+        check(restored.pageCount()==2&&restored.currentPage()==0,"multi-page backup or active page lost");
+        check(ReaderSourceLink.parse(restored.pageItems(1).get(0).image).documentId.equals(sourceCopy.id),
+                "second-page source was not remapped on KEEP_BOTH restore");
     }
     private static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);}
     private static String repeat(char value,int count){char[] chars=new char[count];Arrays.fill(chars,value);return new String(chars);}

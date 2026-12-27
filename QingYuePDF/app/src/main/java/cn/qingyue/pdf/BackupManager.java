@@ -707,7 +707,9 @@ public final class BackupManager {
                 File staged=new File(app.getFilesDir(),".restore/"+transactionId+"/validated/"+path);
                 NoteDocument document;
                 try(FileInputStream input=new FileInputStream(staged)){document=NoteDocument.read(input);}
-                boolean changed=false;
+                boolean changed=false;int originalPage=document.currentPage();
+                for(int notePage=0;notePage<document.pageCount();notePage++){
+                document.selectPage(notePage);
                 for(NoteDocument.Item item:new ArrayList<>(document.items()))if(item.type==NoteDocument.TEXT&&!item.image.isEmpty()){
                     ReaderSourceLink link;
                     try{link=ReaderSourceLink.parse(item.image);}catch(IllegalArgumentException bad){throw new IOException("备份笔记含损坏的来源链接",bad);}
@@ -717,6 +719,8 @@ public final class BackupManager {
                         document.replace(new NoteDocument.Item(item.id,item.type,item.color,item.width,item.points,updated.toUri(),item.text));changed=true;
                     }
                 }
+                }
+                document.selectPage(originalPage);
                 if(changed)try(FileOutputStream output=new FileOutputStream(staged)){NoteDocument.write(output,document);output.getFD().sync();}
             }
         }

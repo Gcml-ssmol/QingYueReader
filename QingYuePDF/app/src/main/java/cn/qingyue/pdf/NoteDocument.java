@@ -7,7 +7,7 @@ import java.util.*;
 public final class NoteDocument {
     public static final int STROKE=0,LINE=1,CIRCLE=2,RECTANGLE=3,ARROW=4,IMAGE=5,TEXT=6;
     static final int MAX_ITEMS=10000,MAX_POINTS=1000000;
-    private static final int MAGIC=0x514e4f54,VERSION=2;
+    private static final int MAGIC=0x514e4f54,VERSION=3,MAX_PAGES=500;
     public final String template,size;
     public final double width,height;
     public double centerX,centerY,zoom=1;
@@ -15,6 +15,12 @@ public final class NoteDocument {
     private List<Item> items=new ArrayList<>();
     private final ArrayDeque<List<Item>> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
     private long nextId=1;
+    private final ArrayList<Page> pages=new ArrayList<>();
+    private int currentPage;
+    private static final class Page {
+        List<Item> items; double x,y,zoom; boolean saved;
+        Page(List<Item> items,double x,double y,double zoom,boolean saved){this.items=items;this.x=x;this.y=y;this.zoom=zoom;this.saved=saved;}
+    }
 
     public static final class Item {
         public final long id;
@@ -69,11 +75,18 @@ public final class NoteDocument {
         if(!Arrays.asList("blank","ruled","grid").contains(template))throw new IllegalArgumentException("未知的纸张背景");
         this.template=template;this.size=size;double[] mm;
         switch(size){case "A3":mm=new double[]{297,420};break;case "A4":mm=new double[]{210,297};break;case "A5":mm=new double[]{148,210};break;case "B4":mm=new double[]{250,353};break;case "B5":mm=new double[]{176,250};break;case "Letter":mm=new double[]{215.9,279.4};break;case "infinite":mm=new double[]{0,0};break;default:throw new IllegalArgumentException("未知的纸张大小");}
-        width=mm[0]*72/25.4;height=mm[1]*72/25.4;centerX=width/2;centerY=height/2;
+        width=mm[0]*72/25.4;height=mm[1]*72/25.4;centerX=width/2;centerY=height/2;pages.add(new Page(items,centerX,centerY,zoom,false));
     }
     public static NoteDocument create(String template,String size){return new NoteDocument(template,size);}
     public boolean infinite(){return width==0;}
     public List<Item> items(){return Collections.unmodifiableList(items);}
+    public int pageCount(){return pages.size();}
+    public int currentPage(){return currentPage;}
+    public List<Item> pageItems(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();return Collections.unmodifiableList(index==currentPage?items:pages.get(index).items);}
+    private void storePage(){Page p=pages.get(currentPage);p.items=items;p.x=centerX;p.y=centerY;p.zoom=zoom;p.saved=viewportSaved;}
+    public void selectPage(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();if(index==currentPage)return;storePage();currentPage=index;Page p=pages.get(index);items=p.items;centerX=p.x;centerY=p.y;zoom=p.zoom;viewportSaved=p.saved;undo.clear();redo.clear();}
+    public int addPage(){if(pages.size()>=MAX_PAGES)throw new IllegalStateException("页数已达上限");storePage();pages.add(new Page(new ArrayList<>(),width/2,height/2,1,false));selectPage(pages.size()-1);return currentPage;}
+    public void movePage(int from,int to){if(from<0||to<0||from>=pages.size()||to>=pages.size())throw new IndexOutOfBoundsException();if(from==to)return;storePage();Page active=pages.get(currentPage);Page moved=pages.remove(from);pages.add(to,moved);currentPage=pages.indexOf(active);undo.clear();redo.clear();}
     public long newId(){if(nextId==Long.MAX_VALUE)throw new IllegalStateException("笔记项目已达上限");return nextId++;}
     public Item find(long id){for(Item item:items)if(item.id==id)return item;return null;}
     public void add(Item item){List<Item> next=new ArrayList<>(items);next.add(item);commit(next);}
@@ -181,19 +194,19 @@ public final class NoteDocument {
     public boolean canRedo(){return !redo.isEmpty();}
     public boolean undo(){if(undo.isEmpty())return false;redo.addLast(items);items=undo.removeLast();return true;}
     public boolean redo(){if(redo.isEmpty())return false;undo.addLast(items);items=redo.removeLast();return true;}
-    public NoteDocument copy(){NoteDocument d=new NoteDocument(template,size);d.items=new ArrayList<>(items);d.nextId=nextId;d.centerX=centerX;d.centerY=centerY;d.zoom=zoom;d.viewportSaved=viewportSaved;return d;}
+    public NoteDocument copy(){storePage();NoteDocument d=new NoteDocument(template,size);d.pages.clear();for(Page p:pages)d.pages.add(new Page(new ArrayList<>(p.items),p.x,p.y,p.zoom,p.saved));d.currentPage=currentPage;d.items=d.pages.get(currentPage).items;d.nextId=nextId;d.centerX=centerX;d.centerY=centerY;d.zoom=zoom;d.viewportSaved=viewportSaved;return d;}
     private static void validateItems(List<Item> items){
         if(items.size()>MAX_ITEMS)throw new IllegalArgumentException("这份笔记的图形过多，请新建一份笔记");
         int count=0;Set<Long> ids=new HashSet<>();
         for(Item item:items){item.validate();if(!ids.add(item.id))throw new IllegalArgumentException("重复的图形编号");count+=item.points.length/2;if(count>MAX_POINTS)throw new IllegalArgumentException("这份笔记的笔迹过多，请新建一份笔记");}
     }
     public static void write(OutputStream stream,NoteDocument d)throws IOException{
-        validateItems(d.items);if(!finite(d.centerX)||!finite(d.centerY)||!finite(d.zoom)||d.zoom<.025||d.zoom>32)throw new IOException("无效的笔记视图坐标");DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream));out.writeInt(MAGIC);out.writeInt(VERSION);out.writeUTF(d.template);out.writeUTF(d.size);out.writeBoolean(d.viewportSaved);out.writeDouble(d.centerX);out.writeDouble(d.centerY);out.writeDouble(d.zoom);out.writeInt(d.items.size());
-        for(Item item:d.items){out.writeLong(item.id);out.writeInt(item.type);out.writeInt(item.color);out.writeFloat(item.width);out.writeUTF(item.image);out.writeInt(item.points.length);for(double p:item.points)out.writeDouble(p);out.writeUTF(item.text);}out.flush();
+        d.storePage();Set<Long> allIds=new HashSet<>();for(Page page:d.pages)for(Item item:page.items)if(!allIds.add(item.id))throw new IOException("跨页重复的图形编号");DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream));out.writeInt(MAGIC);out.writeInt(VERSION);out.writeUTF(d.template);out.writeUTF(d.size);out.writeInt(d.pages.size());out.writeInt(d.currentPage);
+        for(Page page:d.pages){validateItems(page.items);if(!finite(page.x)||!finite(page.y)||!finite(page.zoom)||page.zoom<.025||page.zoom>32)throw new IOException("无效的笔记视图坐标");out.writeBoolean(page.saved);out.writeDouble(page.x);out.writeDouble(page.y);out.writeDouble(page.zoom);out.writeInt(page.items.size());for(Item item:page.items){out.writeLong(item.id);out.writeInt(item.type);out.writeInt(item.color);out.writeFloat(item.width);out.writeUTF(item.image);out.writeInt(item.points.length);for(double p:item.points)out.writeDouble(p);out.writeUTF(item.text);}}out.flush();
     }
     public static NoteDocument read(InputStream stream)throws IOException{
-        try{DataInputStream in=new DataInputStream(new BufferedInputStream(stream));if(in.readInt()!=MAGIC)throw new IOException("不支持的笔记版本");int version=in.readInt();if(version!=1&&version!=VERSION)throw new IOException("不支持的笔记版本");NoteDocument d=create(in.readUTF(),in.readUTF());d.viewportSaved=in.readBoolean();d.centerX=in.readDouble();d.centerY=in.readDouble();d.zoom=in.readDouble();if(!finite(d.centerX)||!finite(d.centerY)||!finite(d.zoom)||d.zoom<.025||d.zoom>32)throw new IOException("笔记视图数据损坏");int count=in.readInt();if(count<0||count>MAX_ITEMS)throw new IOException("笔记项目数量无效");int total=0;
-            for(int n=0;n<count;n++){long id=in.readLong();int type=in.readInt(),color=in.readInt();float width=in.readFloat();String image=in.readUTF();int len=in.readInt();if(len<2||len%2!=0||len>MAX_POINTS*2||(total+=len/2)>MAX_POINTS)throw new IOException("笔记坐标数量无效");double[] p=new double[len];for(int j=0;j<len;j++)p[j]=in.readDouble();String text=version==1?"":in.readUTF();d.items.add(new Item(id,type,color,width,p,image,text));if(id==Long.MAX_VALUE)throw new IOException("笔记项目编号无效");d.nextId=Math.max(d.nextId,id+1);}validateItems(d.items);if(in.read()!=-1)throw new IOException("笔记末尾数据损坏");return d;
+        try{DataInputStream in=new DataInputStream(new BufferedInputStream(stream));if(in.readInt()!=MAGIC)throw new IOException("不支持的笔记版本");int version=in.readInt();if(version<1||version>VERSION)throw new IOException("不支持的笔记版本");NoteDocument d=create(in.readUTF(),in.readUTF());int pageCount=version>=3?in.readInt():1,active=version>=3?in.readInt():0;if(pageCount<1||pageCount>MAX_PAGES||active<0||active>=pageCount)throw new IOException("笔记页数无效");d.pages.clear();Set<Long> allIds=new HashSet<>();
+            for(int page=0;page<pageCount;page++){boolean saved=in.readBoolean();double x=in.readDouble(),y=in.readDouble(),scale=in.readDouble();if(!finite(x)||!finite(y)||!finite(scale)||scale<.025||scale>32)throw new IOException("笔记视图数据损坏");int count=in.readInt();if(count<0||count>MAX_ITEMS)throw new IOException("笔记项目数量无效");int total=0;ArrayList<Item> pageItems=new ArrayList<>();for(int n=0;n<count;n++){long id=in.readLong();int type=in.readInt(),color=in.readInt();float width=in.readFloat();String image=in.readUTF();int len=in.readInt();if(len<2||len%2!=0||len>MAX_POINTS*2||(total+=len/2)>MAX_POINTS)throw new IOException("笔记坐标数量无效");double[] p=new double[len];for(int j=0;j<len;j++)p[j]=in.readDouble();String text=version==1?"":in.readUTF();if(!allIds.add(id))throw new IOException("重复的图形编号");pageItems.add(new Item(id,type,color,width,p,image,text));if(id==Long.MAX_VALUE)throw new IOException("笔记项目编号无效");d.nextId=Math.max(d.nextId,id+1);}validateItems(pageItems);d.pages.add(new Page(pageItems,x,y,scale,saved));}d.currentPage=active;Page p=d.pages.get(active);d.items=p.items;d.centerX=p.x;d.centerY=p.y;d.zoom=p.zoom;d.viewportSaved=p.saved;if(in.read()!=-1)throw new IOException("笔记末尾数据损坏");return d;
         }catch(IllegalArgumentException e){throw new IOException("笔记数据损坏",e);}
     }
     public static double segmentDistance(double x,double y,double ax,double ay,double bx,double by){double dx=bx-ax,dy=by-ay;double denominator=dx*dx+dy*dy;double t=denominator==0?0:Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/denominator));return Math.hypot(x-ax-t*dx,y-ay-t*dy);}

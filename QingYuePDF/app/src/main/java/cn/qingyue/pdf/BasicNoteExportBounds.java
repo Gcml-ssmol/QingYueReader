@@ -1,6 +1,7 @@
 package cn.qingyue.pdf;
 
 import java.io.IOException;
+import java.util.List;
 
 /** A bounded, single-page export area in note-point coordinates. */
 final class BasicNoteExportBounds {
@@ -16,13 +17,16 @@ final class BasicNoteExportBounds {
     }
 
     static BasicNoteExportBounds forDocument(NoteDocument document) throws IOException {
+        return forItems(document,document.items());
+    }
+    static BasicNoteExportBounds forItems(NoteDocument document,List<NoteDocument.Item> items) throws IOException {
         double left = 0, top = 0, right = document.width, bottom = document.height;
         if (document.infinite()) {
-            if (document.items().isEmpty()) { right = 595.3; bottom = 841.9; }
+            if (items.isEmpty()) { right = 595.3; bottom = 841.9; }
             else {
                 left = top = Double.POSITIVE_INFINITY;
                 right = bottom = Double.NEGATIVE_INFINITY;
-                for (NoteDocument.Item item : document.items()) {
+                for (NoteDocument.Item item : items) {
                     double pad = item.type == NoteDocument.IMAGE || item.type == NoteDocument.TEXT ? 0 : item.width / 2.0;
                     left = Math.min(left, item.left() - pad); top = Math.min(top, item.top() - pad);
                     right = Math.max(right, item.right() + pad); bottom = Math.max(bottom, item.bottom() + pad);
