@@ -44,15 +44,17 @@ import java.util.zip.ZipFile;
 /** Simple offline PDF to EPUB setup, progress, warning and chapter preview screen. */
 public final class PdfEpubActivity extends ThemedActivity {
     public static final String EXTRA_DOC_ID="docId";
+    public static final String EXTRA_SESSION_ID="sessionId";
+    public static final String EXTRA_SAVE_NOW="saveNow";
     private static final int CREATE_EPUB=902;
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final ExecutorService IO=Executors.newSingleThreadExecutor();
     private LibraryItem item;
     private EditText title,author,from,to;
-    private CheckBox allPages,coverFirstPage;
+    private CheckBox allPages,coverFirstPage,deskew;
     private TextView status,warnings,warningDetails,previewText;
     private ProgressBar progress;
-    private Button sample,convert,cancel,save,share,ocr,smaller,larger,warningsToggle;
+    private Button sample,convert,cancel,save,share,ocr,smaller,larger,warningsToggle,continueTask,editChapters;
     private Spinner chapters;
     private EpubConversionCoordinator.Session session;
     private final EpubConversionCoordinator.Listener listener=this::changed;
@@ -64,13 +66,20 @@ public final class PdfEpubActivity extends ThemedActivity {
     private float previewSp=16;
     private int chapterGeneration;
     private int suggestedOcrPage;
+    private String chapterDraft;
+    private boolean manualChapters;
 
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        EpubConversionCoordinator.initialize(this);
+        String requestedSession=getIntent().getStringExtra(EXTRA_SESSION_ID);
+        session=EpubConversionCoordinator.find(requestedSession);
         String id=getIntent().getStringExtra(EXTRA_DOC_ID);
+        if(session!=null)id=session.documentId();
         for(LibraryItem candidate:LibraryStore.load(this).items)
             if(candidate.id.equals(id)&&!candidate.isNote()&&!candidate.isTrashed()){item=candidate;break;}
-        if(item==null||!new File(getFilesDir(),item.id+".pdf").isFile()){
+        if(item==null&&session!=null){item=new LibraryItem();item.id=session.documentId();item.name=session.title();item.pages=session.to();}
+        if(item==null){
             Toast.makeText(this,"找不到原 PDF",Toast.LENGTH_LONG).show();finish();return;
         }
         build();
@@ -80,20 +89,26 @@ public final class PdfEpubActivity extends ThemedActivity {
             from.setText(state.getString("from","1"));to.setText(state.getString("to",Integer.toString(item.pages)));
             allPages.setChecked(state.getBoolean("all",true));
             coverFirstPage.setChecked(state.getBoolean("cover",false));
+            deskew.setChecked(state.getBoolean("deskew",false));
+            chapterDraft=state.getString("chapterDraft");manualChapters=state.getBoolean("manualChapters");
             previewSp=state.getFloat("previewSp",16);previewText.setTextSize(previewSp);
             suggestedOcrPage=state.getInt("suggestedOcrPage",item.page);
             pendingSaveSessionId=state.getString("pendingSaveSessionId");
             savedSessionId=state.getString("savedSessionId");
             savedUri=state.getParcelable("savedUri");
             saveJobId=state.getString("saveJobId");
-            session=EpubConversionCoordinator.find(state.getString("sessionId"));
-        }else{title.setText(suggestTitle(item.name));from.setText("1");to.setText(Integer.toString(item.pages));allPages.setChecked(true);}
+            if(session==null)session=EpubConversionCoordinator.find(state.getString("sessionId"));
+        }else{title.setText(session==null?suggestTitle(item.name):session.title());author.setText(session==null?"":session.author());
+            from.setText(session==null?"1":String.valueOf(session.from()+1));to.setText(Integer.toString(session==null?item.pages:session.to()));
+            allPages.setChecked(session==null||session.from()==0&&session.to()==item.pages);
+            deskew.setChecked(session!=null&&session.deskew());
+            if(session!=null&&session.overrides()!=null){manualChapters=true;chapterDraft=formatHeadings(session.overrides());}}
         updateRange();
         if(session!=null)session.attach(listener);
-        else if(state!=null&&state.getString("sessionId")!=null)
-            status.setText("应用进程已结束，原转换任务不可恢复。请重新开始；已写入的私有 OCR 缓存可用于重试。");
+        else if(state!=null&&state.getString("sessionId")!=null)status.setText("原任务记录不可用，请从导出中心查看。");
         saveJob=SaveJob.find(saveJobId);if(saveJob!=null)saveJob.attach(saveListener);
         render(session==null?null:session.snapshot());
+        if(getIntent().getBooleanExtra(EXTRA_SAVE_NOW,false))MAIN.post(this::chooseSave);
     }
     private void build(){
         ScrollView screen=new ScrollView(this);screen.setFillViewport(true);screen.setBackgroundColor(AppColors.BACKGROUND);
@@ -116,6 +131,9 @@ public final class PdfEpubActivity extends ThemedActivity {
         coverFirstPage=new CheckBox(this);coverFirstPage.setText("将所选范围的第一页作为图片封面");
         coverFirstPage.setTextColor(AppColors.INK);coverFirstPage.setButtonTintList(android.content.res.ColorStateList.valueOf(AppColors.ACCENT_DARK));
         add(setup,coverFirstPage,8);
+        deskew=new CheckBox(this);deskew.setText("扫描页自动去斜（可能增加处理时间）");deskew.setTextColor(AppColors.INK);
+        deskew.setButtonTintList(android.content.res.ColorStateList.valueOf(AppColors.ACCENT_DARK));add(setup,deskew,6);
+        add(setup,button("章节设置 · 自动识别 / 手动指定",this::editChapterDraft),8);
         LinearLayout actions=row();sample=button("先试转 3 页",()->start(true));convert=button("转换所选全部",()->start(false));
         actions.addView(sample,new LinearLayout.LayoutParams(0,dp(48),1));actions.addView(convert,new LinearLayout.LayoutParams(0,dp(48),1));add(setup,actions,14);
         add(body,text("扫描页会自动逐页 OCR；整本扫描书可能需要较长时间，错字需人工核对。正文插图暂不嵌入。",12,AppColors.MUTED),12);
@@ -123,6 +141,8 @@ public final class PdfEpubActivity extends ThemedActivity {
         status=text("填写信息后开始转换",13,AppColors.INK);add(task,status,0);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);add(task,progress,10);
         cancel=button("取消转换",this::askCancel);add(task,cancel,10);
+        continueTask=button("继续中断任务",()->{if(session!=null&&session.resume())startService();});add(task,continueTask,8);
+        add(task,button("打开导出中心",()->startActivity(new Intent(this,ExportCenterActivity.class))),8);
         warnings=text("",12,AppColors.MUTED);add(task,warnings,12);
         warningsToggle=button("查看需校订的页码",()->warningDetails.setVisibility(
                 warningDetails.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
@@ -134,6 +154,7 @@ public final class PdfEpubActivity extends ThemedActivity {
         ocr=button("前往 OCR 校订",this::openOcr);add(task,ocr,9);
         LinearLayout reading=card();add(body,reading,18);
         add(reading,text("章节与正文预览",17,AppColors.INK),0);
+        editChapters=button("修改标题与章节切分并重建",this::editAfterPreview);add(reading,editChapters,8);
         chapters=new Spinner(this);add(reading,chapters,8);
         LinearLayout font=row();smaller=button("A−",()->setPreviewSize(previewSp-2));larger=button("A+",()->setPreviewSize(previewSp+2));
         font.addView(smaller,new LinearLayout.LayoutParams(0,dp(44),1));font.addView(larger,new LinearLayout.LayoutParams(0,dp(44),1));add(reading,font,6);
@@ -145,6 +166,92 @@ public final class PdfEpubActivity extends ThemedActivity {
         render(null);
     }
     private void updateRange(){if(from==null)return;boolean enabled=!allPages.isChecked();from.setEnabled(enabled);to.setEnabled(enabled);}
+    private static final class ChapterRow {
+        final EditText page,title,anchor;ChapterRow(EditText page,EditText title,EditText anchor){
+            this.page=page;this.title=title;this.anchor=anchor;}
+    }
+    private void editChapterDraft(){showChapterEditor(false);}
+    private void editAfterPreview(){if(session!=null&&session.snapshot().state==EpubConversionCoordinator.State.COMPLETED)
+        showChapterEditor(true);}
+    private void showChapterEditor(boolean rebuild){
+        ScrollView scroller=new ScrollView(this);LinearLayout body=new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(8),dp(16),dp(8));scroller.addView(body);
+        add(body,text("每章填写原 PDF 页码和标题。可选填页内定位，指定从页面哪句开始。",13,AppColors.MUTED),0);
+        LinearLayout rowsHost=new LinearLayout(this);rowsHost.setOrientation(LinearLayout.VERTICAL);add(body,rowsHost,9);
+        ArrayList<ChapterRow> rows=new ArrayList<>();
+        Button addRow=button("＋ 添加章节",()->appendChapterRow(rowsHost,rows,"","",""));add(body,addRow,8);
+        add(body,button("清空章节 · 按单章导出",()->{rows.clear();rowsHost.removeAllViews();
+            toast("已清空章节；保存后将按单章导出");}),6);
+        String draft=chapterDraft;
+        if(rebuild&&!manualChapters&&session.snapshot().report!=null){StringBuilder suggested=new StringBuilder();
+            for(PdfEpubExporter.ChapterPreview chapter:session.snapshot().report.chapterPreviews)
+                suggested.append(chapter.sourcePage+1).append('|').append(chapter.title).append('\n');
+            draft=suggested.toString();}
+        if(draft!=null)for(String line:draft.split("\\r?\\n")){if(line.trim().isEmpty())continue;
+            String[] fields=line.split("\\|",-1);if(fields.length>=2)
+                appendChapterRow(rowsHost,rows,fields[0],fields[1],fields.length>=3?fields[2]:"");}
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(rebuild?"调整章节并重建":"章节设置")
+                .setView(scroller).setNeutralButton("恢复自动目录",(d,w)->{
+                    manualChapters=false;chapterDraft=null;if(rebuild)start(false);else toast("已恢复自动识别目录");})
+                .setNegativeButton("取消",null).setPositiveButton(rebuild?"重建 EPUB":"保存章节",null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            try{StringBuilder draftValue=new StringBuilder();for(ChapterRow row:rows){
+                    String page=row.page.getText().toString().trim(),label=row.title.getText().toString().trim(),
+                            anchor=row.anchor.getText().toString().trim();
+                    if(label.contains("|")||anchor.contains("|"))throw new IllegalArgumentException("标题和定位文字不能包含竖线");
+                    draftValue.append(page).append('|').append(label).append('|').append(anchor).append('\n');}
+                int first=allPages.isChecked()?0:Integer.parseInt(from.getText().toString().trim())-1;
+                int last=allPages.isChecked()?item.pages:Integer.parseInt(to.getText().toString().trim());
+                parseHeadings(draftValue.toString(),first,last);
+                manualChapters=true;chapterDraft=draftValue.toString();dialog.dismiss();
+                if(rebuild)start(false);else toast(rows.isEmpty()?"已设置单章导出":"已保存章节设置");
+            }catch(Exception bad){toast("请检查章节页码与标题："+bad.getMessage());}
+        }));dialog.show();
+    }
+    private void appendChapterRow(LinearLayout host,List<ChapterRow> rows,String pageValue,String titleValue,String anchorValue){
+        LinearLayout card=card();add(host,card,7);LinearLayout header=row();add(card,header,0);
+        EditText page=pageField("原 PDF 页码");page.setText(pageValue);
+        EditText label=field("章节标题");label.setText(titleValue);
+        header.addView(page,new LinearLayout.LayoutParams(0,dp(48),.9f));
+        header.addView(label,new LinearLayout.LayoutParams(0,dp(48),1.8f));
+        EditText anchor=field("此章从页面哪句开始（可选）");anchor.setText(anchorValue);
+        anchor.setVisibility(anchorValue.isEmpty()?View.GONE:View.VISIBLE);
+        add(card,button("页内定位（高级，可选）",()->anchor.setVisibility(anchor.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE)),6);
+        add(card,anchor,3);ChapterRow entry=new ChapterRow(page,label,anchor);rows.add(entry);
+        add(card,button("移除此章",()->{rows.remove(entry);host.removeView(card);}),4);
+    }
+    private List<EpubBook.Heading> parseHeadings(int first,int last){return manualChapters?parseHeadings(chapterDraft,first,last):null;}
+    private static List<EpubBook.Heading> parseHeadings(String draft,int first,int last){
+        ArrayList<EpubBook.Heading> result=new ArrayList<>();if(draft==null||draft.trim().isEmpty())return result;
+        int previous=-1;java.util.HashSet<String> cuts=new java.util.HashSet<>();
+        for(String line:draft.split("\\r?\\n")){if(line.trim().isEmpty())continue;
+            String[] parts=line.split("\\|",-1);if(parts.length<2||parts.length>3)throw new IllegalArgumentException("每行需写 页码|标题|可选定位文字");
+            String number=parts[0].trim().replace("第","").replace("页","").trim();int page;
+            try{page=Integer.parseInt(number)-1;}catch(NumberFormatException bad){throw new IllegalArgumentException("页码必须是数字");}
+            String label=parts[1].trim(),anchor=parts.length==3?parts[2].trim():"";
+            if(page<first||page>=last||page<previous)throw new IllegalArgumentException("章节页码须在所选范围内且递增");
+            if(label.isEmpty()||label.length()>120||anchor.length()>120)throw new IllegalArgumentException("标题或定位文字长度无效");
+            if(page==previous&&anchor.isEmpty())throw new IllegalArgumentException("同页的下一章须填写页内定位句");
+            if(!cuts.add(page+"\n"+anchor))throw new IllegalArgumentException("同一页的章节定位不能重复");
+            result.add(new EpubBook.Heading(label,page,anchor));previous=page;
+            if(result.size()>2000)throw new IllegalArgumentException("章节过多");
+        }return result;
+    }
+    private static String formatHeadings(List<EpubBook.Heading> headings){StringBuilder b=new StringBuilder();
+        for(EpubBook.Heading h:headings){b.append(h.sourcePage+1).append('|').append(h.title);
+            if(h.anchorText!=null&&!h.anchorText.isEmpty())b.append('|').append(h.anchorText);b.append('\n');}return b.toString();}
+    private void startService(){try{Intent intent=new Intent(this,EpubExportService.class);
+        if(Build.VERSION.SDK_INT>=26)startForegroundService(intent);else startService(intent);
+        }catch(RuntimeException error){if(session!=null)session.interrupt();
+            toast("后台服务不可用；任务已中断，可在导出中心继续");return;}
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                !=android.content.pm.PackageManager.PERMISSION_GRANTED
+                &&!getPreferences(MODE_PRIVATE).getBoolean("epubNotificationAsked",false)){
+            getPreferences(MODE_PRIVATE).edit().putBoolean("epubNotificationAsked",true).apply();
+            try{requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},906);}
+            catch(RuntimeException ignored){/* Export remains visible in the center. */}
+        }
+    }
     private void start(boolean sampleOnly){
         if(session!=null&&session.snapshot().state==EpubConversionCoordinator.State.RUNNING){toast("当前转换仍在进行");return;}
         String bookTitle=title.getText().toString().trim();if(bookTitle.isEmpty()){title.setError("请填写标题");return;}
@@ -153,19 +260,22 @@ public final class PdfEpubActivity extends ThemedActivity {
             if(first<1||last<first||last>item.pages)throw new NumberFormatException();
         }catch(NumberFormatException invalid){to.setError("请输入 1 到 "+item.pages+" 内的页码");return;}
         if(sampleOnly)last=Math.min(last,first+2);
+        List<EpubBook.Heading> headings;
+        try{headings=parseHeadings(first-1,last);}catch(IllegalArgumentException bad){toast(bad.getMessage());return;}
         try{
             EpubConversionCoordinator.Session next=EpubConversionCoordinator.start(getApplicationContext(),item.id,bookTitle,
                 author.getText().toString(),first-1,last,
                 sampleOnly?EpubConversionCoordinator.Kind.SAMPLE:EpubConversionCoordinator.Kind.FULL,
-                coverFirstPage.isChecked());
-            if(session!=null){session.detach(listener);releaseIfUnused(session.id());}
+                coverFirstPage.isChecked(),deskew.isChecked(),headings);
+            if(session!=null)session.detach(listener);
             if(saveJob!=null){saveJob.detach(saveListener);saveJob.releaseWhenDone();saveJob=null;saveJobId=null;}
             session=next;
             savedUri=null;savedSessionId=null;chapters.setAdapter(null);previewText.setText("正在转换…");
             warnings.setText("");warningDetails.setText("");warningDetails.setVisibility(View.GONE);
             warningsToggle.setVisibility(View.GONE);suggestedOcrPage=first-1;
             session.attach(listener);render(session.snapshot());
-        }catch(IllegalStateException busy){toast("已有电子书转换任务正在运行，请稍后重试");}
+            startService();
+        }catch(IllegalStateException|IllegalArgumentException busy){toast(busy.getMessage());}
     }
     private void changed(EpubConversionCoordinator.Session origin,EpubConversionCoordinator.Snapshot snapshot){
         if(destroyed||session!=origin)return;render(snapshot);
@@ -177,9 +287,16 @@ public final class PdfEpubActivity extends ThemedActivity {
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         sample.setEnabled(!running);convert.setEnabled(!running);cancel.setVisibility(running?View.VISIBLE:View.GONE);
         progress.setVisibility(running?View.VISIBLE:View.GONE);
+        continueTask.setVisibility(snapshot!=null&&(snapshot.state==EpubConversionCoordinator.State.INTERRUPTED
+                ||snapshot.state==EpubConversionCoordinator.State.FAILED
+                ||snapshot.state==EpubConversionCoordinator.State.CANCELED)?View.VISIBLE:View.GONE);
+        continueTask.setText(snapshot!=null&&snapshot.state==EpubConversionCoordinator.State.CANCELED?"重新开始任务":"继续中断任务");
+        editChapters.setEnabled(done);
         save.setEnabled(done&&snapshot.kind==EpubConversionCoordinator.Kind.FULL);
+        if(done&&savedUri==null&&session!=null&&!session.savedUri().isEmpty()){
+            savedSessionId=session.id();savedUri=Uri.parse(session.savedUri());}
         share.setEnabled(done&&snapshot.id.equals(savedSessionId)&&savedUri!=null);
-        ocr.setEnabled(!running);
+        ocr.setEnabled(!running&&new File(getFilesDir(),item.id+".pdf").isFile());
         if(snapshot==null)return;
         if(running){
             int pct=snapshot.total<=0?0:(int)(100L*snapshot.completed/snapshot.total);
@@ -189,24 +306,29 @@ public final class PdfEpubActivity extends ThemedActivity {
             return;
         }
         if(snapshot.state==EpubConversionCoordinator.State.CANCELED){status.setText("转换已取消；可重新试转或转换整本。");return;}
+        if(snapshot.state==EpubConversionCoordinator.State.INTERRUPTED){status.setText(snapshot.stage);return;}
         if(snapshot.state==EpubConversionCoordinator.State.FAILED){
             status.setText("转换失败："+message(snapshot.error)+"。可重试；已完成的 OCR 页可复用。 ");return;
         }
         PdfEpubExporter.Report report=snapshot.report;
         status.setText((snapshot.kind==EpubConversionCoordinator.Kind.SAMPLE?"试转完成":"整本转换完成")+
-                " · "+report.pages+" 页 · "+report.characters+" 字 · "+report.chapters+" 个目录项");
+                " · "+report.pages+" 页 · "+report.characters+" 字 · "+report.chapters+" 个目录项"+
+                (snapshot.error==null?"":" · 任务记录未写入，请立即保存"));
         StringBuilder details=new StringBuilder();StringBuilder flagged=new StringBuilder();
         details.append("OCR ").append(report.ocrPages).append(" 页；低置信度 ").append(report.lowConfidencePages)
                 .append(" 页；空白 ").append(report.blankPages).append(" 页。请核对扫描文字。");
-        int images=0;boolean suggested=false;
+        int images=0,unpreserved=0;boolean suggested=false;
         for(PdfEpubExporter.PageWarning warning:report.warnings){
-            if(warning.kind==PdfEpubExporter.PageWarning.Kind.IMAGE_NOT_PRESERVED){images++;continue;}
+            String warningKind=warning.kind.name();
+            if("PAGE_IMAGE_PRESERVED".equals(warningKind)){images++;continue;}
+            if(warning.kind==PdfEpubExporter.PageWarning.Kind.IMAGE_NOT_PRESERVED){unpreserved++;continue;}
             if(warning.kind==PdfEpubExporter.PageWarning.Kind.OCR_USED)continue;
             if(!suggested){suggestedOcrPage=warning.pageIndex;suggested=true;}
             flagged.append("第 ").append(warning.pageIndex+1).append(" 页：")
                     .append(warning.detail==null?warning.kind.name():warning.detail).append('\n');
         }
-        if(images>0)details.append("\n正文中的 PDF 图片未嵌入 EPUB。");
+        if(images>0)details.append("\n").append(images).append(" 页图片保留为固定页面，不能像正文文字一样重排。");
+        if(unpreserved>0)details.append("\n").append(unpreserved).append(" 页 PDF 插图未嵌入 EPUB。");
         if(flagged.length()>0)details.append("\n需核对的页码可展开查看，再前往 OCR 校订。");
         warnings.setText(details.toString());
         warningDetails.setText(flagged.length()==0?"暂无低置信度、空白或 OCR 失败页。":flagged.toString());
@@ -287,8 +409,12 @@ public final class PdfEpubActivity extends ThemedActivity {
         if(!EpubConversionCoordinator.canSave(bound,source)){
             toast("原转换结果已失效，请重新转换后保存");return;
         }
+        try{getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+        catch(SecurityException|IllegalArgumentException ignored){/* Provider may grant only a transient URI. */}
         if(saveJob!=null){saveJob.detach(saveListener);saveJob.forgetRecord();}
-        saveJob=SaveJob.start(getApplicationContext(),source.id,source.epub,data.getData());saveJobId=saveJob.id;
+        try{saveJob=SaveJob.start(getApplicationContext(),source.id,source.epub,data.getData());}
+        catch(IllegalStateException stale){toast("转换任务已失效，请从导出中心查看");return;}
+        saveJobId=saveJob.id;
         saveJob.attach(saveListener);status.setText("正在保存电子书…");save.setEnabled(false);
     }
     private void saveChanged(SaveJob job){
@@ -298,13 +424,16 @@ public final class PdfEpubActivity extends ThemedActivity {
         save.setEnabled(true);
         if(job.error!=null){status.setText("保存失败："+message(job.error)+"。私有转换结果仍在，可重新选择位置保存。");return;}
         savedSessionId=job.sessionId;savedUri=job.destination;
-        status.setText("EPUB 已保存，可分享或重新保存一份。");
+        if(session!=null)session.markSaved(savedUri.toString());
+        status.setText(job.metadataSaved?"EPUB 已保存，可分享或重新保存一份。":"EPUB 已保存；任务记录写入失败，请保管已保存文件。");
         share.setEnabled(session!=null&&session.id().equals(savedSessionId));
     }
     private void shareSaved(){
         if(session==null||savedUri==null||!session.id().equals(savedSessionId))return;
-        try{startActivity(Intent.createChooser(ReaderActions.share(savedUri,"application/epub+zip"),"分享 EPUB 电子书"));}
-        catch(ActivityNotFoundException error){toast("没有可用的分享应用");}
+        try(android.os.ParcelFileDescriptor probe=getContentResolver().openFileDescriptor(savedUri,"r")){
+            if(probe==null)throw new IOException("文件不可访问");
+            startActivity(Intent.createChooser(ReaderActions.share(savedUri,"application/epub+zip"),"分享 EPUB 电子书"));
+        }catch(Exception error){toast("已保存文件不可访问，请重新保存一份");}
     }
     private void openOcr(){Intent intent=new Intent(this,OcrActivity.class);
         intent.putExtra(OcrActivity.EXTRA_DOC_ID,item.id);intent.putExtra(OcrActivity.EXTRA_PAGE,
@@ -314,17 +443,14 @@ public final class PdfEpubActivity extends ThemedActivity {
             .setMessage("将停止当前任务并清理临时 EPUB；已识别页的私有 OCR 缓存可供重试。")
             .setNegativeButton("继续转换",null).setPositiveButton("取消任务",(dialog,which)->session.cancel()).show();}
     @Override public void onBackPressed(){
-        if(session!=null&&session.snapshot().state==EpubConversionCoordinator.State.RUNNING){
-            new AlertDialog.Builder(this).setTitle("退出并取消转换？")
-                    .setMessage("转换只在本次应用进程中运行。退出将停止任务并清理临时 EPUB。")
-                    .setNegativeButton("继续转换",null).setPositiveButton("取消并退出",(d,w)->{session.cancel();finish();}).show();
-        }else super.onBackPressed();
+        super.onBackPressed();
     }
     @Override protected void onSaveInstanceState(Bundle out){
         if(item==null){super.onSaveInstanceState(out);return;}
         out.putString("title",title.getText().toString());out.putString("author",author.getText().toString());
         out.putString("from",from.getText().toString());out.putString("to",to.getText().toString());
         out.putBoolean("all",allPages.isChecked());out.putBoolean("cover",coverFirstPage.isChecked());out.putFloat("previewSp",previewSp);
+        out.putBoolean("deskew",deskew.isChecked());out.putString("chapterDraft",chapterDraft);out.putBoolean("manualChapters",manualChapters);
         out.putInt("suggestedOcrPage",suggestedOcrPage);
         if(session!=null)out.putString("sessionId",session.id());
         out.putString("pendingSaveSessionId",pendingSaveSessionId);out.putString("savedSessionId",savedSessionId);
@@ -332,7 +458,6 @@ public final class PdfEpubActivity extends ThemedActivity {
     }
     @Override protected void onDestroy(){destroyed=true;chapterGeneration++;
         if(session!=null)session.detach(listener);if(saveJob!=null){saveJob.detach(saveListener);if(isFinishing())saveJob.releaseWhenDone();}
-        if(isFinishing()&&session!=null)releaseIfUnused(session.id());
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);super.onDestroy();}
     private void releaseIfUnused(String id){
         if(id==null||id.equals(pendingSaveSessionId))return;
@@ -362,16 +487,19 @@ public final class PdfEpubActivity extends ThemedActivity {
         private static final ConcurrentHashMap<String,SaveJob> JOBS=new ConcurrentHashMap<>();
         final String id=java.util.UUID.randomUUID().toString(),sessionId;
         final Uri destination;final File source;final android.content.Context app;
+        final EpubConversionCoordinator.Session leasedSession;
         final ArrayList<WeakReference<Listener>> listeners=new ArrayList<>();
-        volatile boolean finished;volatile Throwable error;
+        volatile boolean finished;volatile Throwable error;volatile boolean metadataSaved=true;
         private volatile boolean releaseAfterFinish;
         private volatile boolean forgetRecordAfterFinish;
-        private SaveJob(android.content.Context app,String sessionId,File source,Uri destination){
-            this.app=app;this.sessionId=sessionId;this.source=source;this.destination=destination;
+        private SaveJob(android.content.Context app,String sessionId,File source,Uri destination,EpubConversionCoordinator.Session leasedSession){
+            this.app=app;this.sessionId=sessionId;this.source=source;this.destination=destination;this.leasedSession=leasedSession;
         }
         static SaveJob find(String id){return id==null?null:JOBS.get(id);}
         static SaveJob start(android.content.Context context,String sessionId,File source,Uri destination){
-            SaveJob job=new SaveJob(context.getApplicationContext(),sessionId,source,destination);
+            EpubConversionCoordinator.Session session=EpubConversionCoordinator.find(sessionId);
+            if(session==null||!session.acquireSaveLease())throw new IllegalStateException("任务不可保存");
+            SaveJob job=new SaveJob(context.getApplicationContext(),sessionId,source,destination,session);
             JOBS.put(job.id,job);IO.execute(job::run);return job;
         }
         synchronized void attach(Listener listener){detach(listener);listeners.add(new WeakReference<>(listener));notifyOne(listener);}
@@ -385,11 +513,18 @@ public final class PdfEpubActivity extends ThemedActivity {
         private void publish(){synchronized(this){for(int i=listeners.size()-1;i>=0;i--)if(listeners.get(i).get()==null)listeners.remove(i);
             for(WeakReference<Listener> ref:listeners){Listener listener=ref.get();if(listener!=null)notifyOne(listener);}}}
         private void run(){
-            try(FileInputStream in=new FileInputStream(source);OutputStream out=app.getContentResolver().openOutputStream(destination,"w")){
+            try{
+                EpubConversionCoordinator.Session session=EpubConversionCoordinator.find(sessionId);
+                if(session==null||!session.verifyOutput())throw new IOException("私有 EPUB 已变化，请继续任务重建");
+                try(FileInputStream in=new FileInputStream(source);OutputStream out=app.getContentResolver().openOutputStream(destination,"w")){
                 if(out==null)throw new IOException("无法写入所选位置");byte[] bytes=new byte[65536];int n;
                 while((n=in.read(bytes))!=-1)out.write(bytes,0,n);out.flush();
+                }
             }catch(Throwable failure){error=failure;try{app.getContentResolver().delete(destination,null,null);}catch(Exception ignored){}}
-            finally{finished=true;publish();if(releaseAfterFinish)release();
+            finally{try{if(error==null)metadataSaved=leasedSession.markSaved(destination.toString());}
+                catch(RuntimeException failure){error=failure;}
+                finally{leasedSession.releaseSaveLease();}
+                finished=true;publish();if(releaseAfterFinish)release();
                 else if(forgetRecordAfterFinish)JOBS.remove(id,this);}
         }
     }
