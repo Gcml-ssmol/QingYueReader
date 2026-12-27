@@ -6,8 +6,8 @@ android {
         applicationId 'cn.qingyue.pdf'
         minSdk 23
         targetSdk 35
-        versionCode 20
-        versionName '1.13.2'
+        versionCode 21
+        versionName '1.13.3'
     }
     compileOptions {
         coreLibraryDesugaringEnabled true

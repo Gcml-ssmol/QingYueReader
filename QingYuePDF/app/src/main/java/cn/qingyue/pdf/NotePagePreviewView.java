@@ -13,6 +13,9 @@ import android.util.LruCache;
 import android.view.View;
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +28,7 @@ final class NotePagePreviewView extends View {
     private static final ExecutorService IMAGES=Executors.newSingleThreadExecutor();
     private static final LruCache<String,Bitmap> CACHE=new LruCache<String,Bitmap>(6*1024*1024){@Override protected int sizeOf(String key,Bitmap value){return value.getAllocationByteCount();}};
     private static final Set<String> LOADING=Collections.synchronizedSet(new HashSet<>()),FAILED=Collections.synchronizedSet(new HashSet<>());
+    private static final HashMap<String,ArrayList<WeakReference<NotePagePreviewView>>> WAITING=new HashMap<>();
     private final NoteDocument document;
     private final String noteId;
     private final int page;
@@ -50,7 +54,7 @@ final class NotePagePreviewView extends View {
         canvas.drawLine((float)p[0],(float)p[1],(float)p[2],(float)p[3],paint);if(item.type==NoteDocument.ARROW){double[] head=NoteDocument.arrowHeads(p,item.width);canvas.drawLine((float)p[2],(float)p[3],(float)head[0],(float)head[1],paint);canvas.drawLine((float)p[2],(float)p[3],(float)head[2],(float)head[3],paint);}
     }
 
-    private void drawImage(Canvas canvas,NoteDocument.Item item){String key=noteId+"/"+item.image;Bitmap bitmap; synchronized(CACHE){bitmap=CACHE.get(key);}RectF bounds=new RectF((float)item.left(),(float)item.top(),(float)item.right(),(float)item.bottom());paint.setStyle(Paint.Style.FILL);paint.setColor(AppColors.SOFT);canvas.drawRect(bounds,paint);if(bitmap!=null){paint.setColor(Color.WHITE);canvas.drawBitmap(bitmap,null,bounds,paint);}else if(isShown()&&!FAILED.contains(key)&&LOADING.add(key))loadImage(key,item.image);}
+    private void drawImage(Canvas canvas,NoteDocument.Item item){String key=noteId+"/"+item.image;Bitmap bitmap; synchronized(CACHE){bitmap=CACHE.get(key);}RectF bounds=new RectF((float)item.left(),(float)item.top(),(float)item.right(),(float)item.bottom());paint.setStyle(Paint.Style.FILL);paint.setColor(AppColors.SOFT);canvas.drawRect(bounds,paint);if(bitmap!=null){paint.setColor(Color.WHITE);canvas.drawBitmap(bitmap,null,bounds,paint);}else if(isShown()&&!FAILED.contains(key)){synchronized(WAITING){ArrayList<WeakReference<NotePagePreviewView>> rows=WAITING.get(key);if(rows==null){rows=new ArrayList<>();WAITING.put(key,rows);}boolean found=false;for(WeakReference<NotePagePreviewView> row:rows)if(row.get()==this){found=true;break;}if(!found)rows.add(new WeakReference<>(this));}if(LOADING.add(key))loadImage(key,item.image);}}
 
-    private void loadImage(String key,String filename){Context app=getContext().getApplicationContext();IMAGES.execute(()->{Bitmap bitmap=null;try{File file=new File(NoteStore.imagesDirectory(app,noteId),filename);BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;BitmapFactory.decodeFile(file.getAbsolutePath(),options);if(options.outWidth>0&&options.outHeight>0){options.inSampleSize=1;while(options.outWidth/options.inSampleSize>256||options.outHeight/options.inSampleSize>256)options.inSampleSize*=2;options.inJustDecodeBounds=false;options.inPreferredConfig=Bitmap.Config.ARGB_8888;bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);}}catch(IOException|RuntimeException|OutOfMemoryError ignored){}if(bitmap==null)FAILED.add(key);else synchronized(CACHE){CACHE.put(key,bitmap);}LOADING.remove(key);postInvalidate();});}
+    private void loadImage(String key,String filename){Context app=getContext().getApplicationContext();IMAGES.execute(()->{Bitmap bitmap=null;try{File file=new File(NoteStore.imagesDirectory(app,noteId),filename);BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;BitmapFactory.decodeFile(file.getAbsolutePath(),options);if(options.outWidth>0&&options.outHeight>0){options.inSampleSize=1;while(options.outWidth/options.inSampleSize>256||options.outHeight/options.inSampleSize>256)options.inSampleSize*=2;options.inJustDecodeBounds=false;options.inPreferredConfig=Bitmap.Config.ARGB_8888;bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);}}catch(IOException|RuntimeException|OutOfMemoryError ignored){}if(bitmap==null)FAILED.add(key);else synchronized(CACHE){CACHE.put(key,bitmap);}LOADING.remove(key);ArrayList<WeakReference<NotePagePreviewView>> rows;synchronized(WAITING){rows=WAITING.remove(key);}if(rows!=null)for(WeakReference<NotePagePreviewView> reference:rows){NotePagePreviewView row=reference.get();if(row!=null)row.postInvalidate();}});}
 }

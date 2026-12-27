@@ -64,7 +64,14 @@ public final class ReaderDocument {
     public boolean bookmarked(int page){for(Bookmark item:bookmarks)if(item.page==page)return true;return false;}
     public Bookmark addBookmark(int page,String label){
         if(bookmarks.size()>=MAX_BOOKMARKS)throw new IllegalStateException("Too many bookmarks");
-        Bookmark item=new Bookmark(UUID.randomUUID().toString(),page,label,System.currentTimeMillis());bookmarks.add(item);return item;
+        Bookmark item=new Bookmark(UUID.randomUUID().toString(),page,bookmarkName(label),System.currentTimeMillis());bookmarks.add(item);return item;
+    }
+    /** Keep stable identity, target page and creation time when the visible name changes. */
+    public boolean renameBookmark(String id,String label){String name=bookmarkName(label);for(int i=0;i<bookmarks.size();i++){Bookmark old=bookmarks.get(i);if(old.id.equals(id)){bookmarks.set(i,new Bookmark(old.id,old.page,name,old.createdAt));return true;}}return false;}
+    static String bookmarkName(String value){
+        StringBuilder result=new StringBuilder();boolean space=false;
+        if(value!=null)for(int offset=0;offset<value.length();){int cp=value.codePointAt(offset);offset+=Character.charCount(cp);if(Character.isISOControl(cp)||Character.isWhitespace(cp)||Character.getType(cp)==Character.FORMAT){space=result.length()>0;continue;}if(space&&result.length()<240)result.append(' ');space=false;if(result.length()+Character.charCount(cp)>240)break;result.appendCodePoint(cp);}
+        String name=result.toString().trim();if(name.isEmpty())throw new IllegalArgumentException("请输入书签名称");return name;
     }
     public Markup addMarkup(int page,int color,String quote,List<Box> boxes){
         if(markups.size()>=MAX_MARKUPS)throw new IllegalStateException("Too many markups");

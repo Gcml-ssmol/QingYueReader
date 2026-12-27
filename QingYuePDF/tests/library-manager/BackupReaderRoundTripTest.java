@@ -9,7 +9,18 @@ import java.util.Collections;
 /** Exercises the production backup adapter, reader stores and KEEP_BOTH restore together. */
 public final class BackupReaderRoundTripTest {
     private static final String ID = "11111111-1111-4111-8111-111111111111";
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
+        try {
+            runChecks();
+            System.exit(0);
+        } catch (Throwable failure) {
+            failure.printStackTrace();
+            // NoteStore owns a non-daemon process worker. An assertion/IO failure must not
+            // leave this desktop test process alive after its main thread has terminated.
+            System.exit(1);
+        }
+    }
+    private static void runChecks() throws Exception {
         File root=Files.createTempDirectory("backup-reader-").toFile();
         Context context=new Context(root);
         LibraryItem item=new LibraryItem();item.id=ID;item.name="reader";item.pages=2;
@@ -64,8 +75,8 @@ public final class BackupReaderRoundTripTest {
         noteDeleteQueuedSave();
         noteTextBackup();
         folderTreeBackup();
+        deletedTrashFolderBackup();
         System.out.println("BackupReaderRoundTripTest passed: pending snapshot, KEEP_BOTH, reader/ink/clear, delete rollback");
-        System.exit(0); // NoteStore's process-wide async worker intentionally stays alive in the app.
     }
     private static void folderTreeBackup()throws Exception{
         File root=Files.createTempDirectory("folder-backup-").toFile();Context context=new Context(root);
@@ -97,6 +108,42 @@ public final class BackupReaderRoundTripTest {
         check(!before.equals(changed),"empty folder metadata excluded from snapshot fingerprint");
         BackupManager.restore(only,first,BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
         check(LibraryStore.load(only).folders.size()==2,"folder-only archive did not restore");
+    }
+    private static void deletedTrashFolderBackup()throws Exception{
+        File root=Files.createTempDirectory("deleted-trash-folder-backup-").toFile();Context context=new Context(root);
+        LibraryFolder parent=new LibraryFolder("66666666-6666-4666-8666-666666666666","","父级");
+        LibraryFolder child=new LibraryFolder("77777777-7777-4777-8777-777777777777",parent.id,"已删除子目录");
+        LibraryItem item=new LibraryItem();item.id=ID;item.name="trashed book";item.folder=child.name;item.folderId=child.id;
+        byte[] original=new byte[]{7,8,9};Files.write(new File(root,ID+".pdf").toPath(),original);
+        LibraryStore.save(context,Collections.singletonList(item),Arrays.asList(parent,child));
+        LibraryStore.State trash=LibraryStore.mutate(context,entries->TrashManager.moveToTrash(entries.get(0),1234));
+        LibraryStore.State withoutChild=LibraryStore.deleteEmptyFolder(context,child.id,trash.revision);
+        File nestedArchive=new File(root,"parent-destination.qyb");
+        BackupManager.createSnapshot(context,withoutChild.items,nestedArchive,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        File restoredRoot=Files.createTempDirectory("restored-trash-parent-").toFile();Context restoredContext=new Context(restoredRoot);
+        BackupManager.restore(restoredContext,nestedArchive,BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        LibraryStore.State restored=LibraryStore.load(restoredContext);
+        check(restored.allowSave&&restored.folders.size()==1,"deleted child folder reappeared in backup restore");
+        check(restored.items.size()==1&&restored.items.get(0).isTrashed(),"backup restore discarded or untrashed document");
+        check(restored.folders.get(0).id.equals(restored.items.get(0).folderId),"backup restore lost parent destination mapping");
+        check(restored.items.get(0).trashedAt==1234,"backup changed trash timestamp");
+        String restoredId=restored.items.get(0).id;
+        check(Arrays.equals(original,Files.readAllBytes(new File(restoredRoot,restoredId+".pdf").toPath())),"backup lost trash payload");
+        LibraryStore.State active=LibraryStore.mutate(restoredContext,entries->TrashManager.restore(entries.get(0),2000));
+        check(!active.items.get(0).isTrashed()&&active.folders.get(0).id.equals(active.items.get(0).folderId),"trash restore after backup did not return to parent");
+        // Removing that final parent clears both new and legacy folder fields in the archive.
+        LibraryStore.State withoutParent=LibraryStore.deleteEmptyFolder(context,parent.id,withoutChild.revision);
+        File rootArchive=new File(root,"unfiled-destination.qyb");
+        BackupManager.createSnapshot(context,withoutParent.items,rootArchive,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        File unfiledRoot=Files.createTempDirectory("restored-trash-unfiled-").toFile();Context unfiledContext=new Context(unfiledRoot);
+        BackupManager.restore(unfiledContext,rootArchive,BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        LibraryStore.State unfiled=LibraryStore.load(unfiledContext);
+        check(unfiled.allowSave&&unfiled.folders.isEmpty(),"backup recreated deleted legacy folder");
+        check(unfiled.items.size()==1&&unfiled.items.get(0).isTrashed(),"unfiled trash item missing after backup");
+        check(unfiled.items.get(0).folderId.isEmpty()&&unfiled.items.get(0).folder.isEmpty(),"unfiled backup retained stale folder reference");
+        LibraryStore.State unfiledActive=LibraryStore.mutate(unfiledContext,entries->TrashManager.restore(entries.get(0),3000));
+        check(!unfiledActive.items.get(0).isTrashed(),"unfiled backup document cannot be restored");
+        check(Arrays.equals(original,Files.readAllBytes(new File(unfiledRoot,unfiledActive.items.get(0).id+".pdf").toPath())),"unfiled restored payload changed");
     }
     private static void noteDeleteQueuedSave()throws Exception{
         File root=Files.createTempDirectory("note-delete-").toFile();Context context=new Context(root);

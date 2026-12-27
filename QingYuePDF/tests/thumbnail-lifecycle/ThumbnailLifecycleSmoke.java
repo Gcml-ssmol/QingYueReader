@@ -2,6 +2,9 @@ package cn.qingyue.pdf;
 
 import android.graphics.Bitmap;
 import android.os.Handler;
+import android.graphics.pdf.PdfRenderer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +38,15 @@ public final class ThumbnailLifecycleSmoke {
                 Handler.drainOne();
                 check(calls[0]==1,"opening error callback count");
             }
+
+            try(PdfThumbnailProvider scrolling=new PdfThumbnailProvider(valid)){
+                PdfRenderer.renderStarted=new CountDownLatch(1);PdfRenderer.releaseRender=new CountDownLatch(1);final int[] offscreen={0},visible={0};
+                scrolling.request(8,160,(page,bitmap,error)->offscreen[0]++);
+                check(PdfRenderer.renderStarted.await(5,TimeUnit.SECONDS),"render did not start");
+                scrolling.cancelOutside(9,9);scrolling.request(9,160,(page,bitmap,error)->{check(page==9&&bitmap!=null&&error==null,"wrong visible thumbnail");visible[0]++;});
+                PdfRenderer.releaseRender.countDown();Handler.drainOne();Handler.drainOne();
+                check(offscreen[0]==0&&visible[0]==1,"offscreen cancellation delivered to detached row or canceled visible page");
+            }finally{if(PdfRenderer.releaseRender!=null)PdfRenderer.releaseRender.countDown();PdfRenderer.renderStarted=null;PdfRenderer.releaseRender=null;}
 
             PdfThumbnailProvider closed=new PdfThumbnailProvider(valid);
             final int[] lateCalls={0};

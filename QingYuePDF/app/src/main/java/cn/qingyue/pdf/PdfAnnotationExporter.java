@@ -100,6 +100,16 @@ public final class PdfAnnotationExporter {
 
     private static void appendStroke(PDPageContentStream stream,PDPage page,InkPage.Stroke stroke,Cancellation cancellation,Map<Integer,PDExtendedGraphicsState> alphaStates)throws IOException {
         int alphaByte=stroke.color>>>24&255;graphics(stream,alphaByte,alphaStates);stream.setStrokingColor(((stroke.color>>16)&255)/255f,((stroke.color>>8)&255)/255f,(stroke.color&255)/255f);stream.setLineCapStyle(1);stream.setLineJoinStyle(1);
+        if(stroke.pressures!=null){
+            stream.setNonStrokingColor(((stroke.color>>16)&255)/255f,((stroke.color>>8)&255)/255f,(stroke.color&255)/255f);
+            InkPage.outline(stroke,new InkPage.OutlineSink<IOException>(){
+                public void move(float x,float y)throws IOException{check(cancellation);float[] p=toPdf(page,x,y);stream.moveTo(p[0],p[1]);}
+                public void line(float x,float y)throws IOException{float[] p=toPdf(page,x,y);stream.lineTo(p[0],p[1]);}
+                public void curve(float a,float b,float c,float d,float e,float f)throws IOException{float[] p=toPdf(page,a,b),q=toPdf(page,c,d),r=toPdf(page,e,f);stream.curveTo(p[0],p[1],q[0],q[1],r[0],r[1]);}
+                public void close()throws IOException{stream.closePath();}
+            });
+            stream.fill();return;
+        }
         float scale=displayWidth(page),baseWidth=Math.max(.1f,stroke.width*scale);float[] points=stroke.points;
         if(points.length==2){float[] point=toPdf(page,points[0],points[1]);stream.setLineWidth(baseWidth*(stroke.pressures==null?1:stroke.pressures[0]));stream.moveTo(point[0],point[1]);stream.lineTo(point[0]+.01f,point[1]+.01f);stream.stroke();return;}
         if(stroke.pressures==null){stream.setLineWidth(baseWidth);float[] start=toPdf(page,points[0],points[1]);stream.moveTo(start[0],start[1]);for(int i=2;i<points.length;i+=2){if((i&511)==0)check(cancellation);float[] point=toPdf(page,points[i],points[i+1]);stream.lineTo(point[0],point[1]);}stream.stroke();}
@@ -123,6 +133,6 @@ public final class PdfAnnotationExporter {
         else{x=crop.getLowerLeftX()+dx;y=crop.getLowerLeftY()+height-dy;}return new float[]{x,y};
     }
     private static float displayWidth(PDPage page){PDRectangle crop=page.getCropBox();int rotation=((page.getRotation()%360)+360)%360;return rotation==90||rotation==270?crop.getHeight():crop.getWidth();}
-    private static void drawStroke(Canvas canvas,Paint pen,InkPage.Stroke stroke,Cancellation cancellation)throws IOException {pen.setColor(stroke.color);pen.setStyle(Paint.Style.STROKE);float[] points=stroke.points;if(points.length==2){pen.setStyle(Paint.Style.FILL);float pressure=stroke.pressures==null?1:stroke.pressures[0];canvas.drawCircle(points[0],points[1],stroke.width*Math.max(.15f,Math.min(1.5f,pressure))/2,pen);return;}for(int i=2;i<points.length;i+=2){if((i&511)==0)check(cancellation);float pressure=stroke.pressures==null?1:(stroke.pressures[i/2-1]+stroke.pressures[i/2])/2;pen.setStrokeWidth(stroke.width*Math.max(.15f,Math.min(1.5f,pressure)));canvas.drawLine(points[i-2],points[i-1],points[i],points[i+1],pen);}}
+    private static void drawStroke(Canvas canvas,Paint pen,InkPage.Stroke stroke,Cancellation cancellation)throws IOException {check(cancellation);InkStrokeRenderer.draw(canvas,pen,stroke);check(cancellation);}
     private static void check(Cancellation cancellation)throws ExportCancelled{if(Thread.currentThread().isInterrupted()||cancellation!=null&&cancellation.cancelled())throw new ExportCancelled();}
 }

@@ -26,7 +26,13 @@ public final class PdfThumbnailProvider implements AutoCloseable {
     private void evictQueued(){
         while(pending.size()>=MAX_PENDING){boolean removed=false;Iterator<Map.Entry<Integer,Request>> iterator=pending.entrySet().iterator();while(iterator.hasNext()){Map.Entry<Integer,Request> entry=iterator.next();if(worker.getQueue().remove(entry.getValue())){iterator.remove();removed=true;break;}}if(!removed)break;}
     }
+    /** Cancel detached/offscreen bindings, including running work before it publishes. */
+    public synchronized void cancelOutside(int firstPage,int lastPage){
+        Iterator<Map.Entry<Integer,Request>> iterator=pending.entrySet().iterator();
+        while(iterator.hasNext()){Map.Entry<Integer,Request> entry=iterator.next();if(entry.getKey()<firstPage||entry.getKey()>lastPage){worker.getQueue().remove(entry.getValue());entry.getValue().callbacks.clear();iterator.remove();}}
+    }
     private void render(Request request){Bitmap bitmap=null;String error=null;
+        synchronized(this){if(closed||pending.get(request.page)!=request)return;}
         try(ParcelFileDescriptor descriptor=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer renderer=new PdfRenderer(descriptor);PdfRenderer.Page source=renderer.openPage(request.page)){
             int[] size=PageMath.dimensions(source.getWidth(),source.getHeight(),request.width);double shrink=Math.min(1,Math.sqrt(750000d/(size[0]*(double)size[1])));size[0]=Math.max(1,(int)(size[0]*shrink));size[1]=Math.max(1,(int)(size[1]*shrink));bitmap=Bitmap.createBitmap(size[0],size[1],Bitmap.Config.ARGB_8888);bitmap.eraseColor(Color.WHITE);source.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
         }catch(Exception|OutOfMemoryError problem){if(bitmap!=null){bitmap.recycle();bitmap=null;}error="缩略图不可用";}

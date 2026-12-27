@@ -5,6 +5,8 @@ public final class InkInput {
     private InkInput(){}
     public static boolean isPen(int toolType){return toolType==2||toolType==4;}
     public static boolean canTouchDraw(boolean penOnly){return !penOnly;}
+    /** Same stored alpha for PDF and note markers; existing colors remain untouched. */
+    public static int markerColor(int color){return (color&0x00ffffff)|0x55000000;}
     /** Keeps lift-off's zero pressure from replacing the last drawn pressure. */
     public static final class PressureSamples {
         private float last;

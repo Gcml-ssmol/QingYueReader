@@ -232,6 +232,57 @@ public final class LibraryStore {
         }
     }
 
+    /**
+     * Deletes a folder with no active documents or child folders. Trashed documents keep all
+     * payloads and their trash timestamps; their restore destination moves to the parent (or
+     * unfiled at the root). The destination and folder removal share one atomic index commit.
+     */
+    public static State deleteEmptyFolder(Context context, String folderId,
+                                          String expectedRevision) throws IOException {
+        if (!LibraryItem.isUuid(folderId)) throw new IOException("无效的文件夹编号");
+        if (expectedRevision == null) throw new StaleIndexException();
+        synchronized (WRITE_LOCK) {
+            State current = loadLocked(context);
+            // An isolated unreadable item could still belong to this folder. Do not decide
+            // that it is empty from a partial index, even if that damage was preserved.
+            if (!current.allowSave || !current.damaged.isEmpty()) {
+                throw new IOException("资料库索引含有损坏记录，请先修复后再删除文件夹");
+            }
+            if (!expectedRevision.equals(current.revision)) throw new StaleIndexException();
+            LibraryFolder target = null;
+            for (LibraryFolder folder : current.folders) if (folderId.equals(folder.id)) target = folder;
+            if (target == null) throw new IOException("文件夹已不存在，请刷新资料库");
+            for (LibraryFolder folder : current.folders) {
+                if (folderId.equals(folder.parentId)) throw new IOException("请先移走子文件夹，再删除空文件夹");
+            }
+            for (LibraryItem item : current.items) {
+                if (folderId.equals(item.folderId) && !item.isTrashed()) {
+                    throw new IOException("文件夹仍有资料，请先移动或移入最近删除");
+                }
+            }
+            String parentName = "";
+            ArrayList<LibraryFolder> nextFolders = new ArrayList<>();
+            for (LibraryFolder folder : current.folders) {
+                if (target.parentId.equals(folder.id)) parentName = folder.name;
+                if (!folderId.equals(folder.id)) nextFolders.add(folder.copy());
+            }
+            ArrayList<LibraryItem> nextItems = new ArrayList<>();
+            long now = System.currentTimeMillis();
+            for (LibraryItem item : current.items) {
+                LibraryItem copy = item.copy();
+                if (folderId.equals(copy.folderId)) {
+                    copy.folderId = target.parentId;
+                    // Clear the legacy name too, otherwise the v2 reader recreates a root folder.
+                    copy.folder = parentName;
+                    copy.modified = Math.max(copy.modified, now);
+                }
+                nextItems.add(copy);
+            }
+            save(context, nextItems, nextFolders);
+            return loadLocked(context);
+        }
+    }
+
     /** Updates content modification time without letting a damaged top-level index be overwritten. */
     public static boolean touchModified(Context context, String id, long modifiedAt) throws IOException {
         if (!LibraryItem.isUuid(id)) throw new IOException("无效的文档编号");

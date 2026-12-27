@@ -174,6 +174,30 @@ public final class InkPage {
         }
         splitOutsidePath(stroke,stroke.points,stroke.pressures,ax,ay,bx,by,effective,out);
     }
+
+    /** A single non-zero-winding fill prevents translucent pressure segments darkening at joins. */
+    public interface OutlineSink<E extends Exception> {
+        void move(float x,float y)throws E;
+        void line(float x,float y)throws E;
+        void curve(float x1,float y1,float x2,float y2,float x3,float y3)throws E;
+        void close()throws E;
+    }
+    public static <E extends Exception> void outline(Stroke stroke,OutlineSink<E> sink)throws E {
+        float[] p=stroke.points;int n=p.length/2;
+        for(int i=0;i<n;i++){
+            float x=p[i*2],y=p[i*2+1],r=stroke.width*pressure(stroke,i)/2,k=r*.55228475f;
+            sink.move(x+r,y);sink.curve(x+r,y+k,x+k,y+r,x,y+r);
+            sink.curve(x-k,y+r,x-r,y+k,x-r,y);sink.curve(x-r,y-k,x-k,y-r,x,y-r);
+            sink.curve(x+k,y-r,x+r,y-k,x+r,y);sink.close();
+            if(i==0)continue;
+            float ax=p[i*2-2],ay=p[i*2-1],dx=x-ax,dy=y-ay,len=(float)Math.hypot(dx,dy);
+            if(len<=0)continue;
+            float ar=stroke.width*pressure(stroke,i-1)/2,nx=-dy/len,ny=dx/len;
+            sink.move(ax-nx*ar,ay-ny*ar);sink.line(x-nx*r,y-ny*r);
+            sink.line(x+nx*r,y+ny*r);sink.line(ax+nx*ar,ay+ny*ar);sink.close();
+        }
+    }
+    private static float pressure(Stroke stroke,int point){return stroke.pressures==null?1:Math.max(.15f,Math.min(1.5f,stroke.pressures[point]));}
     private static void splitOutsidePath(Stroke stroke,float[] points,float[] sourcePressures,float ax,float ay,float bx,float by,float effective,List<Stroke> out){
         ArrayList<Float> segment=new ArrayList<>(),pressures=new ArrayList<>();int pointCount=points.length/2;
         for(int i=0;i<pointCount-1;i++){

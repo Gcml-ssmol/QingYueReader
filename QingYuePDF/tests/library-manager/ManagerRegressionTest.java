@@ -24,6 +24,10 @@ public final class ManagerRegressionTest {
     public static void main(String[] arguments) throws Exception {
         staleSnapshotCannotOverwriteMutation();
         emptyFoldersSurviveOldItemWrites();
+        deletingTrashOnlyFolderPreservesRecovery();
+        deletingFolderProtectsActiveChildrenAndStaleState();
+        failedFolderDeletionLeavesIndexAndPayloadIntact();
+        damagedIndexCannotDeleteFolders();
         oldFolderNamesBecomeStableIds();
         readsShareTheAtomicFileWriteLock();
         malformedUtf8IsRejectedAndPreserved();
@@ -34,7 +38,7 @@ public final class ManagerRegressionTest {
         damagedIndexNeverCleansAnAmbiguousTrashTransaction();
         startupRecoversOrCleansDurableTrashTransactions();
         deletingLastPdfLeavesReadableEmptyLibrary();
-        System.out.println("PASS: revision guard, synchronized atomic reads, damaged-index safety, attachment ownership, retryable and durable trash transactions");
+        System.out.println("PASS: revision guard, synchronized atomic reads, damaged-index safety, attachment ownership, retryable and durable trash transactions, trash-only folder deletion and restore");
     }
 
     private static void readsShareTheAtomicFileWriteLock() throws Exception {
@@ -324,6 +328,112 @@ public final class ManagerRegressionTest {
             yes(empty.allowSave, "empty library must remain writable");
             equal(0, empty.items.size(), "last PDF must disappear from the index");
             no(source.exists(), "last PDF payload must be gone");
+        });
+    }
+
+    private static void deletingTrashOnlyFolderPreservesRecovery() throws Exception {
+        withContext("delete-trash-folder", context -> {
+            LibraryFolder parent = new LibraryFolder(B, "", "父目录");
+            LibraryFolder child = new LibraryFolder(C, B, "待删除目录");
+            LibraryItem document = item(A, "回收站资料");
+            document.folderId = C; document.folder = child.name;
+            File payload = new File(context.getFilesDir(), A + ".pdf");
+            byte[] original = "PDF payload kept in trash".getBytes(StandardCharsets.UTF_8);
+            Files.write(payload.toPath(), original);
+            LibraryStore.save(context, items(document), Arrays.asList(parent, child));
+            LibraryStore.State trash = LibraryStore.mutate(context, entries -> TrashManager.moveToTrash(entries.get(0), 1234));
+            LibraryStore.State after = LibraryStore.deleteEmptyFolder(context, C, trash.revision);
+            equal(1, after.folders.size(), "only the empty child folder is removed");
+            equal(1, after.items.size(), "trash item stays in the index");
+            LibraryItem kept = find(after, A);
+            equal(B, kept.folderId, "trashed document falls back to parent folder");
+            equal(parent.name, kept.folder, "legacy folder name follows parent");
+            equal(1234L, kept.trashedAt, "folder deletion does not reset trash timestamp");
+            bytes(original, Files.readAllBytes(payload.toPath()), "folder deletion cannot touch content");
+            equal(C, find(trash, A).folderId, "loaded caller snapshot is not mutated");
+            no(trash.revision.equals(after.revision), "folder deletion advances the revision");
+            LibraryStore.State restored = LibraryStore.mutate(context, entries -> TrashManager.restore(entries.get(0), 2000));
+            no(find(restored, A).isTrashed(), "trash restore makes document active");
+            equal(B, find(restored, A).folderId, "restored document appears in parent folder");
+            LibraryStore.State trashedAgain = LibraryStore.mutate(context, entries -> TrashManager.moveToTrash(entries.get(0), 3000));
+            LibraryStore.State rootDeleted = LibraryStore.deleteEmptyFolder(context, B, trashedAgain.revision);
+            equal(0, rootDeleted.folders.size(), "top-level empty folder can also be deleted");
+            equal("", find(rootDeleted, A).folderId, "root deletion falls back to unfiled");
+            equal("", find(rootDeleted, A).folder, "legacy name must not recreate deleted root folder");
+            LibraryStore.State unfiled = LibraryStore.mutate(context, entries -> TrashManager.restore(entries.get(0), 4000));
+            yes(unfiled.allowSave, "unfiled restored index remains writable");
+            equal(0, unfiled.folders.size(), "reload must not resurrect the deleted folder");
+            no(find(unfiled, A).isTrashed(), "unfiled document can be restored");
+            bytes(original, Files.readAllBytes(payload.toPath()), "restored content survives both folder deletions");
+        });
+    }
+
+    private static void deletingFolderProtectsActiveChildrenAndStaleState() throws Exception {
+        withContext("delete-folder-protection", context -> {
+            LibraryFolder parent = new LibraryFolder(B, "", "父目录");
+            LibraryFolder child = new LibraryFolder(C, B, "空子目录");
+            LibraryItem document = item(A, "活跃资料"); document.folderId = B; document.folder = parent.name;
+            LibraryStore.save(context, items(document), Arrays.asList(parent));
+            LibraryStore.State active = LibraryStore.load(context);
+            expect(IOException.class, () -> LibraryStore.deleteEmptyFolder(context, B, active.revision), "active document blocks deletion");
+            equal(active.revision, LibraryStore.load(context).revision, "blocked active delete leaves index unchanged");
+            LibraryStore.State trash = LibraryStore.mutate(context, entries -> TrashManager.moveToTrash(entries.get(0), 1000));
+            LibraryStore.saveIfRevision(context, trash.revision, trash.items, Arrays.asList(parent, child));
+            LibraryStore.State nested = LibraryStore.load(context);
+            expect(IOException.class, () -> LibraryStore.deleteEmptyFolder(context, B, nested.revision), "even an empty child folder blocks parent deletion");
+            equal(nested.revision, LibraryStore.load(context).revision, "blocked child-folder delete leaves index unchanged");
+            LibraryStore.State noChild = LibraryStore.deleteEmptyFolder(context, C, nested.revision);
+            expect(LibraryStore.StaleIndexException.class, () -> LibraryStore.deleteEmptyFolder(context, B, nested.revision), "stale UI cannot delete after a folder change");
+            LibraryStore.State restored = LibraryStore.mutate(context, entries -> TrashManager.restore(entries.get(0), 2000));
+            expect(LibraryStore.StaleIndexException.class, () -> LibraryStore.deleteEmptyFolder(context, B, noChild.revision), "concurrent restore invalidates the old trash-only snapshot");
+            no(find(LibraryStore.load(context), A).isTrashed(), "concurrent restored item remains active");
+            expect(IOException.class, () -> LibraryStore.deleteEmptyFolder(context, B, restored.revision), "fresh snapshot still protects active item");
+        });
+    }
+
+    private static void failedFolderDeletionLeavesIndexAndPayloadIntact() throws Exception {
+        withContext("delete-folder-write-failure", context -> {
+            LibraryFolder folder = new LibraryFolder(B, "", "目录");
+            LibraryItem document = item(A, "回收站资料"); document.folderId = B; document.folder = folder.name;
+            TrashManager.moveToTrash(document, 1000);
+            LibraryStore.save(context, items(document), Arrays.asList(folder));
+            File payload = new File(context.getFilesDir(), A + ".pdf");
+            byte[] original = new byte[]{4, 5, 6}; Files.write(payload.toPath(), original);
+            File index = LibraryStore.indexFile(context);
+            byte[] indexBefore = Files.readAllBytes(index.toPath());
+            LibraryStore.State before = LibraryStore.load(context);
+            // Occupy AtomicFile's staging path with a directory: startWrite must fail on a real filesystem.
+            File blocked = new File(index.getPath() + ".new"); yes(blocked.mkdir(), "create index write failure fixture");
+            expect(IOException.class, () -> LibraryStore.deleteEmptyFolder(context, B, before.revision), "failed index commit must report failure");
+            bytes(indexBefore, Files.readAllBytes(index.toPath()), "failed delete preserves exact original index bytes");
+            bytes(original, Files.readAllBytes(payload.toPath()), "failed delete preserves document payload");
+            LibraryStore.State after = LibraryStore.load(context);
+            equal(before.revision, after.revision, "failed delete preserves original revision");
+            equal(B, find(after, A).folderId, "failed delete preserves restore destination");
+            equal(1, after.folders.size(), "failed delete preserves folder");
+            yes(blocked.delete(), "remove owned failure fixture");
+            equal(0, LibraryStore.deleteEmptyFolder(context, B, after.revision).folders.size(), "same operation can retry after storage recovers");
+        });
+    }
+
+    private static void damagedIndexCannotDeleteFolders() throws Exception {
+        withContext("delete-folder-damaged-index", context -> {
+            LibraryFolder folder = new LibraryFolder(B, "", "目录");
+            LibraryItem document = item(A, "回收站资料"); document.folderId = B; document.folder = folder.name;
+            TrashManager.moveToTrash(document, 1000);
+            LibraryStore.save(context, items(document), Arrays.asList(folder));
+            File index = LibraryStore.indexFile(context);
+            String damaged = new String(Files.readAllBytes(index.toPath()), StandardCharsets.UTF_8).replace("\"items\":[", "\"items\":[{},");
+            Files.write(index.toPath(), damaged.getBytes(StandardCharsets.UTF_8));
+            LibraryStore.State partial = LibraryStore.load(context);
+            yes(!partial.damaged.isEmpty(), "fixture must contain an isolated unreadable record");
+            expect(IOException.class, () -> LibraryStore.deleteEmptyFolder(context, B, partial.revision), "partial index cannot establish that folder is empty");
+            bytes(damaged.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(index.toPath()), "partial damaged index remains byte-identical");
+            byte[] malformed = "{not-json".getBytes(StandardCharsets.UTF_8); Files.write(index.toPath(), malformed);
+            LibraryStore.State unreadable = LibraryStore.load(context);
+            no(unreadable.allowSave, "malformed index is write-protected");
+            expect(IOException.class, () -> LibraryStore.deleteEmptyFolder(context, B, unreadable.revision), "write-protected index cannot delete folders");
+            bytes(malformed, Files.readAllBytes(index.toPath()), "malformed index remains byte-identical");
         });
     }
 
