@@ -811,9 +811,18 @@ public final class PdfReaderView extends View {
         }
     }
     private void resetVelocity(){if(velocity!=null){velocity.recycle();velocity=null;}}
-    private void addVelocity(MotionEvent e){
-        if(velocity==null)return;MotionEvent raw=MotionEvent.obtain(e);
-        raw.offsetLocation(e.getRawX()-e.getX(),e.getRawY()-e.getY());velocity.addMovement(raw);raw.recycle();
+    private void addVelocity(MotionEvent e,int action,int index,boolean panOnly){
+        if(velocity==null)return;
+        float offsetX=e.getRawX()-e.getX(),offsetY=e.getRawY()-e.getY();
+        MotionEvent raw;
+        if(panOnly){
+            // The pointer at index zero can be a resting palm. Track only the navigating fingertip.
+            raw=MotionEvent.obtain(gestureDownTime,e.getEventTime(),action,e.getX(index)+offsetX,e.getY(index)+offsetY,0);
+        }else{
+            raw=MotionEvent.obtain(e);
+            raw.offsetLocation(offsetX,offsetY);
+        }
+        velocity.addMovement(raw);raw.recycle();
     }
     private void discardPendingFingerInk(){for(MotionEvent event:pendingFingerInk)event.recycle();pendingFingerInk.clear();}
     private void reportDeferredScroll(){
@@ -868,6 +877,7 @@ public final class PdfReaderView extends View {
         if(layout==null||disposed)return true;int action=e.getActionMasked(),changed=e.getActionIndex();
         if(action==MotionEvent.ACTION_DOWN)undoNotice.dismiss();
         PalmEvents.Owner owner = palmEvents.route(e);
+        if(owner==PalmEvents.Owner.IGNORED)return true;
         boolean touchAllowed = owner == PalmEvents.Owner.FINGERS;
         boolean mayRecognize = twoFingerUndoEnabled && palmEvents.canTrackTap() && penRouter.activeId < 0
                 && !placingText && !picking && !textSelecting && pageAnimator == null;
@@ -877,6 +887,15 @@ public final class PdfReaderView extends View {
             return true;
         }
         if(!mayRecognize){twoFingerTap.reset();palmEvents.resetRepeat();}
+        if(owner==PalmEvents.Owner.PAN){
+            int panAction=palmEvents.panAction();
+            if(panAction!=MotionEvent.ACTION_CANCEL){
+                if(panAction==MotionEvent.ACTION_DOWN){
+                    undoNotice.dismiss();cancelPageAnimation();cancelTouchDraft();lastTapTime=0;
+                }
+                return fingerGesture(e,panAction,palmEvents.panIndex(),true);
+            }
+        }
         if (!touchAllowed) {
             pinch.reset();stopFling();resetVelocity();navigationActive=false;horizontalHidePending=false;
             int changedId = e.getPointerId(changed);
@@ -922,12 +941,17 @@ public final class PdfReaderView extends View {
             else if(route==InkInput.CANCEL){cancelInk();blockUntilDown=true;}return true;
         }
         if(!touchAllowed)return true;
+        return fingerGesture(e,action,0,false);
+    }
+    private boolean fingerGesture(MotionEvent e,int action,int index,boolean panOnly){
+        float localX=e.getX(index),localY=e.getY(index);
+        float rawX=localX+(e.getRawX()-e.getX()),rawY=localY+(e.getRawY()-e.getY());
         if(action==MotionEvent.ACTION_DOWN){
             pinch.reset();
             discardPendingFingerInk();blockUntilDown=false;multi=false;axis=0;scrollReported=false;horizontalHidePending=false;scrolledPixels=0;navigationActive=true;
-            stopFling();resetVelocity();velocity=VelocityTracker.obtain();addVelocity(e);gestureDownTime=e.getEventTime();
-            downX=lastX=e.getRawX();downY=lastY=e.getRawY();gestureViewY=e.getRawY()-e.getY();downPage=selectedPage;initialPan=panX;initialMaxPan=maxPan();
-            if(!penOnly&&mode!=0){
+            stopFling();resetVelocity();velocity=VelocityTracker.obtain();gestureDownTime=e.getEventTime();addVelocity(e,action,index,panOnly);
+            downX=lastX=rawX;downY=lastY=rawY;gestureViewY=rawY-localY;downPage=selectedPage;initialPan=panX;initialMaxPan=maxPan();
+            if(!panOnly&&!penOnly&&mode!=0){
                 if(twoFingerUndoEnabled&&twoFingerTap.firstPending())pendingFingerInk.add(MotionEvent.obtain(e));
                 else touchWriting=startInk(e.getX(),e.getY(),false,e.getPressure());
             }return true;
@@ -939,7 +963,7 @@ public final class PdfReaderView extends View {
             pinch.begin(e.getPointerId(0),e.getPointerId(1),e.getX(0)+ox,e.getY(0)+oy,e.getX(1)+ox,e.getY(1)+oy);return true;
         }
         if(action==MotionEvent.ACTION_POINTER_UP){pinch.reset();blockUntilDown=true;navigationActive=false;settleZoom();return true;}
-        if(e.getPointerCount()>=2&&action==MotionEvent.ACTION_MOVE){
+        if(!panOnly&&e.getPointerCount()>=2&&action==MotionEvent.ACTION_MOVE){
             // Do not make tiny zoom/position changes while this can still be an undo tap.
             float ox=e.getRawX()-e.getX(),oy=e.getRawY()-e.getY();
             if(!pinch.move(e.getPointerId(0),e.getPointerId(1),e.getX(0)+ox,e.getY(0)+oy,e.getX(1)+ox,e.getY(1)+oy,twoFingerTap.pairPending()))return true;
@@ -948,7 +972,7 @@ public final class PdfReaderView extends View {
             zoomRaw=Math.max((float)ZoomLimits.MIN,Math.min(60f,zoomRaw*pinch.scale));pinchFocusX=fx-ox;pinchFocusY=fy-oy;
             gestureViewY=oy;applyFocusedZoom(ZoomLimits.pdfPinchScale(zoomRaw),pinchFocusX,pinchFocusY,anchorX,anchorY);return true;
         }
-        addVelocity(e);
+        addVelocity(e,action,index,panOnly);
         if(action==MotionEvent.ACTION_MOVE){
             if(!pendingFingerInk.isEmpty()){
                 pendingFingerInk.add(MotionEvent.obtain(e));
@@ -956,7 +980,7 @@ public final class PdfReaderView extends View {
                 flushPendingFingerInk();if(touchWriting)return true;
             }
             if(touchWriting){inkEvent(e,0,false);return true;}
-            float deltaX=e.getRawX()-lastX,deltaY=e.getRawY()-lastY,totalX=e.getRawX()-downX,totalY=e.getRawY()-downY;
+            float deltaX=rawX-lastX,deltaY=rawY-lastY,totalX=rawX-downX,totalY=rawY-downY;
             if(axis==0&&Math.hypot(totalX,totalY)>dp(7))axis=Math.abs(totalX)>Math.abs(totalY)*1.2?1:2;
             if(axis!=0){
                 double before=scroll;float beforePanY=panY;
@@ -970,9 +994,9 @@ public final class PdfReaderView extends View {
                 }else{if(zoom>1.001f)panX+=deltaX;boolean vertical=axis==2||zoom>1.001f;if(vertical)scroll-=deltaY/pageWidth();updateViewport();
                     // Dragging past the first or last page: the edge gives instead of stopping dead.
                     float unused=vertical?-deltaY-(float)((scroll-before)*pageWidth()):0;
-                    if(axis==2&&Math.abs(unused)>.5f&&getHeight()>0){float across=Math.max(0,Math.min(1,e.getX()/Math.max(1,getWidth())));
+                    if(axis==2&&Math.abs(unused)>.5f&&getHeight()>0){float across=Math.max(0,Math.min(1,localX/Math.max(1,getWidth())));
                         if(unused<0)edge(true).onPull(-unused/getHeight(),across);else edge(false).onPull(unused/getHeight(),1-across);postInvalidateOnAnimation();}}
-                if(axis==2&&e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER&&!scrollReported){
+                if(axis==2&&e.getToolType(index)==MotionEvent.TOOL_TYPE_FINGER&&!scrollReported){
                     scrolledPixels+=horizontalPaging?Math.abs(panY-beforePanY):Math.abs((float)(scroll-before)*pageWidth());
                     if(scrolledPixels>=dp(24)){
                         scrollReported=true;
@@ -982,14 +1006,14 @@ public final class PdfReaderView extends View {
                     }
                 }
             }
-            lastX=e.getRawX();lastY=e.getRawY();gestureViewY=e.getRawY()-e.getY();return true;
+            lastX=rawX;lastY=rawY;gestureViewY=rawY-localY;return true;
         }
         if(action==MotionEvent.ACTION_UP){
             navigationActive=false;flushPendingFingerInk();releaseEdges();
             if(touchWriting){inkEvent(e,0,true);finishGesture();resetVelocity();return true;}
-            float x=e.getRawX()-downX,y=e.getRawY()-downY;
+            float x=rawX-downX,y=rawY-downY;
             // Double tap with a finger: zoom in on the tapped spot, or back to fit.
-            if(axis==0&&!multi&&e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER&&e.getEventTime()-gestureDownTime<250&&Math.hypot(x,y)<dp(12)){
+            if(!panOnly&&axis==0&&!multi&&e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER&&e.getEventTime()-gestureDownTime<250&&Math.hypot(x,y)<dp(12)){
                 if(e.getEventTime()-lastTapTime<320&&Math.hypot(e.getX()-lastTapX,e.getY()-lastTapY)<dp(40)){lastTapTime=0;animateZoom(Math.abs(zoom-1)<.08f?2f:1f,e.getX(),e.getY());}
                 else{lastTapTime=e.getEventTime();lastTapX=e.getX();lastTapY=e.getY();}
             }else lastTapTime=0;
@@ -1002,7 +1026,7 @@ public final class PdfReaderView extends View {
                 animatePage(target);
             }
             else if(!horizontalPaging&&axis==2&&velocity!=null&&!multi){velocity.computeCurrentVelocity(1000,dp(5000));flingVelocity=velocity.getYVelocity();if(Math.abs(flingVelocity)>dp(100)){lastFrame=android.os.SystemClock.uptimeMillis();postOnAnimation(flingFrame);}}
-            resetVelocity();performClick();reportDeferredScroll();return true;
+            resetVelocity();if(!panOnly)performClick();reportDeferredScroll();return true;
         }return true;
     }
     // Keep the active pen router while discarding any interrupted finger preview.

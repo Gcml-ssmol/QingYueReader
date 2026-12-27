@@ -1,0 +1,1 @@
+package android.view; import android.content.Context; public final class MotionPredictor {public MotionPredictor(Context c){} public boolean isPredictionAvailable(int device,int source){return false;} public void record(MotionEvent e){} public MotionEvent predict(long nanos){return null;}}

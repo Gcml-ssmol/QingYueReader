@@ -1,17 +1,14 @@
 package cn.qingyue.pdf;
 
 /**
- * Classifies finger contacts near a recently used pen before they can move the viewport. A contact
- * starting away from the writing hand can still navigate. Finger separation is relevant only to a tap
- * requesting undo, since a deliberate pinch can legitimately have any span.
+ * Classifies suspicious contacts near a hovering pen for multi-finger gestures.
+ * Finger separation is relevant only to a tap requesting undo.
  *
  * <p>Times are event times in milliseconds; positions are pixels in one stable coordinate space shared
  * by pen and finger events.
  */
 public final class PalmGuard {
-    /** A pen with unknown coordinates can still suppress accidental contacts immediately after use. */
-    public static final long PEN_QUIET_MS = 1000;
-    /** The last nib position still marks where the hand rests for this long after the pen leaves. */
+    /** While a writing hand may still be present, check fingertip separation before undo. */
     public static final long PEN_NEAR_MS = 3000;
     /** Hover with no fresh event for this long counts as out of range (a lost HOVER_EXIT). */
     public static final long HOVER_STALE_MS = 2000;
@@ -47,29 +44,13 @@ public final class PalmGuard {
         inRange = action != 1 && action != 3 && action != 6 && action != 10;
     }
 
-    /** True while the pen touches or hovers, or was seen within {@link #PEN_QUIET_MS}. */
-    public boolean penActive(long time) {
-        long since = time - lastPen;
-        return penSeen && (inRange && since < HOVER_STALE_MS || since < PEN_QUIET_MS);
+    boolean nearHover(long time, float x, float y) {
+        return hoverContact(time, x, y) != OK;
     }
 
-    /** Evaluated when a finger first lands. A valid gesture may move past the old pen position later. */
-    public boolean rejectsContact(long time, float x, float y) {
-        return contact(time, x, y) != OK;
-    }
-
-    /** A fresh two-finger tap may be made where the pen just lifted. Keep the longer exclusion for navigation. */
-    boolean rejectsTapContact(long time, float x, float y) {
-        return tapContact(time, x, y) != OK;
-    }
-
-    private int tapContact(long time, float x, float y) {
-        return inRange && time - lastPen < HOVER_STALE_MS ? contact(time, x, y) : OK;
-    }
-
-    private int contact(long time, float x, float y) {
-        if (!penSeen || time - lastPen >= PEN_NEAR_MS) return OK;
-        if (!finite(penX) || !finite(penY)) return penActive(time) ? PEN_UNKNOWN : OK;
+    private int hoverContact(long time, float x, float y) {
+        if (!inRange || time - lastPen >= HOVER_STALE_MS) return OK;
+        if (!finite(penX) || !finite(penY)) return PEN_UNKNOWN;
         return restsNearPen(x, y) ? PEN_NEARBY : OK;
     }
 
@@ -81,8 +62,8 @@ public final class PalmGuard {
         if (!penSeen || startTime - lastPen >= PEN_NEAR_MS) return OK;
         float spread = dist(ax, ay, bx, by) / pxPerMm;
         if (!(spread >= MIN_SPREAD_MM && spread <= MAX_SPREAD_MM)) return SPREAD;
-        int first = tapContact(startTime, ax, ay);
-        return first == OK ? tapContact(startTime, bx, by) : first;
+        int first = hoverContact(startTime, ax, ay);
+        return first == OK ? hoverContact(startTime, bx, by) : first;
     }
 
     private boolean restsNearPen(float x, float y) {

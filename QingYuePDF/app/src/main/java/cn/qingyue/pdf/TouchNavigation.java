@@ -13,16 +13,15 @@ public final class TouchNavigation {
     }
 
     public static final class Guard {
-        private long lastPen = Long.MIN_VALUE / 2;
-        private boolean blocked;
-        public void pen(long time) { lastPen = Math.max(lastPen, time); blocked = true; }
+        private boolean blocked = true, afterPen;
         public void block() { blocked = true; }
-        public void reset() { lastPen = Long.MIN_VALUE / 2; blocked = true; }
-        /** A pen or palm contaminates the whole touch sequence, including its remaining fingers. */
-        public boolean allow(int action, long time, boolean hasPen, boolean safe) {
-            if (hasPen) pen(time);
-            else if (action == 0) blocked = !safe || time - lastPen < 280;
-            if (!safe) blocked = true;
+        public void reset() { blocked = true; afterPen = false; }
+        public boolean afterPen() { return afterPen; }
+        /** A new DOWN starts an independent stream, even immediately after a stylus UP. */
+        public boolean allow(int action, boolean hasPen, boolean safe) {
+            if (action == 0) { blocked = false; afterPen = false; }
+            if (hasPen) afterPen = true;
+            if (hasPen || !safe) blocked = true;
             return !blocked;
         }
     }

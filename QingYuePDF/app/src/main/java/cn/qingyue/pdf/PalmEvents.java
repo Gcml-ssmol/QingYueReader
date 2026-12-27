@@ -6,8 +6,7 @@ import android.view.MotionEvent;
 
 /** One input policy per view. All pen and finger positions used by the policy are screen coordinates. */
 final class PalmEvents {
-    // TAP_ONLY can finish a deliberate undo while drawing, dragging and zooming stay blocked.
-    enum Owner { FINGERS, TAP_ONLY, PEN, BLOCKED }
+    enum Owner { FINGERS, PEN, PAN, IGNORED, BLOCKED }
 
     private final TouchNavigation.Guard sequence = new TouchNavigation.Guard();
     private final PalmGuard palm;
@@ -17,6 +16,10 @@ final class PalmEvents {
     private final TapPointers two = new TapPointers(2);
     private final float[] liveX = new float[2], liveY = new float[2];
     private int liveFingers;
+    // In a pen-owned stream, every finger already present when the pen lifts is quarantined.
+    // Only a subsequent finger DOWN can claim a pan. Its ID survives pointer-index reordering.
+    private int panId = -1, panIndex = -1, panAction;
+    private boolean nearHover;
     // Set only by a fresh DOWN. A pen, an oversized/canceled contact or a third pointer poisons the entire stream.
     private boolean cleanTap;
 
@@ -33,7 +36,11 @@ final class PalmEvents {
         int changed = event.getActionIndex();
         float dx = event.getRawX() - event.getX(), dy = event.getRawY() - event.getY();
         boolean hasPen = false;
-        if (action == MotionEvent.ACTION_DOWN) cleanTap = true;
+        if (action == MotionEvent.ACTION_DOWN) {
+            cleanTap = true;
+            nearHover = false;
+            panId = -1;
+        }
         boolean safe = event.getPointerCount() <= 2 && action != MotionEvent.ACTION_CANCEL && !palmCanceled(event);
         if (!safe) cleanTap = false;
         for (int i = 0; i < event.getPointerCount(); i++) {
@@ -48,41 +55,83 @@ final class PalmEvents {
                 cleanTap = false;
             } else if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
                     && i == changed && tool == MotionEvent.TOOL_TYPE_FINGER
-                    && palm.rejectsContact(time, x, y)) {
-                safe = false;
-                if (palm.rejectsTapContact(time, x, y)) cleanTap = false;
+                    && palm.nearHover(time, x, y)) {
+                nearHover = true;
+                cleanTap = false;
             }
         }
         liveFingers = 0;
         if (!cleanTap) repeat.reset();
-        boolean canNavigate = sequence.allow(action, time, hasPen, safe);
-        if (canNavigate || cleanTap) {
-            for (int i = 0; i < event.getPointerCount(); i++) {
-                if (event.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER || action == MotionEvent.ACTION_UP
-                        || (action == MotionEvent.ACTION_POINTER_UP && i == changed)) continue;
-                liveX[liveFingers] = event.getX(i) + dx;
-                liveY[liveFingers++] = event.getY(i) + dy;
-            }
-            return canNavigate ? Owner.FINGERS : Owner.TAP_ONLY;
+        boolean canNavigate = sequence.allow(action, hasPen, safe && !(nearHover && event.getPointerCount() > 1));
+        if (hasPen) {
+            panId = -1;
+            if (action == MotionEvent.ACTION_CANCEL) sequence.reset();
+            return Owner.PEN;
         }
-        return hasPen ? Owner.PEN : Owner.BLOCKED;
+        if (sequence.afterPen()) {
+            Owner owner = routeAfterPen(event);
+            if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) sequence.reset();
+            return owner;
+        }
+        if (!canNavigate) return Owner.BLOCKED;
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            if (event.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER || action == MotionEvent.ACTION_UP
+                    || (action == MotionEvent.ACTION_POINTER_UP && i == changed)) continue;
+            liveX[liveFingers] = event.getX(i) + dx;
+            liveY[liveFingers++] = event.getY(i) + dy;
+        }
+        return Owner.FINGERS;
     }
 
-    /** A separate hover stream must not interrupt another hand that is navigating far from the pen. */
+    private Owner routeAfterPen(MotionEvent event) {
+        int action = event.getActionMasked();
+        int changed = event.getActionIndex();
+        if (panId < 0) {
+            if (action != MotionEvent.ACTION_POINTER_DOWN || !fingerTip(event, changed)) return Owner.IGNORED;
+            panId = event.getPointerId(changed);
+            panIndex = changed;
+            panAction = MotionEvent.ACTION_DOWN;
+        } else {
+            panIndex = event.findPointerIndex(panId);
+            if (action == MotionEvent.ACTION_CANCEL || panIndex < 0 || !fingerTip(event, panIndex)
+                    || (panIndex == changed && palmCanceled(event))) {
+                panAction = MotionEvent.ACTION_CANCEL;
+                panId = -1;
+            } else if ((action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP) && panIndex == changed) {
+                panAction = MotionEvent.ACTION_UP;
+                panId = -1;
+            } else {
+                // Other fingers, including the old palm lifting, do not interrupt this drag.
+                panAction = MotionEvent.ACTION_MOVE;
+            }
+        }
+        return Owner.PAN;
+    }
+
+    private boolean fingerTip(MotionEvent event, int index) {
+        int tool = event.getToolType(index);
+        return tool == MotionEvent.TOOL_TYPE_FINGER &&
+                TouchNavigation.safeContact(tool, event.getTouchMajor(index), event.getSize(index), density);
+    }
+
+    int panIndex() { return panIndex; }
+    int panAction() { return panAction; }
+
+    /** Hover can disqualify a suspicious multi-touch gesture, but cannot interrupt a single-finger drag. */
     boolean hover(MotionEvent event) {
         palm.pen(event.getActionMasked(), event.getEventTime(), event.getRawX(), event.getRawY());
         for (int i = 0; i < liveFingers; i++) {
-            if (palm.rejectsContact(event.getEventTime(), liveX[i], liveY[i])) {
+            if (palm.nearHover(event.getEventTime(), liveX[i], liveY[i])) {
+                cleanTap = false;
+                nearHover = true;
+                repeat.reset();
+                if (liveFingers < 2) return false;
                 sequence.block();
-                if (palm.rejectsTapContact(event.getEventTime(), liveX[i], liveY[i])) {
-                    cleanTap = false;
-                    repeat.reset();
-                    liveFingers = 0;
-                }
                 return true;
             }
         }
-        return liveFingers == 0;
+        // No active touch needs cancellation. In particular, let a just-released swipe settle.
+        return false;
     }
 
     void reset() {
@@ -90,6 +139,8 @@ final class PalmEvents {
         sequence.reset();
         repeat.reset();
         liveFingers = 0;
+        panId = -1;
+        nearHover = false;
         cleanTap = false;
     }
 

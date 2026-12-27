@@ -335,11 +335,19 @@ public final class NoteCanvasView extends View {
 
     @Override public boolean onTouchEvent(MotionEvent event){
         if(disposed)return false;
-        int action=event.getActionMasked(),changed=event.getPointerId(event.getActionIndex());
+        PalmEvents.Owner owner = palmEvents.route(event);
+        if(owner==PalmEvents.Owner.IGNORED)return true;
+        boolean panOnly = owner == PalmEvents.Owner.PAN;
+        int action = panOnly ? palmEvents.panAction() : event.getActionMasked();
+        int index = panOnly ? palmEvents.panIndex() : event.getActionIndex();
+        if (panOnly && action == MotionEvent.ACTION_CANCEL) {
+            cancelGesture();recycleVelocity();multi=false;
+            return true;
+        }
+        int changed=event.getPointerId(index);
         if(action==MotionEvent.ACTION_DOWN){endFling();slideItems=null;recycleVelocity();velocity=VelocityTracker.obtain();}
         if(velocity!=null)velocity.addMovement(event);
         if(action==MotionEvent.ACTION_DOWN&&getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
-        PalmEvents.Owner owner = palmEvents.route(event);
         if (!twoFingerEnabled || !palmEvents.canTrackTap()) {
             twoFinger.reject();
         } else if (palmEvents.trackTap(event, twoFinger)) {
@@ -350,7 +358,7 @@ public final class NoteCanvasView extends View {
             }
             return true;
         }
-        if (owner != PalmEvents.Owner.FINGERS) {
+        if (!panOnly && owner != PalmEvents.Owner.FINGERS) {
             pinch.reset();
             if (owner != PalmEvents.Owner.PEN || action == MotionEvent.ACTION_CANCEL
                     || activePen && changed == active && PalmEvents.palmCanceled(event)) {
@@ -360,7 +368,16 @@ public final class NoteCanvasView extends View {
                 return true;
             }
         }
-        if(action==MotionEvent.ACTION_DOWN){multi=false;pinch.reset();pageDrag.reset();gestureStartedAt=event.getEventTime();gestureStartX=event.getX();gestureStartY=event.getY();int i=event.getActionIndex();active=changed;activePen=isPen(event.getToolType(i));hovering=false;sample(event,i);begin(event.getX(i),event.getY(i),event.getToolType(i));startInk(event,i);return true;}
+        if(action==MotionEvent.ACTION_DOWN){
+            multi=false;pinch.reset();pageDrag.reset();gestureStartedAt=event.getEventTime();
+            gestureStartX=event.getX(index);gestureStartY=event.getY(index);
+            active=changed;activePen=isPen(event.getToolType(index));hovering=false;
+            if(panOnly)beginPan(gestureStartX,gestureStartY);
+            else {
+                sample(event,index);begin(gestureStartX,gestureStartY,event.getToolType(index));startInk(event,index);
+            }
+            return true;
+        }
         // A pen owns every event in its sequence. Its palm never becomes a pinch pointer.
         if(activePen&&active>=0){int i=event.findPointerIndex(active);if(i<0){cancelGesture();return true;}if(action==MotionEvent.ACTION_MOVE)moveSamples(event,i);else if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP)&&changed==active){sample(event,i);move(event.getX(i),event.getY(i));finishGesture();multi=true;}return true;}
         if(action==MotionEvent.ACTION_POINTER_DOWN){
@@ -387,17 +404,17 @@ public final class NoteCanvasView extends View {
             sample(event,i);move(event.getX(i),event.getY(i));
             int turn=actionMode==3&&!document.infinite()&&!continuous()?pageTurn(event.getX(i),event.getY(i)):0;
             float dx=event.getX(i)-gestureStartX,dy=event.getY(i)-gestureStartY;
-            boolean add=!readOnly&&!continuous()&&actionMode==3&&pageDrag.canAddPage("hand".equals(tool),activePen,zoom/baseZoom,event.getEventTime()-gestureStartedAt,horizontalPages?dx:dy,horizontalPages?dy:dx,dp(90));
+            boolean add=!panOnly&&!readOnly&&!continuous()&&actionMode==3&&pageDrag.canAddPage("hand".equals(tool),activePen,zoom/baseZoom,event.getEventTime()-gestureStartedAt,horizontalPages?dx:dy,horizontalPages?dy:dx,dp(90));
             boolean scrolled=scrollNotified,coast=actionMode==3&&panStarted;finishGesture();
             int target=document.currentPage()+turn;
             if(turn!=0&&target>=0&&target<document.pageCount())selectPage(target);
             else if(turn>0&&target==document.pageCount()&&add)addPage();
-            else if(coast&&turn==0)startFling();
+            else if(coast&&turn==0)startFling(changed);
             // Pulling past the first or last page with nothing to turn to: a small bump instead of silence.
             if(turn!=0&&(target<0||target>=document.pageCount())&&!(turn>0&&add))performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             recycleVelocity();
             // Page creation requires the hand tool, fit scale, and a deliberate extended edge pull.
-            if(scrolled){scrollNotified=false;host.readingScrolled();}performClick();
+            if(scrolled){scrollNotified=false;host.readingScrolled();}if(!panOnly)performClick();
         }
         return true;
     }
@@ -412,8 +429,12 @@ public final class NoteCanvasView extends View {
     }
     @Override public boolean performClick(){super.performClick();return true;}
     private void setPinch(MotionEvent event){if(event.getPointerCount()!=2){pinch.reset();return;}pinch.begin(event.getPointerId(0),event.getPointerId(1),event.getX(0),event.getY(0),event.getX(1),event.getY(1));}
+    private void beginPan(float x,float y){
+        gesturePage=document.currentPage();lastX=x;lastY=y;startX=lastWorldX=wx(x);startY=lastWorldY=wy(y);
+        panTravel=0;scrollNotified=false;panStarted=false;actionMode=3;
+    }
     private void begin(float x,float y,int eventTool){
-        if(readOnly){gesturePage=document.currentPage();lastX=x;lastY=y;startX=lastWorldX=wx(x);startY=lastWorldY=wy(y);panTravel=0;scrollNotified=false;panStarted=false;actionMode=3;return;}
+        if(readOnly){beginPan(x,y);return;}
         boolean editing="select".equals(tool)||"lasso".equals(tool)||(!"hand".equals(tool)&&(!stylusOnly||isPen(eventTool)));
         gesturePage=continuous()&&editing?pageLayout.hit(wx(x),wyGlobal(y),document.pageCount()):document.currentPage();
         if(editing&&gesturePage>=0&&gesturePage!=document.currentPage()){syncViewport();document.selectPage(gesturePage);selected=0;selection.clear();viewportPageDirty=true;host.viewportPageChanged(gesturePage);}
@@ -491,11 +512,11 @@ public final class NoteCanvasView extends View {
         unbufferedRequested=true;requestUnbufferedDispatch(event);
     }
     private void recycleVelocity(){if(velocity!=null){velocity.recycle();velocity=null;}}
-    private void startFling(){
+    private void startFling(int pointerId){
         if(velocity==null||disposed)return;
         ViewConfiguration config=ViewConfiguration.get(getContext());
         velocity.computeCurrentVelocity(1000,config.getScaledMaximumFlingVelocity());
-        float vx=velocity.getXVelocity(),vy=velocity.getYVelocity();
+        float vx=velocity.getXVelocity(pointerId),vy=velocity.getYVelocity(pointerId);
         if(Math.hypot(vx,vy)<config.getScaledMinimumFlingVelocity()*2f)return;
         // Dominant-axis flicks stay on that axis, as the drag that preceded them did visually.
         if(Math.abs(vx)<Math.abs(vy)*.25f)vx=0;else if(Math.abs(vy)<Math.abs(vx)*.25f)vy=0;
@@ -518,7 +539,14 @@ public final class NoteCanvasView extends View {
         if(!disposed){syncViewport();settleViewport();}
     }
     private void move(float x,float y){double worldX=wx(x),worldY=wy(y);if(actionMode==3){
-            if(!panStarted){if(Math.hypot(x-gestureStartX,y-gestureStartY)>dp(7))panStarted=true;lastX=x;lastY=y;lastWorldX=worldX;lastWorldY=worldY;return;}
+            if(!panStarted){
+                float dx=x-gestureStartX,dy=y-gestureStartY,slop=dp(7);
+                double distance=Math.hypot(dx,dy);
+                if(distance<=slop)return;
+                panStarted=true;
+                lastX=gestureStartX+(float)(dx*slop/distance);
+                lastY=gestureStartY+(float)(dy*slop/distance);
+            }
             double oldX=cx,oldY=cy;float dx=x-lastX,dy=y-lastY;cx-=dx/zoom;cy-=dy/zoom;constrainViewport();
             if(!continuous())pageDrag.add(horizontalPages?dx:dy,(float)(-(horizontalPages?cx-oldX:cy-oldY)*zoom));
             updateCenteredPage();
