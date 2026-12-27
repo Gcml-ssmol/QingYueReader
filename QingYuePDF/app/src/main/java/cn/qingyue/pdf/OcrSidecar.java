@@ -7,6 +7,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.CharacterCodingException;
+import java.util.Locale;
 
 /** User OCR corrections; stored separately from the immutable imported PDF. */
 public final class OcrSidecar {
@@ -16,8 +20,18 @@ public final class OcrSidecar {
         return new File(new File(context.getFilesDir(),"recognition"),docId);
     }
     public static void save(Context context,String docId,int page,String sourceHash,String text) throws IOException {
+        write(context,docId,page,sourceHash,null,text);
+    }
+    /** V2 binds the user's imported-document identity to the bytes of the PDF being edited. */
+    public static void saveVerified(Context context,String docId,int page,String identityHash,
+            String actualPdfHash,String text)throws IOException {
+        write(context,docId,page,identityHash,actualPdfHash,text);
+    }
+    private static void write(Context context,String docId,int page,String identityHash,
+            String actualPdfHash,String text)throws IOException {
         synchronized(TrashManager.class) {
-        if (page<0 || page>1_000_000 || sourceHash==null || !sourceHash.matches("[0-9a-fA-F]{64}"))
+        if (page<0 || page>1_000_000 || !validHash(identityHash)
+                || (actualPdfHash!=null&&!validHash(actualPdfHash)))
             throw new IOException("OCR 来源无效");
         if (text==null || text.length()>2_000_000) throw new IOException("OCR 文字过长");
         if (TrashManager.isDeletionStaged(docId)) throw new IOException("文档正在删除，无法保存 OCR");
@@ -32,14 +46,36 @@ public final class OcrSidecar {
         FileOutputStream out=null;
         try {
             out=file.startWrite();
-            out.write(("QY-OCR-1\n"+sourceHash.toLowerCase()+"\n"+text).getBytes(StandardCharsets.UTF_8));
+            String header=actualPdfHash==null?"QY-OCR-1\n"+identityHash.toLowerCase(Locale.ROOT)+"\n"
+                    :"QY-OCR-2\n"+identityHash.toLowerCase(Locale.ROOT)+"\n"+
+                    actualPdfHash.toLowerCase(Locale.ROOT)+"\n";
+            byte[] payload=(header+text).getBytes(StandardCharsets.UTF_8);
+            if(payload.length>8_000_000)throw new IOException("OCR 文字超过存储上限");
+            out.write(payload);
             file.finishWrite(out);
         } catch(IOException failure) { if (out!=null) file.failWrite(out); throw failure; }
         }
     }
     public static String load(Context context,String docId,int page,String sourceHash) throws IOException {
-        if (page<0 || page>1_000_000 || sourceHash==null || !sourceHash.matches("[0-9a-fA-F]{64}"))
+        if (page<0 || page>1_000_000 || !validHash(sourceHash))
             throw new IOException("OCR 来源无效");
+        String value=read(context,docId,page),prefix="QY-OCR-1\n"+sourceHash.toLowerCase(Locale.ROOT)+"\n";
+        return value.startsWith(prefix)?value.substring(prefix.length()):"";
+    }
+    /** Legacy converted sidecars can be opened for correction, but not treated as verified search data. */
+    public static String loadForPdf(Context context,String docId,int page,String identityHash,
+            String actualPdfHash,boolean allowLegacyConverted)throws IOException {
+        if(page<0||page>1_000_000||!validHash(identityHash)||!validHash(actualPdfHash))throw new IOException("OCR 来源无效");
+        String value=read(context,docId,page),identity=identityHash.toLowerCase(Locale.ROOT),actual=actualPdfHash.toLowerCase(Locale.ROOT);
+        String verified="QY-OCR-2\n"+identity+"\n"+actual+"\n";
+        if(value.startsWith(verified))return value.substring(verified.length());
+        String legacyActual="QY-OCR-1\n"+actual+"\n";
+        if(value.startsWith(legacyActual))return value.substring(legacyActual.length());
+        String legacyIdentity="QY-OCR-1\n"+identity+"\n";
+        return allowLegacyConverted&&value.startsWith(legacyIdentity)?value.substring(legacyIdentity.length()):"";
+    }
+    private static boolean validHash(String hash){return hash!=null&&hash.matches("[0-9a-fA-F]{64}");}
+    private static String read(Context context,String docId,int page)throws IOException {
         File target=new File(directory(context,docId),"page-"+page+".txt");
         if (!target.isFile() && !new File(target.getPath()+".bak").isFile()) return "";
         AtomicFile atomic=new AtomicFile(target);
@@ -48,10 +84,9 @@ public final class OcrSidecar {
             while((n=in.read(bytes,count,bytes.length-count))!=-1) {
                 count+=n; if(count==bytes.length) throw new IOException("OCR 侧车过大");
             }
-            String value=new String(bytes,0,count,StandardCharsets.UTF_8);
-            String prefix="QY-OCR-1\n"+sourceHash.toLowerCase()+"\n";
-            if (!value.startsWith(prefix)) return "";
-            return value.substring(prefix.length());
+            try{return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes,0,count)).toString();}
+            catch(CharacterCodingException malformed){throw new IOException("OCR 侧车编码损坏",malformed);}
         }
     }
     /** Library deletion/backup integration: treat this entire directory as user data. */

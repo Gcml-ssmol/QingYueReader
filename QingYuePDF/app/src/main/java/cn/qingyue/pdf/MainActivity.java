@@ -21,17 +21,19 @@ import java.util.concurrent.*;
 
 public class MainActivity extends ThemedActivity {
     private int BG,INK,MUTED,ACCENT;
-    private static final int PICK=10,CREATE_BACKUP=11,OPEN_BACKUP=12,EXPORT_PDF=13,EXPORT_PNG=14;
+    private static final int PICK=10,CREATE_BACKUP=11,OPEN_BACKUP=12,EXPORT_PDF=13,EXPORT_PNG=14,PICK_PDF_TEXT=15;
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final ConcurrentHashMap<String,PendingImportOffer> pendingImportOffers=new ConcurrentHashMap<>();
     private static final Set<String> deletingIds=ConcurrentHashMap.newKeySet();
     private final ArrayList<LibraryItem> docs=new ArrayList<>();
+    private final ArrayList<LibraryFolder> libraryFolders=new ArrayList<>();
     private final ArrayList<LibraryItem> visibleDocs=new ArrayList<>();
     private final LinkedHashSet<String> selectedIds=new LinkedHashSet<>();
     private LinearLayout root, batchBar;
     private ListView list;
     private LibraryListAdapter libraryAdapter;
     private LinearLayout folderHost;
+    private LinearLayout folderRows;
     private LibrarySidebar folderNavigation;
     private String folderStamp="";
     private LibraryThumbnailLoader thumbnails;
@@ -64,7 +66,7 @@ public class MainActivity extends ThemedActivity {
     private boolean stylusOnly=true;
     private PdfReaderView pdfView;
     private LibraryItem current;
-    private int requestedPage, generation;
+    private int requestedPage, generation,visibleFolderCount;
     private boolean dead,initialized,librarySaveAllowed=true,batchMode,trashMode,reloadLibraryOnResume;
     private String filter="";
     private String selectedFolder="",selectedTag="",lastOpenedNoteId="",libraryWarning="",libraryRevision="";
@@ -113,6 +115,10 @@ public class MainActivity extends ThemedActivity {
         load(); showLibrary();if(!deleteRecoveryNotice.isEmpty())toast(deleteRecoveryNotice);boolean internalJump=handleInternalJump(getIntent());
         if(state!=null&&!internalJump) {
             filter=state.getString("libraryFilter","");selectedFolder=state.getString("libraryFolder","");selectedTag=state.getString("libraryTag","");
+            if(!selectedFolder.isEmpty()&&!LibrarySidebar.UNFILED.equals(selectedFolder)&&libraryFolder(selectedFolder)==null){
+                String oldName=selectedFolder;selectedFolder="";
+                for(LibraryFolder folder:libraryFolders)if(folder.parentId.isEmpty()&&folder.name.equals(oldName)){selectedFolder=folder.id;break;}
+            }
             favoritesOnly=state.getBoolean("libraryFavorites",false);trashMode=state.getBoolean("libraryTrash",false);batchMode=state.getBoolean("libraryBatch",false);
             try{librarySort=LibraryQuery.Sort.valueOf(state.getString("librarySort",LibraryQuery.Sort.MODIFIED.name()));}catch(Exception ignored){}
             ArrayList<String> selected=state.getStringArrayList("librarySelection");if(selected!=null)selectedIds.addAll(selected);
@@ -194,18 +200,21 @@ public class MainActivity extends ThemedActivity {
         if(!trashMode){LinearLayout createRow=row();Button note=button("＋ 新建笔记",true);note.setOnClickListener(v->createNote());createRow.addView(note,new LinearLayout.LayoutParams(0,-2,1));
             Button add=button("导入",false);add.setBackground(shape(AppColors.SURFACE,15));add.setOnClickListener(v->pick());LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(0,-2,1);ap.leftMargin=dp(8);createRow.addView(add,ap);
             Button tools=button("工具",false);tools.setBackground(shape(AppColors.SURFACE,15));tools.setOnClickListener(v->showLibraryTools());LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-2,-2);tp.leftMargin=dp(8);createRow.addView(tools,tp);content.addView(createRow);space(content,11);}
+        folderRows=column();
         LinearLayout searchBox=row();searchBox.setPadding(dp(9),0,dp(14),0);searchBox.setBackground(shape(AppColors.SURFACE,17));IconButton searchIcon=new IconButton(this,"search","搜索文档");searchIcon.setClickable(false);searchIcon.setFocusable(false);searchBox.addView(searchIcon,new LinearLayout.LayoutParams(dp(38),dp(46)));
         EditText search=new EditText(this);search.setSingleLine(true);search.setTextSize(14);search.setTextColor(INK);search.setHint(trashMode?"搜索最近删除":"搜索名称、文件夹或标签");search.setHintTextColor(MUTED);search.setBackgroundColor(Color.TRANSPARENT);search.setPadding(dp(3),0,0,0);search.setText(filter);search.setSelection(search.length());searchBox.addView(search,new LinearLayout.LayoutParams(0,dp(50),1));content.addView(searchBox);space(content,10);
         if(!trashMode){HorizontalScrollView chips=new HorizontalScrollView(this);chips.setHorizontalScrollBarEnabled(false);LinearLayout chipRow=row();chipRow.setPadding(0,0,dp(8),0);
             chipRow.addView(chip(favoritesOnly?"★ 已收藏":"☆ 收藏",favoritesOnly,v->{favoritesOnly=!favoritesOnly;showLibrary();}));
             LinearLayout.LayoutParams tg=new LinearLayout.LayoutParams(-2,dp(40));tg.leftMargin=dp(7);Button tagChip=chip(selectedTag.isEmpty()?"标签":"标签 · "+selectedTag,!selectedTag.isEmpty(),v->chooseTag());chipRow.addView(tagChip,tg);
-            LinearLayout.LayoutParams clearp=new LinearLayout.LayoutParams(-2,dp(40));clearp.leftMargin=dp(7);Button clear=chip("清除筛选",false,v->{favoritesOnly=false;selectedFolder="";selectedTag="";showLibrary();});chipRow.addView(clear,clearp);chips.addView(chipRow);content.addView(chips);space(content,9);}
+            LinearLayout.LayoutParams searchp=new LinearLayout.LayoutParams(-2,dp(40));searchp.leftMargin=dp(7);chipRow.addView(chip("搜索正文",false,v->openGlobalSearch()),searchp);
+            LinearLayout.LayoutParams clearp=new LinearLayout.LayoutParams(-2,dp(40));clearp.leftMargin=dp(7);Button clear=chip("清除筛选",false,v->{favoritesOnly=false;filter="";selectedTag="";showLibrary();});chipRow.addView(clear,clearp);chips.addView(chipRow);content.addView(chips);space(content,9);}
         LinearLayout listHeading=row();counter=text("",14,INK);counter.setTypeface(null,1);listHeading.addView(counter,new LinearLayout.LayoutParams(0,dp(42),1));
         if(!trashMode){Button sort=chip(sortLabel(),false,v->chooseSort());listHeading.addView(sort,new LinearLayout.LayoutParams(-2,dp(40)));Button batch=chip(batchMode?"完成":"批量",batchMode,v->{batchMode=!batchMode;if(!batchMode)selectedIds.clear();showLibrary();});LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,dp(40));bp.leftMargin=dp(6);listHeading.addView(batch,bp);}content.addView(listHeading);
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){filter=s.toString();populate();}public void afterTextChanged(Editable e){}});
         batchBar=row();batchBar.setPadding(dp(10),dp(6),dp(8),dp(6));batchBar.setBackground(shape(AppColors.SOFT,14));Button batchAction=button("整理所选",true);batchAction.setOnClickListener(v->showBatchActions());batchBar.addView(batchAction,new LinearLayout.LayoutParams(0,-2,1));Button selectAll=button("全选当前",false);selectAll.setOnClickListener(v->{for(LibraryItem item:visibleDocs)selectedIds.add(item.id);populate();});LinearLayout.LayoutParams sap=new LinearLayout.LayoutParams(-2,-2);sap.leftMargin=dp(8);batchBar.addView(selectAll,sap);content.addView(batchBar);space(content,7);
+        content.addView(folderRows);space(content,6);
         list=new ListView(this);list.setDivider(null);list.setDividerHeight(dp(10));list.setSelector(new ColorDrawable(Color.TRANSPARENT));list.setClipToPadding(false);list.setPadding(0,0,0,dp(24));list.addHeaderView(content,null,false);libraryAdapter=new LibraryListAdapter(list,trashMode);list.setAdapter(libraryAdapter);
-        folderNavigation=new LibrarySidebar(this,wideLibrary,(folder,trash)->{selectedFolder=folder;trashMode=trash;if(trash){favoritesOnly=false;selectedTag="";}batchMode=false;selectedIds.clear();showLibrary();});
+        folderNavigation=new LibrarySidebar(this,wideLibrary,(folder,trash)->{selectedFolder=folder;filter="";trashMode=trash;if(trash){favoritesOnly=false;selectedTag="";}batchMode=false;selectedIds.clear();showLibrary();});
         folderHost=column();folderStamp="";View folders=folderHost;
         if(wideLibrary){LinearLayout body=row();body.setGravity(Gravity.TOP);LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(dp(220),-1);side.rightMargin=dp(18);body.addView(folders,side);body.addView(list,new LinearLayout.LayoutParams(0,-1,1));root.addView(body,new LinearLayout.LayoutParams(-1,0,1));}
         else{root.addView(folders,new LinearLayout.LayoutParams(-1,dp(47)));root.addView(list,new LinearLayout.LayoutParams(-1,0,1));}
@@ -214,23 +223,124 @@ public class MainActivity extends ThemedActivity {
     private void populate() {
         if(current!=null||list==null)return;ArrayList<LibraryItem> source=new ArrayList<>();for(LibraryItem item:docs)if(item.isTrashed()==trashMode)source.add(item);
         refreshFolderNavigation();
-        LibraryQuery.Filter wanted=new LibraryQuery.Filter().keyword(filter).folder(LibrarySidebar.UNFILED.equals(selectedFolder)?"":selectedFolder).unfiledOnly(LibrarySidebar.UNFILED.equals(selectedFolder)).tag(selectedTag).favoriteOnly(favoritesOnly).includeTrashed(true);
+        boolean searching=!filter.trim().isEmpty();
+        LibraryQuery.Filter wanted=new LibraryQuery.Filter().keyword(filter).folderId(!trashMode&&!searching&&!LibrarySidebar.UNFILED.equals(selectedFolder)?selectedFolder:"").rootOnly(!trashMode&&!searching&&selectedFolder.isEmpty()).unfiledOnly(!trashMode&&!searching&&LibrarySidebar.UNFILED.equals(selectedFolder)).tag(selectedTag).favoriteOnly(favoritesOnly).includeTrashed(true);
         visibleDocs.clear();visibleDocs.addAll(LibraryQuery.apply(source,wanted,librarySort));
-        counter.setText((trashMode?"最近删除":"我的资料")+"  ·  "+visibleDocs.size()+" 项");
+        refreshFolderRows();
+        counter.setText((trashMode?"最近删除":"我的资料")+"  ·  "+(visibleFolderCount>0?visibleFolderCount+" 个文件夹 · ":"")+visibleDocs.size()+" 份资料");
         selectedIds.retainAll(idsOf(docs));batchBar.setVisibility(batchMode&&!visibleDocs.isEmpty()?View.VISIBLE:View.GONE);if(libraryAdapter!=null)libraryAdapter.publish(visibleDocs,!docs.isEmpty());
     }
     private void refreshFolderNavigation(){
         if(folderHost==null||folderNavigation==null)return;
         StringBuilder stamp=new StringBuilder(selectedFolder).append('|').append(trashMode);
-        for(LibraryItem item:docs)stamp.append('|').append(item.id).append(':').append(item.folder).append(':').append(item.isTrashed());
+        for(LibraryItem item:docs)stamp.append('|').append(item.id).append(':').append(item.folderId).append(':').append(item.isTrashed());
+        for(LibraryFolder folder:libraryFolders)stamp.append('|').append(folder.id).append(':').append(folder.parentId).append(':').append(folder.name);
         String next=stamp.toString();if(next.equals(folderStamp))return;folderStamp=next;
-        folderHost.removeAllViews();folderHost.addView(folderNavigation.build(docs,selectedFolder,trashMode),new LinearLayout.LayoutParams(-1,-1));
+        folderHost.removeAllViews();folderHost.addView(folderNavigation.build(docs,libraryFolders,selectedFolder,trashMode),new LinearLayout.LayoutParams(-1,-1));
     }
-    private String metadata(LibraryItem d){String base=d.isNote()?("infinite".equals(d.paper)?"无限画布":d.paper)+" · "+("grid".equals(d.template)?"网格":"ruled".equals(d.template)?"横线":"空白"):d.pages+" 页 · "+size(d.size)+("PDF".equals(d.format)?"":" · 文字排版");if(!d.folder.isEmpty())base+=" · "+d.folder;if(d.favorite)base+=" · ★";return base;}
+    private LibraryFolder libraryFolder(String id){for(LibraryFolder folder:libraryFolders)if(folder.id.equals(id))return folder;return null;}
+    private String folderPath(String id){
+        ArrayList<String> names=new ArrayList<>();HashSet<String> seen=new HashSet<>();
+        while(id!=null&&!id.isEmpty()&&seen.add(id)){LibraryFolder folder=libraryFolder(id);if(folder==null)break;names.add(0,folder.name);id=folder.parentId;}
+        return android.text.TextUtils.join(" › ",names);
+    }
+    private void refreshFolderRows(){
+        visibleFolderCount=0;if(folderRows==null)return;folderRows.removeAllViews();if(trashMode)return;
+        LinearLayout heading=row();
+        if(!selectedFolder.isEmpty()&&!LibrarySidebar.UNFILED.equals(selectedFolder)){
+            LibraryFolder currentFolder=libraryFolder(selectedFolder);
+            Button up=chip("‹ 返回上一级",false,v->{selectedFolder=currentFolder==null?"":currentFolder.parentId;showLibrary();});heading.addView(up);
+            TextView crumb=text("全部资料 › "+folderPath(selectedFolder),14,INK);crumb.setSingleLine(true);crumb.setEllipsize(TextUtils.TruncateAt.START);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);cp.leftMargin=dp(9);heading.addView(crumb,cp);
+        }else if(selectedFolder.isEmpty()){
+            TextView crumb=text("全部资料",16,INK);crumb.setTypeface(null,1);heading.addView(crumb,new LinearLayout.LayoutParams(0,-2,1));
+        }else{
+            TextView crumb=text("未分类",16,INK);crumb.setTypeface(null,1);heading.addView(crumb,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        if(!LibrarySidebar.UNFILED.equals(selectedFolder)){
+            Button create=chip("＋ 文件夹",false,v->createLibraryFolder());heading.addView(create);
+        }
+        folderRows.addView(heading);space(folderRows,8);
+        if(LibrarySidebar.UNFILED.equals(selectedFolder)||!filter.trim().isEmpty())return;
+        ArrayList<LibraryFolder> children=new ArrayList<>();for(LibraryFolder folder:libraryFolders)if(folder.parentId.equals(selectedFolder))children.add(folder);
+        children.sort((a,b)->a.name.compareToIgnoreCase(b.name));
+        visibleFolderCount=children.size();
+        for(LibraryFolder folder:children){
+            LinearLayout card=row();card.setPadding(dp(14),dp(7),dp(7),dp(7));card.setBackground(shape(AppColors.SURFACE,15));
+            TextView name=text("📁  "+folder.name,15,INK);name.setTypeface(null,1);name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.END);card.addView(name,new LinearLayout.LayoutParams(0,dp(43),1));name.setGravity(Gravity.CENTER_VERTICAL);
+            IconButton more=icon("more","管理文件夹",v->manageLibraryFolder(folder));card.addView(more,new LinearLayout.LayoutParams(dp(44),dp(44)));
+            card.setOnClickListener(v->{selectedFolder=folder.id;showLibrary();});folderRows.addView(card);space(folderRows,7);
+        }
+    }
+    private boolean folderNameValid(String name,String parentId,String exceptId){
+        if(!LibraryItem.hasVisibleText(name)||name.length()>100){toast("文件夹名称需为 1 至 100 个字符");return false;}
+        for(LibraryFolder other:libraryFolders)if(other.parentId.equals(parentId)&&!other.id.equals(exceptId)&&other.name.equalsIgnoreCase(name)){toast("同级已有同名文件夹");return false;}
+        return true;
+    }
+    private void createLibraryFolder(){
+        if(!ensureWritable())return;
+        String parent=selectedFolder;
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("文件夹名称");
+        new AlertDialog.Builder(this).setTitle("新建文件夹").setView(input).setNegativeButton("取消",null).setPositiveButton("创建",(dialog,which)->{
+            String name=input.getText().toString().trim();if(!folderNameValid(name,parent,""))return;
+            libraryFolders.add(new LibraryFolder(UUID.randomUUID().toString(),parent,name));if(save())showLibrary();
+        }).show();
+    }
+    private void renameLibraryFolder(LibraryFolder folder){
+        if(!ensureWritable())return;
+        EditText input=new EditText(this);input.setSingleLine(true);input.setText(folder.name);input.setSelection(input.length());
+        new AlertDialog.Builder(this).setTitle("重命名文件夹").setView(input).setNegativeButton("取消",null).setPositiveButton("保存",(dialog,which)->{
+            String name=input.getText().toString().trim();if(!folderNameValid(name,folder.parentId,folder.id))return;
+            folder.name=name;for(LibraryItem item:docs)if(folder.id.equals(item.folderId))item.folder=name;
+            if(save())showLibrary();
+        }).show();
+    }
+    private void manageLibraryFolder(LibraryFolder folder){
+        new AlertDialog.Builder(this).setTitle(folder.name).setItems(new String[]{"重命名","移动文件夹","删除空文件夹"},(dialog,index)->{
+            if(index==0)renameLibraryFolder(folder);
+            else if(index==1)moveLibraryFolder(folder);
+            else if(ensureWritable()){
+                for(LibraryFolder child:libraryFolders)if(child.parentId.equals(folder.id)){toast("请先移走子文件夹，再删除空文件夹");return;}
+                for(LibraryItem item:docs)if(item.folderId.equals(folder.id)){toast("文件夹仍有关联资料（含最近删除），请先移动或处理这些资料");return;}
+                libraryFolders.remove(folder);if(save())showLibrary();
+            }
+        }).setNegativeButton("取消",null).show();
+    }
+    private void moveLibraryFolder(LibraryFolder folder){
+        if(!ensureWritable())return;ArrayList<LibraryFolder> choices=new ArrayList<>();
+        for(LibraryFolder candidate:libraryFolders){String id=candidate.id;boolean descendant=false;
+            while(!id.isEmpty()){if(id.equals(folder.id)){descendant=true;break;}LibraryFolder parent=libraryFolder(id);if(parent==null)break;id=parent.parentId;}
+            if(!descendant)choices.add(candidate);
+        }
+        choices.sort((a,b)->folderPath(a.id).compareToIgnoreCase(folderPath(b.id)));
+        ArrayList<String> names=new ArrayList<>();names.add("全部资料（顶层）");for(LibraryFolder choice:choices)names.add(folderPath(choice.id));
+        new AlertDialog.Builder(this).setTitle("移动文件夹到").setItems(names.toArray(new String[0]),(dialog,index)->{
+            String parent=index==0?"":choices.get(index-1).id;if(!folderNameValid(folder.name,parent,folder.id))return;
+            folder.parentId=parent;if(save())showLibrary();
+        }).setNegativeButton("取消",null).show();
+    }
+    private void chooseDocumentFolder(Collection<LibraryItem> selected){
+        if(!ensureWritable())return;
+        ArrayList<LibraryFolder> choices=new ArrayList<>(libraryFolders);choices.sort((a,b)->folderPath(a.id).compareToIgnoreCase(folderPath(b.id)));
+        ArrayList<String> names=new ArrayList<>();names.add("未分类");for(LibraryFolder folder:choices)names.add(folderPath(folder.id));
+        new AlertDialog.Builder(this).setTitle("移动到文件夹").setItems(names.toArray(new String[0]),(dialog,index)->{
+            LibraryFolder target=index==0?null:choices.get(index-1);long now=System.currentTimeMillis();
+            for(LibraryItem item:selected){item.folderId=target==null?"":target.id;item.folder=target==null?"":target.name;item.modified=now;}
+            if(save()){selectedIds.clear();batchMode=false;showLibrary();}
+        }).setNegativeButton("取消",null).show();
+    }
+    private void assignLegacyFolderName(LibraryItem item,String name){
+        String clean=name==null?"":name.trim();
+        if(clean.isEmpty()){item.folder="";item.folderId="";return;}
+        LibraryFolder found=null;for(LibraryFolder folder:libraryFolders)if(folder.parentId.isEmpty()&&folder.name.equals(clean)){found=folder;break;}
+        if(found==null){found=new LibraryFolder(UUID.randomUUID().toString(),"",clean);libraryFolders.add(found);}
+        item.folder=clean;item.folderId=found.id;
+    }
+    private String metadata(LibraryItem d){String base=d.isNote()?("infinite".equals(d.paper)?"无限画布":d.paper)+" · "+("grid".equals(d.template)?"网格":"ruled".equals(d.template)?"横线":"空白"):d.pages+" 页 · "+size(d.size)+("PDF".equals(d.format)?"":" · 文字排版");if(!d.folder.isEmpty())base+=" · "+(d.folderId.isEmpty()?d.folder:folderPath(d.folderId));if(d.favorite)base+=" · ★";return base;}
     private void createNote(){
         if(!ensureWritable())return;
         trackDocumentDialog(NoteDialogs.create(this,(name,template,paper)->{
             LibraryItem d=new LibraryItem();d.id=UUID.randomUUID().toString();d.name=name;d.originalName=name;d.hash="";d.type="note";d.format="NOTE";d.template=template;d.paper=paper;d.pages=1;d.created=d.modified=d.opened=System.currentTimeMillis();
+            LibraryFolder destination=libraryFolder(selectedFolder);if(destination!=null){d.folderId=destination.id;d.folder=destination.name;}
             try{NoteStore.create(this,d.id,template,paper);docs.add(d);if(!save()){docs.remove(d);NoteStore.delete(this,d.id);return;}populate();open(d);}catch(IOException e){trackDocumentDialog(ReaderDialogs.message(this,"创建失败","无法保存笔记，请检查本机可用空间。",true));}
         }));
     }
@@ -238,11 +348,11 @@ public class MainActivity extends ThemedActivity {
     private File file(LibraryItem d) {return new File(getFilesDir(),d.id+".pdf");}
     private void load() {
         String activeId=current==null?null:current.id;
-        LibraryStore.State state=LibraryStore.load(this);docs.clear();docs.addAll(state.items);librarySaveAllowed=state.allowSave;libraryWarning=state.warning;libraryRevision=state.revision;
+        LibraryStore.State state=LibraryStore.load(this);docs.clear();docs.addAll(state.items);libraryFolders.clear();libraryFolders.addAll(state.folders);librarySaveAllowed=state.allowSave;libraryWarning=state.warning;libraryRevision=state.revision;
         if(activeId!=null){current=null;for(LibraryItem item:docs)if(activeId.equals(item.id)&&!item.isTrashed()){current=item;break;}}
     }
     private boolean save() {
-        if(!librarySaveAllowed){load();refreshAfterReload();return false;}try{libraryRevision=LibraryStore.saveIfRevision(this,libraryRevision,docs);return true;}catch(LibraryStore.StaleIndexException stale){load();refreshAfterReload();toast("资料库已在后台更新，本次改动未保存");return false;}catch(IOException|RuntimeException e){load();refreshAfterReload();toast("资料库保存失败，请检查本机空间");return false;}
+        if(!librarySaveAllowed){load();refreshAfterReload();return false;}try{libraryRevision=LibraryStore.saveIfRevision(this,libraryRevision,docs,libraryFolders);return true;}catch(LibraryStore.StaleIndexException stale){load();refreshAfterReload();toast("资料库已在后台更新，本次改动未保存");return false;}catch(IOException|RuntimeException e){load();refreshAfterReload();toast("资料库保存失败，请检查本机空间");return false;}
     }
     private void refreshAfterReload(){if(pdfView!=null&&current==null){showLibrary();return;}if(current==null)populate();}
     private void pick() {
@@ -254,7 +364,7 @@ public class MainActivity extends ThemedActivity {
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
-        if(request!=PICK&&request!=CREATE_BACKUP&&request!=OPEN_BACKUP&&request!=EXPORT_PDF&&request!=EXPORT_PNG)return;
+        if(request!=PICK&&request!=CREATE_BACKUP&&request!=OPEN_BACKUP&&request!=EXPORT_PDF&&request!=EXPORT_PNG&&request!=PICK_PDF_TEXT)return;
         if(!initialized){pendingPickerKind=request;pendingPickerDestination=data.getData();}
         else dispatchPickerResult(request,data.getData());
     }
@@ -263,6 +373,28 @@ public class MainActivity extends ThemedActivity {
         else if(kind==CREATE_BACKUP)startBackupExport(destination);
         else if(kind==OPEN_BACKUP)startBackupRestore(destination);
         else if(kind==EXPORT_PDF||kind==EXPORT_PNG)completeExportPicker(kind,destination);
+        else if(kind==PICK_PDF_TEXT)readPdfTextFile(destination);
+    }
+    private void showPdfTextTools(){
+        if(readerActions==null||current==null)return;final ReaderActions actions=readerActions;
+        new AlertDialog.Builder(this).setTitle("PDF 文字框").setItems(new String[]{"输入或粘贴文字","从 TXT 文件添加","撤销文字修改"},(dialog,index)->{
+            if(readerActions!=actions)return;
+            if(index==0){selectInkMode(0);actions.showAddText();}
+            else if(index==1){Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain");
+                try{startActivityForResult(intent,PICK_PDF_TEXT);}catch(ActivityNotFoundException missing){toast("没有可用的系统文件选择器");}}
+            else if(!actions.undoTextEdit())toast("没有可撤销的文字修改");
+        }).setNegativeButton("取消",null).show();
+    }
+    private void readPdfTextFile(Uri uri){
+        final ReaderActions actions=readerActions;final LibraryItem doc=current;
+        if(actions==null||doc==null){toast("请先打开需要添加文字的 PDF");return;}
+        final Context app=getApplicationContext();toast("正在读取 TXT…");
+        worker.execute(()->{try(InputStream input=app.getContentResolver().openInputStream(uri)){
+            final String value=PdfTextImport.read(input);runOnUiThread(()->{
+                if(dead||readerActions!=actions||current==null||!doc.id.equals(current.id))return;
+                actions.whenMetadataReady(()->{if(!dead&&readerActions==actions){selectInkMode(0);actions.showAddText(value);}});
+            });
+        }catch(IOException|RuntimeException problem){runOnUiThread(()->{if(!dead&&readerActions==actions)toast("TXT 读取失败："+(problem.getMessage()==null?"请检查文件编码或重新选择":problem.getMessage()));});}});
     }
     private void completeExportPicker(int kind,Uri destination){
         final ReaderActions actions=readerActions;final LibraryItem doc=current;
@@ -279,10 +411,11 @@ public class MainActivity extends ThemedActivity {
     private void chooseMetadata(String title,List<String> values,boolean folder){ArrayList<String> choices=new ArrayList<>();choices.add("全部");choices.addAll(values);new AlertDialog.Builder(this).setTitle(title).setItems(choices.toArray(new String[0]),(d,which)->{String selected=which==0?"":choices.get(which);if(folder)selectedFolder=selected;else selectedTag=selected;showLibrary();}).setNegativeButton("取消",null).show();}
     private Set<String> idsOf(Collection<LibraryItem> items){HashSet<String> ids=new HashSet<>();for(LibraryItem item:items)ids.add(item.id);return ids;}
     private boolean ensureWritable(){if(!initialized){toast("资料库正在检查，请稍候");return false;}if(librarySaveAllowed)return true;trackDocumentDialog(ReaderDialogs.message(this,"资料库需要修复","索引原文已保留。请先使用“扫描修复”，确认本机文件后再新增或修改资料。",true));return false;}
-    private void showBatchActions(){if(!ensureWritable())return;if(selectedIds.isEmpty()){toast("请先选择文档");return;}trackDocumentDialog(DocumentDialogs.batchActions(this,selectedIds.size(),()->{long now=System.currentTimeMillis();for(LibraryItem item:docs)if(selectedIds.contains(item.id)){item.favorite=true;item.modified=now;}finishBatch();},()->trackDocumentDialog(DocumentDialogs.organize(this,"",Collections.emptyList(),(folder,tags)->{long now=System.currentTimeMillis();for(LibraryItem item:docs)if(selectedIds.contains(item.id)){item.folder=folder;item.tags.clear();item.tags.addAll(LibraryItem.cleanedTags(tags));item.modified=now;}finishBatch();})),()->{long now=System.currentTimeMillis();for(LibraryItem item:docs)if(selectedIds.contains(item.id)){thumbnails.invalidate(item.id);TrashManager.moveToTrash(item,now);}finishBatch();}));}
+    private void showBatchActions(){if(!ensureWritable())return;if(selectedIds.isEmpty()){toast("请先选择文档");return;}trackDocumentDialog(DocumentDialogs.batchActions(this,selectedIds.size(),()->{long now=System.currentTimeMillis();for(LibraryItem item:docs)if(selectedIds.contains(item.id)){item.favorite=true;item.modified=now;}finishBatch();},()->{ArrayList<LibraryItem> chosen=new ArrayList<>();for(LibraryItem item:docs)if(selectedIds.contains(item.id))chosen.add(item);chooseDocumentFolder(chosen);},()->{long now=System.currentTimeMillis();for(LibraryItem item:docs)if(selectedIds.contains(item.id)){thumbnails.invalidate(item.id);TrashManager.moveToTrash(item,now);}finishBatch();}));}
     private void finishBatch(){finishBatch(false);}
     private void finishBatch(boolean afterDelete){save();selectedIds.clear();batchMode=false;showLibrary(afterDelete);}
-    private void showLibraryTools(){trackDocumentDialog(DocumentDialogs.tools(this,this::chooseBackupDestination,this::chooseBackupSource,()->{trashMode=true;batchMode=false;favoritesOnly=false;selectedFolder="";selectedTag="";selectedIds.clear();showLibrary();},this::rebuildLibrary,null,null,null,null,()->{reloadLibraryOnResume=true;startActivity(new Intent(this,AppearanceActivity.class));},this::showFaultReport));}
+    private void openGlobalSearch(){reloadLibraryOnResume=true;startActivity(new Intent(this,GlobalSearchActivity.class));}
+    private void showLibraryTools(){trackDocumentDialog(DocumentDialogs.tools(this,this::chooseBackupDestination,this::chooseBackupSource,()->{trashMode=true;batchMode=false;favoritesOnly=false;selectedFolder="";selectedTag="";selectedIds.clear();showLibrary();},this::rebuildLibrary,this::openGlobalSearch,null,null,null,()->{reloadLibraryOnResume=true;startActivity(new Intent(this,AppearanceActivity.class));},this::showFaultReport));}
     private void promptNewFaultReport(){
         if(dead||isFinishing()||!CrashDiagnostics.claimNewFatalPrompt(this))return;
         new AlertDialog.Builder(this).setTitle("发现上次运行的故障记录")
@@ -423,7 +556,7 @@ public class MainActivity extends ThemedActivity {
             for(RowHolder holder:rows){if(holder.token!=null){holder.token.cancel();holder.token=null;}holder.image.setImageDrawable(null);}
             rows.clear();
         }
-        @Override public int getCount(){return disposed?0:Math.max(1,snapshot.size());}
+        @Override public int getCount(){return disposed?0:snapshot.isEmpty()&&visibleFolderCount>0?0:Math.max(1,snapshot.size());}
         @Override public LibraryItem getItem(int position){return disposed||position<0||position>=snapshot.size()?null:snapshot.get(position);}
         @Override public long getItemId(int position){return position;}
         @Override public boolean isEnabled(int position){return getItem(position)!=null;}
@@ -454,7 +587,10 @@ public class MainActivity extends ThemedActivity {
         trackDocumentDialog(DocumentDialogs.libraryActions(this,d.name,metadata(d),d.page+1,d.pages,d.isNote(),d.format,d.favorite,d.folder,d.tags,
             ()->open(d),
             ()->trackDocumentDialog(DocumentDialogs.rename(this,d.name,name->{if(!ensureWritable())return;d.name=name;d.modified=System.currentTimeMillis();save();populate();})),
-            ()->trackDocumentDialog(DocumentDialogs.organize(this,d.folder,d.tags,(folder,tags)->{if(!ensureWritable())return;d.folder=folder;d.tags.clear();d.tags.addAll(LibraryItem.cleanedTags(tags));d.modified=System.currentTimeMillis();save();showLibrary();})),
+            ()->new AlertDialog.Builder(this).setTitle("整理资料").setItems(new String[]{"移动到文件夹","编辑文件夹名称与标签"},(dialog,which)->{
+                if(which==0)chooseDocumentFolder(Collections.singletonList(d));
+                else trackDocumentDialog(DocumentDialogs.organize(this,d.folder,d.tags,(folder,tags)->{if(!ensureWritable())return;assignLegacyFolderName(d,folder);d.tags.clear();d.tags.addAll(LibraryItem.cleanedTags(tags));d.modified=System.currentTimeMillis();save();showLibrary();}));
+            }).show(),
             ()->{if(!ensureWritable())return;d.favorite=!d.favorite;d.modified=System.currentTimeMillis();save();populate();},
             ()->{if(!ensureWritable())return;CrashDiagnostics.markStage("删除准备");thumbnails.invalidate(d.id);TrashManager.moveToTrash(d,System.currentTimeMillis());selectedIds.remove(d.id);if(save())showLibrary(true);}));
     }
@@ -505,7 +641,8 @@ public class MainActivity extends ThemedActivity {
             if(inkMode==mode&&mode!=0){penSettings(mode,v);return;}selectInkMode(mode);
         });if(mode!=0)b.setOnLongClickListener(v->{selectInkMode(mode);penSettings(mode,v);return true;});inkButtons.add(b);addIcon(toolbar,b);}
         View divider=new View(this);divider.setBackgroundColor(AppColors.BORDER);LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(dp(1),dp(22));gap.setMargins(dp(5),0,dp(5),0);toolbar.addView(divider,gap);
-        undoButton=icon("undo",twoFingerUndo?"撤销本页编辑；也可双指轻点页面":"撤销本页编辑",v->{if(pdfView!=null)pdfView.undo();});redoButton=icon("redo","重做本页编辑",v->{if(pdfView!=null)pdfView.redo();});addIcon(toolbar,undoButton);addIcon(toolbar,redoButton);
+        addIcon(toolbar,icon("text","添加或管理 PDF 文字框",v->showPdfTextTools()));
+        undoButton=icon("undo",twoFingerUndo?"撤销本页笔迹；也可双指轻点页面":"撤销本页笔迹",v->{if(pdfView!=null)pdfView.undo();});redoButton=icon("redo","重做本页笔迹",v->{if(pdfView!=null)pdfView.redo();});addIcon(toolbar,undoButton);addIcon(toolbar,redoButton);
         colorButton=new ColorSwatch(this,inkColor,"笔迹颜色与调色盘");colorButton.setOnClickListener(v->{if(ToolPreferences.pdfToolName(inkMode)==null)selectInkMode(1);penSettings(inkMode,v);});colorButton.setOnLongClickListener(v->{if(ToolPreferences.pdfToolName(inkMode)==null)selectInkMode(1);penSettings(inkMode,v);return true;});toolbar.addView(colorButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         stylusButton=icon("stylus","切换仅手写笔绘制",v->{stylusOnly=!stylusOnly;getPreferences(0).edit().putBoolean("stylusOnly",stylusOnly).apply();applyTool();toast(stylusOnly?"仅手写笔绘制；手指滚动与翻页":"已允许手指绘制；双指可以移动页面");});addIcon(toolbar,stylusButton);
         scroll.addView(toolbar);strip.addView(scroll,new LinearLayout.LayoutParams(0,dp(48),1));
@@ -722,7 +859,7 @@ public class MainActivity extends ThemedActivity {
     private void render(int page){if(pdfView!=null)pdfView.jumpTo(page);}
     private void releaseView(){dismissToolPopup();closeReaderDialog();closeSearch();if(readerActions!=null){readerActions.close();readerActions=null;}if(exportProgress!=null){exportProgress.dismiss();exportProgress=null;}if(documentDialog!=null){documentDialog.dismiss();documentDialog=null;}if(pdfView!=null){pdfView.dispose();pdfView=null;}readerHeader=null;headerToggle=null;}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-    @Override public void onBackPressed(){if(toolPopup!=null&&toolPopup.isShowing()){dismissToolPopup();return;}if(pdfView!=null&&pdfView.isPickingColor()){pdfView.cancelColorPick();return;}if(readerActions!=null&&readerActions.handleBack())return;if(current!=null){refreshModified(current);showLibrary();return;}if(trashMode||batchMode){trashMode=false;batchMode=false;selectedIds.clear();showLibrary();return;}super.onBackPressed();}
+    @Override public void onBackPressed(){if(toolPopup!=null&&toolPopup.isShowing()){dismissToolPopup();return;}if(pdfView!=null&&pdfView.isPickingColor()){pdfView.cancelColorPick();return;}if(readerActions!=null&&readerActions.handleBack())return;if(current!=null){refreshModified(current);showLibrary();return;}if(trashMode||batchMode){trashMode=false;batchMode=false;selectedIds.clear();showLibrary();return;}if(!selectedFolder.isEmpty()){LibraryFolder folder=libraryFolder(selectedFolder);selectedFolder=folder==null?"":folder.parentId;showLibrary();return;}super.onBackPressed();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(!initialized){if(pendingStartupState!=null)out.putAll(pendingStartupState);out.putParcelable("pendingPickerDestination",pendingPickerDestination);out.putInt("pendingPickerKind",pendingPickerKind);return;}out.putString("libraryFilter",filter);out.putString("libraryFolder",selectedFolder);out.putString("libraryTag",selectedTag);out.putBoolean("libraryFavorites",favoritesOnly);out.putBoolean("libraryTrash",trashMode);out.putBoolean("libraryBatch",batchMode);out.putString("librarySort",librarySort.name());out.putStringArrayList("librarySelection",new ArrayList<>(selectedIds));if(importSession!=null)out.putString("importSession",importSession.id());if(backupSession!=null)out.putString("backupSession",backupSession.id());if(!pendingImportOfferId.isEmpty())out.putString("pendingImportOffer",pendingImportOfferId);if(current!=null){out.putString("doc",current.id);out.putBoolean("headerCollapsed",headerCollapsed);out.putString("readerQuery",searchDialog==null?readerQuery:searchDialog.getQuery());}out.putString("exportDocumentId",exportDocumentId);out.putInt("exportFrom",exportFrom);out.putInt("exportTo",exportTo);out.putBoolean("exportSigned",exportSigned);out.putParcelable("pendingPickerDestination",pendingPickerDestination);out.putInt("pendingPickerKind",pendingPickerKind);}
     @Override protected void onPause(){dismissToolPopup();closeReaderDialog();closeSearch();if(readerActions!=null)readerActions.pauseDialogs();if(pdfView!=null)pdfView.pause();if(initialized){if(current!=null)refreshModified(current);save();}super.onPause();}
     @Override protected void onResume(){super.onResume();stylusOnly=getPreferences(0).getBoolean("stylusOnly",true);twoFingerUndo=getPreferences(0).getBoolean("twoFingerUndo",true);if(!initialized)return;if(reloadLibraryOnResume){reloadLibraryOnResume=false;load();if(current==null){showLibrary();return;}}if(!lastOpenedNoteId.isEmpty()){for(LibraryItem item:docs)if(item.id.equals(lastOpenedNoteId)){refreshModified(item);if(thumbnails!=null)thumbnails.invalidate(item.id);break;}lastOpenedNoteId="";save();}if(current==null)populate();}

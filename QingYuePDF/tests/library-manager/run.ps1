@@ -5,6 +5,7 @@ $production = Join-Path $project 'app/src/main/java/cn/qingyue/pdf'
 New-Item -ItemType Directory -Force -Path $BuildDirectory | Out-Null
 $sources = @(
     (Join-Path $production 'LibraryItem.java'),
+    (Join-Path $production 'LibraryFolder.java'),
     (Join-Path $production 'LibraryIndex.java'),
     (Join-Path $production 'LibraryStore.java'),
     (Join-Path $production 'TrashManager.java'),

@@ -14,6 +14,8 @@ public final class LibraryQuery {
     public static final class Filter {
         public String keyword = "";
         public String folder = "";
+        public String folderId = "";
+        public boolean rootOnly;
         public String tag = "";
         public boolean favoriteOnly;
         public boolean includeTrashed;
@@ -21,6 +23,8 @@ public final class LibraryQuery {
 
         public Filter keyword(String value) { keyword = safe(value); return this; }
         public Filter folder(String value) { folder = safe(value); return this; }
+        public Filter folderId(String value) { folderId = safe(value); return this; }
+        public Filter rootOnly(boolean value) { rootOnly = value; return this; }
         public Filter tag(String value) { tag = safe(value); return this; }
         public Filter favoriteOnly(boolean value) { favoriteOnly = value; return this; }
         public Filter includeTrashed(boolean value) { includeTrashed = value; return this; }
@@ -41,6 +45,8 @@ public final class LibraryQuery {
                 if (!wanted.includeTrashed && item.isTrashed()) continue;
                 if (wanted.favoriteOnly && !item.favorite) continue;
                 if (wanted.unfiledOnly && !normalize(item.folder).isEmpty()) continue;
+                if (wanted.rootOnly && !safe(item.folderId).isEmpty()) continue;
+                if (!wanted.folderId.isEmpty() && !wanted.folderId.equals(item.folderId)) continue;
                 if (!wanted.unfiledOnly && !folder.isEmpty() && !folder.equals(normalize(item.folder))) continue;
                 if (!tag.isEmpty() && !hasTag(item, tag)) continue;
                 if (!keyword.isEmpty() && !matches(item, keyword)) continue;

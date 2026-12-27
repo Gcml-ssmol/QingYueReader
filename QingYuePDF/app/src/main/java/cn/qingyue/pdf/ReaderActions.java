@@ -5,6 +5,9 @@ import android.content.*;
 import android.net.Uri;
 import android.os.*;
 import android.widget.Toast;
+import android.widget.*;
+import android.graphics.Color;
+import android.text.InputType;
 import android.view.ActionMode;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -24,9 +27,11 @@ public final class ReaderActions implements AutoCloseable {
     private ActionMode selectionActionMode;
     private AtomicBoolean activeExport;private SourceConsumer sourceConsumer;private ReaderDialogs.AdvancedToolSelection toolSelection;
     private final ArrayList<Runnable> metadataCallbacks=new ArrayList<>();
+    private final ArrayList<java.util.List<ReaderDocument.TextBox>> textUndo=new ArrayList<>();
+    private String pendingText;private int pendingColor;private float pendingSize;
 
     public ReaderActions(Activity owner,PdfReaderView view,File pdf,File directory,String documentId,String documentName,int pageCount){
-        if(owner==null||view==null||pdf==null||directory==null)throw new IllegalArgumentException("Reader actions input");this.owner=owner;this.view=view;this.pdf=pdf;this.directory=directory;this.documentId=documentId;this.documentName=documentName==null?"":documentName;this.pageCount=pageCount;this.searchSession=PdfSearchDialog.retainedSession(pdf);loadMetadata();
+        if(owner==null||view==null||pdf==null||directory==null)throw new IllegalArgumentException("Reader actions input");this.owner=owner;this.view=view;this.pdf=pdf;this.directory=directory;this.documentId=documentId;this.documentName=documentName==null?"":documentName;this.pageCount=pageCount;this.searchSession=PdfSearchDialog.retainedSession(pdf);view.setTextBoxListener(new PdfReaderView.TextBoxListener(){public void selected(ReaderDocument.TextBox box){editText(box,null);}public void moved(ReaderDocument.TextBox box,float x,float y){if(!requireWritableMetadata())return;try{recordTextUndo();document.updateTextBox(box,box.text,box.color,x,y,box.size);textChanged();}catch(RuntimeException problem){toast("文字框移动失败，请重试");}}public void placed(int page,float x,float y){if(pendingText!=null&&requireWritableMetadata()){try{ReaderDocument.TextBox preview=new ReaderDocument.TextBox("preview",page,pendingText,pendingColor,0,0,pendingSize,0);float maxX=Math.max(0,1-PdfTextBoxes.estimatedWidth(preview)),maxY=Math.max(0,view.pageHeight(page)-PdfTextBoxes.lines(pendingText).size()*PdfTextBoxes.lineHeight(preview));recordTextUndo();document.addTextBox(page,pendingText,pendingColor,Math.min(x,maxX),Math.min(y,maxY),pendingSize);if(PdfTextBoxes.estimatedWidth(preview)>1)toast("文字行过长，可点击文字框编辑并换行");pendingText=null;textChanged();}catch(RuntimeException problem){toast("文字框数量已达上限或内容无效");}}}});loadMetadata();
     }
     public void setSourceConsumer(SourceConsumer consumer){sourceConsumer=consumer;}
     public void setAdvancedToolSelection(ReaderDialogs.AdvancedToolSelection selection){toolSelection=selection;}
@@ -38,7 +43,7 @@ public final class ReaderActions implements AutoCloseable {
     private void loadMetadata(){io.execute(()->{try{ReaderStore.Loaded loaded=ReaderStore.loadVersioned(directory,documentId);main.post(()->publishMetadata(loaded));try{ReaderStore.flushPending(directory,documentId);}catch(IOException ignored){} }catch(IOException|RuntimeException problem){main.post(()->{if(!closed){metadataReady=true;metadataWritable=false;toast("书签与文字高亮读取失败；为保护原数据，本次仅可阅读和复制");deliverMetadataCallbacks();}});}});}
     private void publishMetadata(ReaderStore.Loaded loaded){
         if(closed)return;
-        boolean published=ReaderStore.runIfCurrent(directory,documentId,loaded.revision,()->{document=loaded.document;documentRevision=loaded.revision;metadataReady=true;metadataWritable=true;view.setReaderDocument(document);});
+        boolean published=ReaderStore.runIfCurrent(directory,documentId,loaded.revision,()->{if(documentRevision!=loaded.revision)textUndo.clear();document=loaded.document;documentRevision=loaded.revision;metadataReady=true;metadataWritable=true;view.setReaderDocument(document);});
         if(published)deliverMetadataCallbacks();
         if(!published)loadMetadata();
     }
@@ -53,6 +58,27 @@ public final class ReaderActions implements AutoCloseable {
         catch(RuntimeException|LinkageError problem){CrashDiagnostics.markStage("导航创建");CrashDiagnostics.record(owner,"导航打开失败",problem);toast("导航未能打开，可在首页工具中查看故障记录");}
     }
     public void toggleBookmark(){if(!requireWritableMetadata())return;if(document.bookmarked(view.page())){document.removeBookmarkAt(view.page());toast("已取消当前页书签");}else{document.addBookmark(view.page(),"第 "+(view.page()+1)+" 页");toast("已添加当前页书签");}saveMetadata();}
+    public void showAddText(){showAddText("");}
+    /** Opens a multiline text editor, then lets the reader place its box on the PDF page. */
+    public void showAddText(String initialText){if(!requireWritableMetadata())return;editText(null,initialText);}
+    public boolean undoTextEdit(){if(!requireWritableMetadata()||textUndo.isEmpty())return false;document.replaceTextBoxes(textUndo.remove(textUndo.size()-1));textChanged();return true;}
+    private void recordTextUndo(){if(textUndo.size()>=30)textUndo.remove(0);textUndo.add(document.textBoxes());}
+    private void textChanged(){view.setReaderDocument(document);saveMetadata();}
+    private void editText(ReaderDocument.TextBox existing,String initial){
+        if(!requireWritableMetadata()||owner.isFinishing()||owner.isDestroyed())return;
+        android.content.SharedPreferences prefs=owner.getSharedPreferences("reader_text_style",Activity.MODE_PRIVATE);
+        LinearLayout form=new LinearLayout(owner);form.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*owner.getResources().getDisplayMetrics().density);form.setPadding(pad,pad,pad,pad);
+        EditText content=new EditText(owner);content.setHint("输入或粘贴多行文字");content.setMinLines(4);content.setMaxLines(12);content.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);content.setText(existing==null?initial:existing.text);form.addView(content);
+        EditText size=new EditText(owner);size.setHint("字号");size.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);size.setText(String.valueOf(existing==null?prefs.getInt("size",16):Math.round(existing.size*600)));form.addView(size);
+        EditText colorInput=new EditText(owner);colorInput.setHint("颜色 #RRGGBB");colorInput.setSingleLine(true);colorInput.setText(String.format(java.util.Locale.ROOT,"#%06X",(existing==null?prefs.getInt("color",Color.BLACK):existing.color)&0xffffff));form.addView(colorInput);
+        AlertDialog.Builder builder=new AlertDialog.Builder(owner).setTitle(existing==null?"添加文字":"编辑文字框").setView(form).setNegativeButton("取消",(d,w)->{});
+        if(existing!=null)builder.setNeutralButton("删除",(d,w)->{recordTextUndo();document.remove(existing.id);textChanged();});
+        AlertDialog dialog=builder.setPositiveButton(existing==null?"放置到页面":"保存",null).create();actionDialog=dialog;dialog.setOnDismissListener(ignored->{if(actionDialog==dialog)actionDialog=null;});dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{
+            String value=content.getText().toString();if(value.trim().isEmpty()||value.length()>8192)throw new IllegalArgumentException("文字须为 1–8192 个字符");int points=Integer.parseInt(size.getText().toString().trim());if(points<6||points>96)throw new IllegalArgumentException("字号须为 6–96 pt");int chosen=Color.parseColor(colorInput.getText().toString().trim());float normalized=points/600f;
+            prefs.edit().putInt("size",points).putInt("color",chosen).apply();if(existing==null){pendingText=value;pendingColor=chosen;pendingSize=normalized;view.beginTextPlacement();toast("点击 PDF 页面放置文字");}
+            else{recordTextUndo();document.updateTextBox(existing,value,chosen,existing.x,existing.y,normalized);textChanged();}dialog.dismiss();
+        }catch(RuntimeException invalid){toast(invalid.getMessage()==null?"请输入有效的文字、字号和颜色":invalid.getMessage());}}));dialog.show();
+    }
     public void beginTextSelection(){
         if(closed)return;final int page=view.page();toast("正在读取当前页文字…");io.execute(()->{try(PdfTextSearch search=new PdfTextSearch(owner.getApplicationContext())){PdfTextSearch.PageText text=search.extractPage(pdf,page);main.post(()->{if(closed||view.page()!=page)return;if(!text.hasText()){toast("当前页没有可选择文字；扫描件暂不支持文字选择");return;}view.beginTextSelection(text,this::showTextSelectionActions);toast("拖动文字即可选择");});}
             catch(IOException|RuntimeException problem){main.post(()->{if(!closed)toast("无法读取当前页文字；扫描件或受限制 PDF 不能选择");});}});
@@ -130,16 +156,16 @@ public final class ReaderActions implements AutoCloseable {
         if(revision<0){metadataReady=false;metadataWritable=false;toast("书签与高亮已在另一窗口更新，正在重新读取");loadMetadata();return;}
         documentRevision=revision;io.execute(()->{try{ReaderStore.saveStaged(directory,documentId,revision);}catch(IOException|RuntimeException problem){main.post(()->{if(!closed)toast("书签或文字高亮尚未保存，请检查空间后重试");});}});
     }
-    private boolean requireWritableMetadata(){if(!metadataReady){toast("正在读取书签与高亮，请稍后再试");return false;}if(!metadataWritable){toast("原书签数据无法读取，本次不会覆盖它");return false;}return true;}
+    private boolean requireWritableMetadata(){if(closed)return false;if(!metadataReady){toast("正在读取书签与高亮，请稍后再试");return false;}if(!metadataWritable){toast("原书签数据无法读取，本次不会覆盖它");return false;}return true;}
     private synchronized AtomicBoolean beginExport(ExportListener listener){if(activeExport!=null){fail(listener,"已有导出任务正在进行");return null;}activeExport=new AtomicBoolean();return activeExport;}
     private synchronized void finishExport(AtomicBoolean token){if(activeExport==token)activeExport=null;}
     private void fail(ExportListener listener,String message){if(listener!=null)main.post(()->{if(!closed)listener.failed(message);});}
     private static final class SignatureWarning extends IOException {}
-    public boolean handleBack(){if(view.isSelectingText()||selectionActionMode!=null){cancelTextSelection();return true;}if(actionDialog!=null&&actionDialog.isShowing()){dismissAction();return true;}if(searchDialog!=null&&searchDialog.isShowing()){dismissSearch();return true;}if(navigationDialog!=null&&navigationDialog.isShowing()){dismissNavigation();return true;}return false;}
-    public void pauseDialogs(){cancelTextSelection();dismissSearch();dismissNavigation();dismissAction();}
+    public boolean handleBack(){if(view.isPlacingText()){view.cancelTextPlacement();pendingText=null;return true;}if(view.isSelectingText()||selectionActionMode!=null){cancelTextSelection();return true;}if(actionDialog!=null&&actionDialog.isShowing()){dismissAction();return true;}if(searchDialog!=null&&searchDialog.isShowing()){dismissSearch();return true;}if(navigationDialog!=null&&navigationDialog.isShowing()){dismissNavigation();return true;}return false;}
+    public void pauseDialogs(){view.cancelTextPlacement();pendingText=null;cancelTextSelection();dismissSearch();dismissNavigation();dismissAction();}
     private void dismissSearch(){if(searchDialog!=null){searchDialog.dismiss();searchDialog=null;}}
     private void dismissNavigation(){if(navigationDialog!=null){navigationDialog.dismiss();navigationDialog=null;}}
     private void dismissAction(){if(actionDialog!=null){actionDialog.dismiss();actionDialog=null;}}
     private void toast(String value){if(!owner.isFinishing()&&!owner.isDestroyed())Toast.makeText(owner,value,Toast.LENGTH_LONG).show();}
-    @Override public void close(){if(closed)return;cancelExport();closed=true;metadataCallbacks.clear();pauseDialogs();view.cancelTextSelection();main.removeCallbacksAndMessages(null);io.shutdown();}
+    @Override public void close(){if(closed)return;cancelExport();closed=true;metadataCallbacks.clear();pauseDialogs();view.cancelTextSelection();view.setTextBoxListener(null);main.removeCallbacksAndMessages(null);io.shutdown();}
 }

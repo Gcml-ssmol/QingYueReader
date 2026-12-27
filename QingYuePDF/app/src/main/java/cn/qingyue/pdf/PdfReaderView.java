@@ -25,6 +25,7 @@ public final class PdfReaderView extends View {
         default void inkSaved(String documentId,long modifiedAtMillis) { }
     }
     public interface TextSelectionListener {void selected(TextSelection selection);}
+    public interface TextBoxListener {void selected(ReaderDocument.TextBox box);void moved(ReaderDocument.TextBox box,float x,float y);void placed(int page,float x,float y);}
     public static final class TextSelection {
         public final int page;public final String text;public final List<ReaderDocument.Box> boxes;
         TextSelection(int page,String text,List<ReaderDocument.Box> boxes){this.page=page;this.text=text;this.boxes=Collections.unmodifiableList(new ArrayList<>(boxes));}
@@ -93,6 +94,7 @@ public final class PdfReaderView extends View {
     private ReaderDocument readerDocument=new ReaderDocument();
     private Map<Integer,List<PdfTextSearch.Hit>> searchByPage=Collections.emptyMap();
     private Map<Integer,List<ReaderDocument.Markup>> markupByPage=Collections.emptyMap();
+    private TextBoxListener textBoxListener;private ReaderDocument.TextBox touchedTextBox;private float textDownX,textDownY;private boolean placingText;
     private PdfTextSearch.PageText pageText;private TextSelection textSelection;private TextSelectionListener textSelectionListener;
     private boolean textSelecting,textSelectionDragging,textDraggingHandle;private float textStartX,textStartY,textEndX,textEndY;
     private float textHandleDownX,textHandleDownY;
@@ -130,10 +132,15 @@ public final class PdfReaderView extends View {
     }
     public void setTool(int mode,int color,float width,float eraserDiameter,boolean penOnly){
         if(mode<TOOL_BROWSE||mode>TOOL_PENCIL)throw new IllegalArgumentException("Unknown reader tool");finishGesture();stopFling();cancelPageAnimation();cancelColorPick();
+        cancelTextPlacement();
         if(mode!=TOOL_BROWSE)cancelTextSelection();
         if(this.mode==TOOL_LASSO&&mode!=TOOL_LASSO)clearInkSelection();this.mode=mode;this.color=color;this.width=width;this.eraserDiameter=eraserDiameter;this.penOnly=penOnly;invalidate();
     }
     public void setAdvancedTool(int mode){setTool(mode,color,width,eraserDiameter,penOnly);}
+    public void setTextBoxListener(TextBoxListener listener){textBoxListener=listener;}
+    public void beginTextPlacement(){finishGesture();stopFling();cancelTextSelection();placingText=true;invalidate();}
+    public void cancelTextPlacement(){placingText=false;touchedTextBox=null;invalidate();}
+    public boolean isPlacingText(){return placingText;}
     public boolean hasInkSelection(){return selectedInkPage!=null&&!selectedInk.isEmpty();}
     public void clearInkSelection(){selectedInk=Collections.emptyList();selectedInkPage=null;moveOriginal=null;movingSelection=false;invalidate();}
     public boolean copyInkSelection(){if(!hasInkSelection())return false;List<Integer> copied=selectedInkPage.ink.copy(selectedInk,.018f,.018f);selectedInk=copied;persist(selectedInkPage);invalidate();return !copied.isEmpty();}
@@ -148,6 +155,7 @@ public final class PdfReaderView extends View {
     public void beginColorPick(){finishGesture();stopFling();cancelPageAnimation();resetVelocity();picking=true;sampleInput.reset();sampleValid=false;notifyHost();invalidate();}
     public void cancelColorPick(){picking=false;sampleInput.reset();sampleValid=false;blockUntilDown=true;notifyHost();invalidate();}
     public int page(){return selectedPage;}
+    public float pageHeight(int page){return layout==null||page<0||page>=count?1.4142f:(float)layout.height(page);}
     public boolean ready(){PageState p=cache.get(selectedPage);return p!=null&&p.readable&&p.bitmap!=null&&!p.failed;}
     public boolean canUndo(){PageState p=cache.get(selectedPage);return p!=null&&p.readable&&p.ink.canUndo();}
     public boolean canRedo(){PageState p=cache.get(selectedPage);return p!=null&&p.readable&&p.ink.canRedo();}
@@ -227,6 +235,7 @@ public final class PdfReaderView extends View {
     /** Immediately positions a page-coordinate y near the upper third of the viewport. */
     public void jumpTo(int page,float normalizedY){
         if(page<0||page>=count||disposed||Float.isNaN(normalizedY)||Float.isInfinite(normalizedY))return;
+        if(page!=selectedPage)cancelTextPlacement();
         finishGesture();stopFling();cancelPageAnimation();cancelDetailRequests();initialPage=page;selectedPage=page;
         if(layout!=null){float y=Math.max(0,Math.min((float)layout.height(page),normalizedY));panX=0;
             if(horizontalPaging){float centered=(getHeight()-(float)layout.height(page)*pageWidth())/2;panY=getHeight()*.35f-centered-y*pageWidth();panY=HorizontalPaging.clampPan(panY,(float)layout.height(page)*pageWidth(),getHeight(),dp(10));}
@@ -411,6 +420,7 @@ public final class PdfReaderView extends View {
         if(p==null||p.bitmap==null){paint.setColor(AppColors.MUTED);paint.setTextSize(dp(13));paint.setTextAlign(Paint.Align.CENTER);c.drawText(p!=null&&p.failed?"此页加载失败":"正在加载第 "+(page+1)+" 页",x+w/2,Math.max(dp(24),Math.min(getHeight()-dp(28),y+h/2)),paint);return;}
         drawPdfLayer(c,p,x,y,w,h);c.save();c.translate(x,y);c.scale(w,w);c.clipRect(0,0,1,(float)layout.height(page));
         List<ReaderDocument.Markup> markups=markupByPage.get(page);if(markups!=null)for(ReaderDocument.Markup markup:markups)drawBoxes(c,markup.boxes,(markup.color&0x00ffffff)|0x55000000,false);
+        for(ReaderDocument.TextBox box:readerDocument.textBoxes(page))PdfTextBoxes.draw(c,paint,box);
         PdfTextSearch.Hit active=activeSearchHit>=0&&activeSearchHit<searchHits.size()?searchHits.get(activeSearchHit):null;List<PdfTextSearch.Hit> pageHits=searchByPage.get(page);
         if(pageHits!=null)for(PdfTextSearch.Hit hit:pageHits)drawBoxes(c,hit.boxes,hit==active?0x88f28c28:0x55f6c343,hit==active);
         if(textSelection!=null&&textSelection.page==page)drawBoxes(c,textSelection.boxes,0x663b82f6,true);
@@ -634,6 +644,23 @@ public final class PdfReaderView extends View {
     }
     @Override public boolean onTouchEvent(MotionEvent e){
         if(layout==null||disposed)return true;int action=e.getActionMasked(),changed=e.getActionIndex();
+        if(placingText){
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                // Release the placement gesture to the normal pinch path. Its final UP must not place text.
+                cancelTextPlacement();twoFingerTap.reset();blockUntilDown=false;
+            }else{
+                if(action==MotionEvent.ACTION_CANCEL)cancelTextPlacement();
+                else if(action==MotionEvent.ACTION_UP){int page=horizontalPaging?selectedPage:layout.pageAt(scroll+e.getY()/pageWidth());float x=(e.getX()-left())/pageWidth(),y=(e.getY()-top(page))/pageWidth();if(x>=0&&x<=1&&y>=0&&y<=layout.height(page)&&textBoxListener!=null){placingText=false;textBoxListener.placed(page,x,y);}else host.error("请点击页面内放置文字");}
+                return true;
+            }
+        }
+        if(touchedTextBox!=null&&action==MotionEvent.ACTION_POINTER_DOWN)touchedTextBox=null;
+        if(mode==TOOL_BROWSE&&textBoxListener!=null&&e.getPointerCount()==1){
+            if(action==MotionEvent.ACTION_DOWN){int page=horizontalPaging?selectedPage:layout.pageAt(scroll+e.getY()/pageWidth());float x=(e.getX()-left())/pageWidth(),y=(e.getY()-top(page))/pageWidth();List<ReaderDocument.TextBox> boxes=readerDocument.textBoxes(page);for(int i=boxes.size()-1;i>=0;i--)if(PdfTextBoxes.hit(boxes.get(i),x,y)){touchedTextBox=boxes.get(i);textDownX=e.getX();textDownY=e.getY();return true;}}
+            else if(touchedTextBox!=null&&action==MotionEvent.ACTION_UP){ReaderDocument.TextBox box=touchedTextBox;touchedTextBox=null;float dx=(e.getX()-textDownX)/pageWidth(),dy=(e.getY()-textDownY)/pageWidth();if(Math.hypot(e.getX()-textDownX,e.getY()-textDownY)>dp(7)){float maxX=Math.max(0,1-PdfTextBoxes.estimatedWidth(box)),maxY=Math.max(0,pageHeight(box.page)-PdfTextBoxes.lines(box.text).size()*PdfTextBoxes.lineHeight(box));textBoxListener.moved(box,Math.max(0,Math.min(maxX,box.x+dx)),Math.max(0,Math.min(maxY,box.y+dy)));}else textBoxListener.selected(box);return true;}
+            else if(touchedTextBox!=null&&action==MotionEvent.ACTION_CANCEL){touchedTextBox=null;return true;}
+            else if(touchedTextBox!=null)return true;
+        }
         if(pageAnimator!=null){twoFingerTap.reset();blockUntilDown=true;return true;}
         if(picking){twoFingerTap.reset();discardPendingFingerInk();return pickingTouch(e);}
         if(textSelecting){twoFingerTap.reset();discardPendingFingerInk();return textSelectionTouch(e);}

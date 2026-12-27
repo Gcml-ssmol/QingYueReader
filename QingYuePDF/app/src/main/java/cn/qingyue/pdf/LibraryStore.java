@@ -40,6 +40,7 @@ public final class LibraryStore {
 
     public static final class State {
         public final ArrayList<LibraryItem> items;
+        public final ArrayList<LibraryFolder> folders;
         public final ArrayList<LibraryIndex.Damage> damaged;
         public final boolean allowSave;
         public final boolean migrated;
@@ -49,12 +50,18 @@ public final class LibraryStore {
 
         State(ArrayList<LibraryItem> items, ArrayList<LibraryIndex.Damage> damaged,
                 boolean allowSave, boolean migrated, String warning) {
+            this(items, new ArrayList<>(), damaged, allowSave, migrated, warning);
+        }
+
+        State(ArrayList<LibraryItem> items, ArrayList<LibraryFolder> folders,
+                ArrayList<LibraryIndex.Damage> damaged, boolean allowSave, boolean migrated, String warning) {
             this.items = items;
+            this.folders = folders;
             this.damaged = damaged;
             this.allowSave = allowSave;
             this.migrated = migrated;
             this.warning = warning == null ? "" : warning;
-            this.revision = logicalRevision(items);
+            this.revision = logicalRevision(items, folders);
         }
     }
 
@@ -131,7 +138,7 @@ public final class LibraryStore {
         for (LibraryItem item : result.items) enrichMigratedTimes(app, item, now,
                 migratedInkTimes.get(item.id.toLowerCase(Locale.ROOT)));
         try {
-            save(app, result.items);
+            save(app, result.items, result.folders);
             return state(result, true, damageWarning(result));
         } catch (IOException | RuntimeException failure) {
             return new State(result.items, result.damaged, false, false,
@@ -140,9 +147,16 @@ public final class LibraryStore {
     }
 
     public static void save(Context context, Collection<LibraryItem> items) throws IOException {
+        synchronized (WRITE_LOCK) {
+            save(context, items, loadLocked(context).folders);
+        }
+    }
+
+    public static void save(Context context, Collection<LibraryItem> items,
+                            Collection<LibraryFolder> folders) throws IOException {
         String json;
         try {
-            json = LibraryIndex.encodeV2(items, System.currentTimeMillis());
+            json = LibraryIndex.encodeV2(items, folders, System.currentTimeMillis());
         } catch (IllegalArgumentException problem) {
             throw new IOException(problem.getMessage(), problem);
         }
@@ -174,11 +188,18 @@ public final class LibraryStore {
      */
     public static String saveIfRevision(Context context, String expectedRevision,
                                         Collection<LibraryItem> items) throws IOException {
-        return replaceIfRevision(context, expectedRevision, items, true);
+        return replaceIfRevision(context, expectedRevision, items, null, true);
+    }
+
+    public static String saveIfRevision(Context context, String expectedRevision,
+                                        Collection<LibraryItem> items,
+                                        Collection<LibraryFolder> folders) throws IOException {
+        return replaceIfRevision(context, expectedRevision, items, folders, true);
     }
 
     private static String replaceIfRevision(Context context, String expectedRevision,
                                             Collection<LibraryItem> items,
+                                            Collection<LibraryFolder> folders,
                                             boolean requireWritable) throws IOException {
         if (expectedRevision == null) throw new StaleIndexException();
         synchronized (WRITE_LOCK) {
@@ -188,8 +209,9 @@ public final class LibraryStore {
                         ? "资料库索引当前不可写" : current.warning);
             }
             if (!expectedRevision.equals(current.revision)) throw new StaleIndexException();
-            save(context, items);
-            return logicalRevision(items);
+            Collection<LibraryFolder> nextFolders = folders == null ? current.folders : folders;
+            save(context, items, nextFolders);
+            return loadLocked(context).revision;
         }
     }
 
@@ -206,7 +228,7 @@ public final class LibraryStore {
             for (LibraryItem item : current.items) next.add(item.copy());
             mutation.apply(next);
             save(context, next);
-            return new State(next, new ArrayList<>(), true, false, "");
+            return loadLocked(context);
         }
     }
 
@@ -295,8 +317,8 @@ public final class LibraryStore {
         State scanned = scan(context, metadataHints);
         if (!scanned.allowSave) throw new IOException(scanned.warning);
         if (!scanned.damaged.isEmpty()) preserveScanDamage(context, scanned.damaged);
-        replaceIfRevision(context, before.revision, scanned.items, false);
-        return new State(scanned.items, scanned.damaged, true, false, scanned.warning);
+        replaceIfRevision(context, before.revision, scanned.items, before.folders, false);
+        return new State(scanned.items, before.folders, scanned.damaged, true, false, scanned.warning);
     }
 
     private static LibraryItem scanPdf(File file, String id, LibraryItem hint, Long inkModified) throws IOException {
@@ -423,10 +445,10 @@ public final class LibraryStore {
         }
     }
 
-    private static String logicalRevision(Collection<LibraryItem> items) {
+    private static String logicalRevision(Collection<LibraryItem> items, Collection<LibraryFolder> folders) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = LibraryIndex.encodeV2(items, 0).getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = LibraryIndex.encodeV2(items, folders, 0).getBytes(StandardCharsets.UTF_8);
             byte[] hashed = digest.digest(bytes);
             StringBuilder result = new StringBuilder(64);
             for (byte value : hashed) {
@@ -485,7 +507,7 @@ public final class LibraryStore {
     }
 
     private static State state(LibraryIndex.Result result, boolean migrated, String warning) {
-        return new State(result.items, result.damaged, result.allowSave, migrated, warning);
+        return new State(result.items, result.folders, result.damaged, result.allowSave, migrated, warning);
     }
 
     private static String damageWarning(LibraryIndex.Result result) {

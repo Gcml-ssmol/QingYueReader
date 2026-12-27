@@ -240,11 +240,17 @@ public final class OcrActivity extends ThemedActivity {
     }
     private void saveText() {
         if(editors.isEmpty()){status.setText("请先识别文字");return;}
-        final int task=generation;final String docId=item.id,hash=item.hash;
+        final int task=generation;final String docId=item.id,hash=item.hash,verifiedHash=recognizedSourceHash;
         final LinkedHashMap<Integer,String> texts=new LinkedHashMap<>();
         for(Map.Entry<Integer,EditText> entry:editors.entrySet())texts.put(entry.getKey(),entry.getValue().getText().toString());
         worker.execute(()->{try {
-            for(Map.Entry<Integer,String> entry:texts.entrySet())OcrSidecar.save(getApplicationContext(),docId,entry.getKey(),hash,entry.getValue());
+            if(verifiedHash==null)throw new IOException("PDF 来源尚未核验，请重新打开页面");
+            OcrCancellation check=new OcrCancellation();String actual=sourceHash(pdf,check);
+            if(!verifiedHash.equals(actual))throw new IOException("PDF 原文已变化，请重新识别或载入文字");
+            for(Map.Entry<Integer,String> entry:texts.entrySet()){
+                if(!valid(task))throw new IOException("OCR 保存已取消");
+                OcrSidecar.saveVerified(getApplicationContext(),docId,entry.getKey(),hash,actual,entry.getValue());
+            }
             main.post(()->{if(valid(task))status.setText("已保存 "+texts.size()+" 页识别文字");});
         }catch(IOException failure){CrashDiagnostics.record(getApplicationContext(),"OCR_SAVE",failure);
             main.post(()->{if(valid(task))status.setText("保存失败："+failure.getMessage());});}});
@@ -324,8 +330,10 @@ public final class OcrActivity extends ThemedActivity {
     private static String safeMessage(Throwable failure){String message=failure.getMessage();return message==null||message.trim().isEmpty()?"请稍后重试":message;}
     private void loadSavedPage(int page) {
         final int task=generation,requested=page;final String docId=item.id,hash=item.hash;
-        worker.execute(()->{try{String value=OcrSidecar.load(getApplicationContext(),docId,requested,hash);
+        worker.execute(()->{try{OcrCancellation check=new OcrCancellation();String actual=sourceHash(pdf,check);
+            String value=OcrSidecar.loadForPdf(getApplicationContext(),docId,requested,hash,actual,true);
             main.post(()->{if(valid(task)&&!running&&!value.isEmpty()&&results.isEmpty()){
+                recognizedSourceHash=actual;
                 resultList.removeAllViews();
                 TextView label=new TextView(this);label.setText("第 "+(requested+1)+" 页 · 已保存文字");
                 label.setTextColor(AppColors.ACCENT_DARK);resultList.addView(label);

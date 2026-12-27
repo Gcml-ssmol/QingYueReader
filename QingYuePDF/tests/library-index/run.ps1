@@ -4,6 +4,7 @@ $project=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 New-Item -ItemType Directory -Force -Path $BuildDirectory,(Join-Path $BuildDirectory 'classes') | Out-Null
 $sources=@(
     (Join-Path $project 'app/src/main/java/cn/qingyue/pdf/LibraryItem.java'),
+    (Join-Path $project 'app/src/main/java/cn/qingyue/pdf/LibraryFolder.java'),
     (Join-Path $project 'app/src/main/java/cn/qingyue/pdf/LibraryIndex.java'),
     (Join-Path $project 'app/src/main/java/cn/qingyue/pdf/LibraryQuery.java'),
     (Join-Path $PSScriptRoot 'LibraryIndexTest.java')

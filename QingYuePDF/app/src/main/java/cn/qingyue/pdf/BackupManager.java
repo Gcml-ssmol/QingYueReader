@@ -190,7 +190,9 @@ public final class BackupManager {
             }
         }
 
-        String index = LibraryIndex.encodeV2(snapshot, System.currentTimeMillis());
+        LibraryStore.State library = LibraryStore.load(app);
+        if (!library.allowSave) throw new IOException("资料库索引损坏，不能备份文件夹结构");
+        String index = LibraryIndex.encodeV2(snapshot, library.folders, System.currentTimeMillis());
         String metadata = "{\"backupSchema\":1,\"libraryIndex\":" + jsonQuote(index) + "}";
         return new SourceSet(entries, metadata, snapshot.size());
     }
@@ -275,7 +277,7 @@ public final class BackupManager {
             }
             validateIncoming(decoded.items, validated.manifest);
             return new PreparedSnapshot(archive,
-                    stableFingerprint(decoded.items, validated.manifest), validated.manifest,
+                    stableFingerprint(decoded.items, decoded.folders, validated.manifest), validated.manifest,
                     decoded.items.size());
         } finally {
             deleteTree(staging);
@@ -493,7 +495,7 @@ public final class BackupManager {
             checkCancelled(cancellation);
             LibraryStore.State current = LibraryStore.load(app);
             if (!current.allowSave) throw new IOException("当前资料库索引损坏，不能执行恢复");
-            String originalFingerprint = fingerprint(current.items);
+            String originalFingerprint = current.revision;
             File safetyCopy = null;
             if (createSafetyCopy) {
                 File safetyDirectory = new File(LibraryStore.directory(app), "backups");
@@ -505,14 +507,14 @@ public final class BackupManager {
                 safetyCopy = createSnapshot(app, current.items, target,
                         BackupArchive.Limits.defaults(), cancellation, progress).file;
             }
-            RestorePlan plan = planRestore(app, current.items, decoded.items, incoming,
+            RestorePlan plan = planRestore(app, current.items, decoded.items, current.folders, decoded.folders, incoming,
                     transactionId, learningRemapper, cancellation);
             if (plan.combined.size() > LibraryIndex.MAX_ITEMS) {
                 throw new IOException("恢复后资料数量超过上限");
             }
             LibraryStore.State beforeInstall = LibraryStore.load(app);
             if (!beforeInstall.allowSave
-                    || !originalFingerprint.equals(fingerprint(beforeInstall.items))) {
+                    || !originalFingerprint.equals(beforeInstall.revision)) {
                 throw new IOException("资料库在恢复期间发生变化，请重试");
             }
 
@@ -532,10 +534,10 @@ public final class BackupManager {
                 checkCancelled(cancellation);
                 LibraryStore.State beforeSave = LibraryStore.load(app);
                 if (!beforeSave.allowSave
-                        || !originalFingerprint.equals(fingerprint(beforeSave.items))) {
+                        || !originalFingerprint.equals(beforeSave.revision)) {
                     throw new IOException("资料库在恢复期间发生变化，请重试");
                 }
-                LibraryStore.saveIfRevision(app, beforeSave.revision, plan.combined);
+                LibraryStore.saveIfRevision(app, beforeSave.revision, plan.combined, plan.folders);
                 indexCommitted = true;
                 for (LibraryItem restoredItem : plan.combined) {
                     if (restoredItem.isNote()) NoteStore.revive(app, restoredItem.id);
@@ -650,16 +652,19 @@ public final class BackupManager {
 
     private static final class RestorePlan {
         final ArrayList<LibraryItem> combined = new ArrayList<>();
+        final ArrayList<LibraryFolder> folders = new ArrayList<>();
         final ArrayList<Move> moves = new ArrayList<>();
         int conflicts, renamedLearning;
     }
 
     private static RestorePlan planRestore(Context app, List<LibraryItem> current,
-                                           List<LibraryItem> restored, Incoming incoming,
+                                           List<LibraryItem> restored, List<LibraryFolder> currentFolders,
+                                           List<LibraryFolder> restoredFolders, Incoming incoming,
                                            String transactionId,
                                            LearningRemapper learningRemapper,
                                            Cancellation cancellation) throws IOException {
         RestorePlan plan = new RestorePlan();
+        Map<String, String> folderIds = mergeFolders(plan.folders, currentFolders, restoredFolders);
         HashSet<String> occupied = new HashSet<>();
         for (LibraryItem item : current) {
             LibraryItem copy = item.copy(); copy.validate();
@@ -724,6 +729,13 @@ public final class BackupManager {
             String id = ids.get(source.id);
             LibraryItem item = source.copy();
             item.id = id;
+            if (!source.folderId.isEmpty()) {
+                item.folderId = folderIds.get(source.folderId);
+                if (item.folderId == null) throw new IOException("恢复资料引用不存在的文件夹");
+                for (LibraryFolder folder : plan.folders) if (folder.id.equals(item.folderId)) {
+                    item.folder = folder.name; break;
+                }
+            }
             if (!id.equals(source.id)) item.name = conflictName(item.name);
             ItemFiles files = incoming.files.get(source.id);
             if (item.isNote()) {
@@ -779,6 +791,41 @@ public final class BackupManager {
                             + "/validated/" + entry.path), target, "学习资源");
         }
         return plan;
+    }
+
+    /** KEEP_BOTH retains the complete incoming tree, including empty folders. */
+    private static Map<String, String> mergeFolders(List<LibraryFolder> combined,
+                                                   List<LibraryFolder> current,
+                                                   List<LibraryFolder> incoming) throws IOException {
+        Set<String> occupied = new HashSet<>();
+        for (LibraryFolder folder : current) { combined.add(folder.copy()); occupied.add(folder.id); }
+        Map<String, String> ids = new HashMap<>();
+        for (LibraryFolder folder : incoming) {
+            String id = folder.id;
+            while (occupied.contains(id)) id = UUID.randomUUID().toString();
+            occupied.add(id); ids.put(folder.id, id);
+        }
+        for (LibraryFolder source : incoming) {
+            String parent = source.parentId.isEmpty() ? "" : ids.get(source.parentId);
+            if (parent == null) throw new IOException("恢复文件夹缺少父目录");
+            String name = source.name;
+            for (int suffix = 1; folderNameExists(combined, parent, name); suffix++) {
+                String tail = suffix == 1 ? "（恢复副本）" : "（恢复副本 " + suffix + "）";
+                int end = Math.min(source.name.length(), 100 - tail.length());
+                if (end > 0 && Character.isHighSurrogate(source.name.charAt(end - 1))) end--;
+                name = source.name.substring(0, end) + tail;
+            }
+            combined.add(new LibraryFolder(ids.get(source.id), parent, name));
+        }
+        if (combined.size() > LibraryIndex.MAX_ITEMS) throw new IOException("恢复后文件夹数量超过上限");
+        LibraryFolder.validateTree(combined);
+        return ids;
+    }
+
+    private static boolean folderNameExists(List<LibraryFolder> folders, String parent, String name) {
+        for (LibraryFolder folder : folders)
+            if (folder.parentId.equals(parent) && folder.name.equalsIgnoreCase(name)) return true;
+        return false;
     }
 
     private static void addMove(RestorePlan plan, Set<String> targets, File source, File target,
@@ -995,19 +1042,16 @@ public final class BackupManager {
         return value + suffix;
     }
 
-    private static String fingerprint(Collection<LibraryItem> items) {
-        return LibraryIndex.encodeV2(items, 0);
-    }
-
     /** Stable logical fingerprint: timestamps and ZIP encoding details are deliberately excluded. */
     private static String stableFingerprint(Collection<LibraryItem> items,
+                                            Collection<LibraryFolder> folders,
                                             BackupArchive.Manifest manifest) throws IOException {
         MessageDigest digest;
         try { digest = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException impossible) { throw new IOException(impossible); }
         digestString(digest, BackupArchive.FORMAT);
         digestLong(digest, BackupArchive.FORMAT_VERSION);
-        digestString(digest, LibraryIndex.encodeV2(items, 0));
+        digestString(digest, LibraryIndex.encodeV2(items, folders, 0));
         ArrayList<BackupArchive.EntryRecord> records = new ArrayList<>(manifest.entries());
         Collections.sort(records, new Comparator<BackupArchive.EntryRecord>() {
             @Override public int compare(BackupArchive.EntryRecord left,

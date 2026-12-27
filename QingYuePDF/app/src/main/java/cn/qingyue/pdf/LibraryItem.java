@@ -19,6 +19,8 @@ public final class LibraryItem {
     public int page;
     public long size;
     public String folder = "";
+    /** Stable logical folder ID. Empty means unfiled; folder retains the legacy display text. */
+    public String folderId = "";
     public final ArrayList<String> tags = new ArrayList<>();
     public boolean favorite;
     public long created;
@@ -51,6 +53,7 @@ public final class LibraryItem {
         copy.page = page;
         copy.size = size;
         copy.folder = folder;
+        copy.folderId = folderId;
         copy.tags.addAll(tags);
         copy.favorite = favorite;
         copy.created = created;
@@ -81,6 +84,9 @@ public final class LibraryItem {
         }
         if (folder == null || folder.length() > 100 || containsControl(folder)) {
             throw new IllegalArgumentException("无效的文件夹名称");
+        }
+        if (folderId == null || (!folderId.isEmpty() && !isUuid(folderId))) {
+            throw new IllegalArgumentException("无效的文件夹编号");
         }
         if (tags.size() > 64) throw new IllegalArgumentException("标签数量过多");
         Set<String> normalized = new HashSet<>();

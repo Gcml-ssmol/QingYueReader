@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /** Strict, dependency-free codec for the legacy array and version 2 library index. */
 public final class LibraryIndex {
@@ -29,6 +30,7 @@ public final class LibraryIndex {
 
     public static final class Result {
         public final ArrayList<LibraryItem> items;
+        public final ArrayList<LibraryFolder> folders;
         public final ArrayList<Damage> damaged;
         public final boolean allowSave;
         public final boolean legacy;
@@ -37,7 +39,13 @@ public final class LibraryIndex {
 
         Result(ArrayList<LibraryItem> items, ArrayList<Damage> damaged, boolean allowSave,
                 boolean legacy, String topLevelRaw) {
+            this(items, new ArrayList<>(), damaged, allowSave, legacy, topLevelRaw);
+        }
+
+        Result(ArrayList<LibraryItem> items, ArrayList<LibraryFolder> folders, ArrayList<Damage> damaged,
+                boolean allowSave, boolean legacy, String topLevelRaw) {
             this.items = items;
+            this.folders = folders;
             this.damaged = damaged;
             this.allowSave = allowSave;
             this.legacy = legacy;
@@ -59,6 +67,7 @@ public final class LibraryIndex {
     private static Result decode(String source, boolean legacy, long fallbackTime) {
         String json = source == null ? "" : source;
         ArrayList<LibraryItem> items = new ArrayList<>();
+        ArrayList<LibraryFolder> folders = new ArrayList<>();
         ArrayList<Damage> damaged = new ArrayList<>();
         if (json.length() > MAX_JSON_CHARS) {
             damaged.add(new Damage(-1, json, "索引超过大小限制"));
@@ -88,7 +97,40 @@ public final class LibraryIndex {
                     damaged.add(new Damage(index, value.raw(json), message(problem)));
                 }
             }
-            return new Result(items, damaged, true, legacy, "");
+            if (!legacy) {
+                Node folderArray = optional(root, "folders");
+                if (folderArray != null) {
+                    require(folderArray, Node.ARRAY, "folders 不是数组");
+                    if (folderArray.array.size() > MAX_ITEMS) throw new IllegalArgumentException("文件夹数量超过限制");
+                    for (Node entry : folderArray.array) {
+                        Node folderNode = require(entry, Node.OBJECT, "文件夹不是对象");
+                        folders.add(new LibraryFolder(requiredString(folderNode, "id"),
+                                optionalString(folderNode, "parentId", ""), requiredString(folderNode, "name")));
+                    }
+                    LibraryFolder.validateTree(folders);
+                }
+            }
+            // Pre-folder indexes treated each original folder string as one flat name.
+            // A slash in that string was literal, never an inferred hierarchy.
+            Map<String, String> oldNames = new LinkedHashMap<>();
+            for (LibraryFolder folder : folders) if (folder.parentId.isEmpty()) oldNames.put(folder.name, folder.id);
+            for (LibraryItem item : items) {
+                if (!item.folderId.isEmpty()) {
+                    boolean known = false;
+                    for (LibraryFolder folder : folders) if (folder.id.equals(item.folderId)) { known = true; break; }
+                    if (!known) throw new IllegalArgumentException("资料引用不存在的文件夹");
+                } else if (!item.folder.isEmpty()) {
+                    String id = oldNames.get(item.folder);
+                    if (id == null) {
+                        id = UUID.nameUUIDFromBytes(("qingyue:legacy-folder:" + item.folder).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+                        oldNames.put(item.folder, id);
+                        folders.add(new LibraryFolder(id, "", item.folder));
+                    }
+                    item.folderId = id;
+                }
+            }
+            LibraryFolder.validateTree(folders);
+            return new Result(items, folders, damaged, true, legacy, "");
         } catch (RuntimeException problem) {
             damaged.add(new Damage(-1, json, message(problem)));
             return new Result(items, damaged, false, legacy, json);
@@ -96,8 +138,19 @@ public final class LibraryIndex {
     }
 
     public static String encodeV2(Collection<LibraryItem> source, long generatedAt) {
+        if (source != null) for (LibraryItem item : source)
+            if (item != null && item.folderId != null && !item.folderId.isEmpty())
+                throw new IllegalArgumentException("包含文件夹编号的资料须同时保存文件夹目录");
+        return encodeV2(source, null, generatedAt);
+    }
+
+    public static String encodeV2(Collection<LibraryItem> source, Collection<LibraryFolder> folders, long generatedAt) {
         if (source == null) throw new IllegalArgumentException("文档列表为空");
         if (source.size() > MAX_ITEMS) throw new IllegalArgumentException("文档条目数量超过限制");
+        if (folders != null && folders.size() > MAX_ITEMS) throw new IllegalArgumentException("文件夹数量超过限制");
+        LibraryFolder.validateTree(folders);
+        Set<String> folderIds = new HashSet<>();
+        if (folders != null) for (LibraryFolder folder : folders) folderIds.add(folder.id);
         StringBuilder json = new StringBuilder(Math.max(128, source.size() * 256));
         json.append('{');
         member(json, "schema", SCHEMA).append(',');
@@ -108,13 +161,29 @@ public final class LibraryIndex {
         for (LibraryItem item : source) {
             if (item == null) throw new IllegalArgumentException("文档条目为空");
             item.validate();
+            if (folders != null && !item.folderId.isEmpty() && !folderIds.contains(item.folderId))
+                throw new IllegalArgumentException("资料引用不存在的文件夹");
             if (!ids.add(item.id)) throw new IllegalArgumentException("重复的文档编号");
             if (!first) json.append(',');
             first = false;
             appendItem(json, item);
             if (json.length() > MAX_JSON_CHARS) throw new IllegalArgumentException("索引超过大小限制");
         }
-        json.append(']').append('}');
+        json.append(']');
+        if (folders != null && !folders.isEmpty()) {
+            json.append(',');quote(json, "folders").append(':').append('[');
+            boolean firstFolder = true;
+            for (LibraryFolder folder : folders) {
+                if (!firstFolder) json.append(',');
+                firstFolder = false;
+                json.append('{');member(json, "id", folder.id).append(',');
+                member(json, "parentId", folder.parentId).append(',');member(json, "name", folder.name);
+                json.append('}');
+            }
+            json.append(']');
+        }
+        json.append('}');
+        if (json.length() > MAX_JSON_CHARS) throw new IllegalArgumentException("索引超过大小限制");
         return json.toString();
     }
 
@@ -159,6 +228,7 @@ public final class LibraryIndex {
         item.template = optionalString(object, "template", "blank");
         item.paper = optionalString(object, "paper", "A4");
         item.folder = optionalString(object, "folder", "");
+        item.folderId = optionalString(object, "folderId", "");
         item.favorite = optionalBoolean(object, "favorite", false);
         item.created = optionalLong(object, "created", legacy ? fallbackTime : 0);
         item.modified = optionalLong(object, "modified", legacy ? fallbackTime : 0);
@@ -192,6 +262,7 @@ public final class LibraryIndex {
         member(json, "page", item.page).append(',');
         member(json, "size", item.size).append(',');
         member(json, "folder", item.folder).append(',');
+        member(json, "folderId", item.folderId).append(',');
         quote(json, "tags").append(':').append('[');
         for (int index = 0; index < item.tags.size(); index++) {
             if (index > 0) json.append(',');

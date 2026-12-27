@@ -1,6 +1,17 @@
-# 晴阅 1.11.0
+# 晴阅 1.12.0
 
-Android 本地文档阅读、手写批注与单页笔记应用。本版加入 EPUB 正文导入、直接显示的文件夹导航、OCR 语言和版式选择，以及从笔记返回 PDF 原页的摘录功能。无网络权限，无账号要求；保留文本框、多种文具、可搜索 PDF 导出及导航与删除兼容修复。
+Android 本地文档阅读、手写批注与单页笔记应用。本版加入真正的嵌套文件夹、PDF 页面文本框及 TXT 文本插入，并整合经过复审的全库搜索。无网络权限，无账号要求；保留 EPUB 导入、离线 OCR、多种文具、可搜索 PDF 导出及导航与删除兼容修复。
+
+## 1.12.0 新增与改进
+
+- 「全部资料」作为根目录，只显示顶层文件夹和未分类资料。点击文件夹进入其页面，查看直接子文件夹和文件；支持新建空文件夹、嵌套、重命名、移动和返回上一级。删除文件夹限空目录，回收站中仍引用该目录的资料也会阻止删除。旧文件夹自动保留为根目录下的同名文件夹，不按名称中的斜杠拆分。
+- 文件夹与资料的归属一起保存，`.qyb` 备份包含空目录和嵌套关系，恢复副本时重映射目录编号，保留原有目录。资料右侧「整理」或批量整理可移动到指定文件夹；新建笔记进入当前目录，导入文件默认进入未分类。
+- PDF 工具栏「T」可输入、粘贴多行文字，或从 TXT 文件读取后编辑，再点击页面放置。可设置字号和颜色；浏览模式下点击文字框编辑/删除，拖动调整位置。「T → 撤销文字修改」独立于笔迹撤销。双指缩放会取消尚未放置的文字。
+- PDF 文本框随资料保存、备份和恢复；「导出与分享」的带批注 PDF 保留新增文字的可搜索文本，当前页 PNG 也包含文字。原 PDF 不被修改。支持中文、英文和旋转页面；无自动折行，请在编辑框中手动换行。TXT 单次不超过 64 KB、8192 字符，支持 UTF-8、带 BOM 的 UTF-16 和 GB18030，制表符转为空格；特殊字体、罕见字符不保证可导出，缺字会提示失败。
+- 首页「搜索正文」或「工具 → 全库搜索」可查找资料名称、PDF 原文、新增 PDF 文本框、笔记文本和已保存的 OCR 文字，点击结果返回对应资料/页码。手写笔迹不直接识别为搜索文字；索引在本机更新，可取消。首次核验完成前不展示旧缓存，失效和已删除来源会从索引移除。
+- OCR 保存格式增加原件身份与当前 PDF 内容的双重校验。旧 EPUB/Word/TXT 转换件的 OCR 文字仍可在识别页载入；需重新保存一次，才能纳入全库搜索。普通 PDF 的兼容旧 OCR 文字继续可搜。
+
+本版复审了多页笔记、OCR/搜索、学习功能和同步四个旧任务。实际整合了全库搜索；多页笔记的旧 v2 格式与已发布单页 v2 格式冲突，双栏/录音/复习依赖该格式和新的备份事务，同步也需统一恢复边界，因此后三组仍未开放。具体复审结论见 `delivery/1.12.0-review.md` 和 `delivery/1.12.0-module-audit.md`。APK 已通过编译、签名和桌面回归，未连接 Android 设备，安装、触控和真实布局仍需设备验证。
 
 ## 1.11.0 新增与改进
 
@@ -67,7 +78,7 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 使用边界
 
-- 双栏、录音、复习卡片、多页笔记与 WebDAV 同步未纳入本包。扫描件请先用 OCR 导出可搜索 PDF，再将副本导入以搜索、选字。
+- 双栏、录音、复习卡片、多页笔记与 WebDAV 同步未纳入本包。扫描件保存 OCR 后可用全库搜索；要在 PDF 页内直接搜索、选字，需导出可搜索 PDF 后重新导入副本。
 - EPUB/Word/文本按正文重新排版为 PDF，复杂版式、图片与表格样式不会完整保留；需要原样阅读时请先转换为 PDF。EPUB 文件上限 64 MB、解压条目合计 48 MB、单条目 8 MB、正文 200 万字符；重新排版后的文档最多 400 页，超限会提示而不截断导入。为保持离线导入，不载入外部资源或执行脚本。
 - `.qyb` 用于恢复可编辑资料。PDF/PNG 是阅读副本，不能替代完整备份；应用内书签保留在 `.qyb`，不新增为导出 PDF 的目录项。备份未加密，请自行选择保存位置。
 - PDF 指定页码导出会去掉原目录，原文内部跳转、页标签或表单可能仍引用原页码，重要文件请核对副本。导出失败或取消后，系统保存位置可能留有不完整文件。
@@ -77,14 +88,15 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 安装
 
-安装 `qingyue-pdf-1.11.0.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 16，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
+安装 `qingyue-pdf-1.12.0.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 17，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。更新前建议保存一份 `.qyb`。嵌套目录和 PDF 文本使用新增数据字段，更新后请继续使用本版或更新版本，旧版不识别这些字段。
 
 ## 构建与验证
 
 需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。依赖与许可证随源码提供；包含 Android Studio / Gradle 配置，未附 Gradle Wrapper。
 
     .\build-apk.ps1 -SdkRoot 'C:\path\to\android-sdk' -BuildDirectory 'C:\path\to\build'
-    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle,recognition,library-sidebar
+    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle,recognition,library-sidebar,pdf-text-import,global-search,ocr-sidecar-v2
+    .\tests\global-search\run-current-providers.ps1 -BuildDirectory 'C:\path\to\provider-tests'
     .\tests\recognition\run-pdf-export.ps1 -FontFile '.\app\src\main\assets\ocr\ocr-font.ttf'
 
 构建目录若没有 `local-test.keystore`，脚本会生成新的本地测试签名；覆盖旧版需要原签名。私钥不随源码交付。脚本校验依赖、编译 Java/DEX、打包 PDF 字体资源与许可证，并对齐和验证签名。POI 未使用的桌面绘图与 OSGi 类存在既有 D8 警告；正文解析路径有真实依赖烟测。

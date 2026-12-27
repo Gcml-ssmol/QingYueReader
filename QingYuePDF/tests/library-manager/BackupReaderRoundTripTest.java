@@ -63,8 +63,40 @@ public final class BackupReaderRoundTripTest {
         check(!restoredSidecar.exists(),"deleted OCR sidecar survived commit");
         noteDeleteQueuedSave();
         noteTextBackup();
+        folderTreeBackup();
         System.out.println("BackupReaderRoundTripTest passed: pending snapshot, KEEP_BOTH, reader/ink/clear, delete rollback");
         System.exit(0); // NoteStore's process-wide async worker intentionally stays alive in the app.
+    }
+    private static void folderTreeBackup()throws Exception{
+        File root=Files.createTempDirectory("folder-backup-").toFile();Context context=new Context(root);
+        LibraryFolder parent=new LibraryFolder("66666666-6666-4666-8666-666666666666","","学习/原名");
+        LibraryFolder child=new LibraryFolder("77777777-7777-4777-8777-777777777777",parent.id,"课本");
+        LibraryFolder empty=new LibraryFolder("88888888-8888-4888-8888-888888888888",child.id,"空文件夹");
+        LibraryItem item=new LibraryItem();item.id=ID;item.name="book";item.folder=child.name;item.folderId=child.id;
+        Files.write(new File(root,ID+".pdf").toPath(),new byte[]{1,2,3});
+        LibraryStore.save(context,Collections.singletonList(item),Arrays.asList(parent,child,empty));
+        File archive=new File(root,"folders.qyb");
+        BackupManager.createSnapshot(context,Collections.singletonList(item),archive,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        BackupManager.restore(context,archive,BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        LibraryStore.State after=LibraryStore.load(context);
+        check(after.allowSave&&after.folders.size()==6,"folder tree or empty folder lost");
+        LibraryItem copy=null;for(LibraryItem entry:after.items)if(!ID.equals(entry.id))copy=entry;
+        check(copy!=null&&!child.id.equals(copy.folderId),"restored document did not map to copied folder");
+        LibraryFolder copyChild=null;for(LibraryFolder folder:after.folders)if(folder.id.equals(copy.folderId))copyChild=folder;
+        check(copyChild!=null&&!parent.id.equals(copyChild.parentId),"restored parent link points to original tree");
+        boolean emptyFound=false;for(LibraryFolder folder:after.folders)
+            if(folder.parentId.equals(copyChild.id)&&folder.name.equals("空文件夹"))emptyFound=true;
+        check(emptyFound,"nested empty folder lost");
+        File onlyRoot=Files.createTempDirectory("empty-folder-backup-").toFile();Context only=new Context(onlyRoot);
+        LibraryStore.save(only,Collections.emptyList(),Collections.singletonList(parent));
+        File first=new File(onlyRoot,"before.qyb");
+        String before=BackupManager.createSnapshot(only,Collections.emptyList(),first,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS).stableFingerprint;
+        parent.name="新的空目录";LibraryStore.save(only,Collections.emptyList(),Collections.singletonList(parent));
+        File second=new File(onlyRoot,"after.qyb");
+        String changed=BackupManager.createSnapshot(only,Collections.emptyList(),second,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS).stableFingerprint;
+        check(!before.equals(changed),"empty folder metadata excluded from snapshot fingerprint");
+        BackupManager.restore(only,first,BackupManager.ConflictPolicy.KEEP_BOTH,false,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        check(LibraryStore.load(only).folders.size()==2,"folder-only archive did not restore");
     }
     private static void noteDeleteQueuedSave()throws Exception{
         File root=Files.createTempDirectory("note-delete-").toFile();Context context=new Context(root);

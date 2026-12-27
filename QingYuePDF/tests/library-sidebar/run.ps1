@@ -2,7 +2,7 @@ param([string]$BuildDirectory=(Join-Path $PSScriptRoot '../../../work/library-si
 $ErrorActionPreference='Stop'
 $project=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 New-Item -ItemType Directory -Force -Path $BuildDirectory | Out-Null
-$names=@('LibraryItem','LibraryQuery','LibrarySidebarModel')
+$names=@('LibraryItem','LibraryFolder','LibraryQuery','LibrarySidebarModel')
 $sources=@($names | ForEach-Object { Join-Path $project "app/src/main/java/cn/qingyue/pdf/$_.java" })
 & javac --release 8 -encoding UTF-8 -d $BuildDirectory @sources (Join-Path $PSScriptRoot 'LibrarySidebarModelTest.java')
 if($LASTEXITCODE -ne 0){throw 'Sidebar model compilation failed'}

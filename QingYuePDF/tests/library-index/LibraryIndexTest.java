@@ -16,7 +16,33 @@ public final class LibraryIndexTest {
         refusesTopLevelOverwrite();
         roundTripsVersionTwoMetadata();
         filtersAndSortsDeterministically();
+        nestedFoldersAndLiteralLegacyNames();
         System.out.println("PASS: legacy item isolation, top-level save guard, v2 metadata, filters and stable sorting");
+    }
+
+    private static void nestedFoldersAndLiteralLegacyNames() {
+        LibraryItem old = item(A, "旧资料", 1, 1, 1);
+        old.folder = "课程/高数";
+        LibraryIndex.Result migrated = LibraryIndex.decodeV2(LibraryIndex.encodeV2(Arrays.asList(old), 1));
+        equal(1, migrated.folders.size(), "legacy slash remains one folder");
+        equal("课程/高数", migrated.folders.get(0).name, "slash is literal");
+        equal("", migrated.folders.get(0).parentId, "legacy folder remains root");
+        String stableId = migrated.folders.get(0).id;
+        equal(stableId, LibraryIndex.decodeV2(LibraryIndex.encodeV2(Arrays.asList(old), 2)).folders.get(0).id,
+                "legacy ID is deterministic");
+
+        LibraryFolder child = new LibraryFolder(B, stableId, "期末");
+        LibraryFolder empty = new LibraryFolder(C, "", "空文件夹");
+        LibraryItem moved = old.copy();moved.folderId = child.id;moved.folder = child.name;
+        LibraryIndex.Result restored = LibraryIndex.decodeV2(LibraryIndex.encodeV2(
+                Arrays.asList(moved), Arrays.asList(migrated.folders.get(0), child, empty), 3));
+        yes(restored.allowSave, "nested folder index remains writable");
+        equal(3, restored.folders.size(), "empty folder survives round trip");
+        equal(child.id, restored.items.get(0).folderId, "document retains nested folder ID");
+        equal(0, LibraryQuery.apply(restored.items, new LibraryQuery.Filter().rootOnly(true),
+                LibraryQuery.Sort.NAME).size(), "root excludes filed document");
+        equal(1, LibraryQuery.apply(restored.items, new LibraryQuery.Filter().folderId(child.id),
+                LibraryQuery.Sort.NAME).size(), "folder shows direct document");
     }
 
     private static void migratesPastDamagedRecord() {

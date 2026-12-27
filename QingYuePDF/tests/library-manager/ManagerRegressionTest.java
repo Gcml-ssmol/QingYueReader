@@ -23,6 +23,8 @@ public final class ManagerRegressionTest {
 
     public static void main(String[] arguments) throws Exception {
         staleSnapshotCannotOverwriteMutation();
+        emptyFoldersSurviveOldItemWrites();
+        oldFolderNamesBecomeStableIds();
         readsShareTheAtomicFileWriteLock();
         malformedUtf8IsRejectedAndPreserved();
         repeatedDamagedLoadsDeduplicateRecoveryCopies();
@@ -273,6 +275,32 @@ public final class ManagerRegressionTest {
             equal(0, cleanup.retained, "safe committed cleanup must not retain warnings");
             no(removedSource.exists(), "committed deletion must not restore removed content");
             no(committedRoot.exists(), "committed cleanup must remove its transaction directory");
+        });
+    }
+
+    private static void oldFolderNamesBecomeStableIds() throws Exception {
+        withContext("legacy-folder-write", context -> {
+            LibraryItem old = item(A, "old");old.folder = "课程/高数";
+            LibraryStore.save(context, items(old));
+            LibraryStore.State first = LibraryStore.load(context);
+            equal(1, first.folders.size(), "old folder must become one root folder");
+            equal("课程/高数", first.folders.get(0).name, "old slash stays literal");
+            String nextRevision = LibraryStore.saveIfRevision(context, first.revision, first.items);
+            equal(nextRevision, LibraryStore.load(context).revision, "returned revision matches normalized stored index");
+        });
+    }
+
+    private static void emptyFoldersSurviveOldItemWrites() throws Exception {
+        withContext("empty-folders", context -> {
+            LibraryFolder root = new LibraryFolder(B, "", "空目录");
+            LibraryFolder nested = new LibraryFolder(C, B, "子目录");
+            LibraryStore.save(context, items(item(A, "initial")), Arrays.asList(root, nested));
+            LibraryStore.State first = LibraryStore.load(context);
+            equal(2, first.folders.size(), "empty folders must load");
+            LibraryStore.saveIfRevision(context, first.revision, items(item(A, "renamed")));
+            LibraryStore.State after = LibraryStore.load(context);
+            equal(2, after.folders.size(), "older item-only writer must retain empty folders");
+            equal("子目录", after.folders.get(1).name, "nested empty folder must retain its name");
         });
     }
 
