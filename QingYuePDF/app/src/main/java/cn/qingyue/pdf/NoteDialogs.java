@@ -215,7 +215,7 @@ public final class NoteDialogs {
     }
     private static Button button(Activity owner, String title, boolean primary) {
         Button button = new Button(owner); button.setText(title); button.setTextSize(14); button.setAllCaps(false);
-        button.setTextColor(primary ? AppColors.SURFACE : AppColors.ACCENT_DARK);
+        button.setTextColor(primary ? AppColors.ON_ACCENT : AppColors.ACCENT_DARK);
         button.setPadding(dp(owner, 14), dp(owner, 12), dp(owner, 14), dp(owner, 12));
         button.setMinHeight(dp(owner, 48)); button.setMinimumHeight(dp(owner, 48)); button.setStateListAnimator(null); button.setElevation(0);
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22ad4a14), shape(owner, primary ? AppColors.ACCENT : AppColors.SOFT, 14), null));

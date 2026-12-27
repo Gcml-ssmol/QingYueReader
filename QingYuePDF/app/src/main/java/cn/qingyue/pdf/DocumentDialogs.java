@@ -94,8 +94,8 @@ public final class DocumentDialogs {
         continueButton.setGravity(Gravity.CENTER);
         continueButton.setPadding(dp(activity, 12), dp(activity, 9), dp(activity, 12), dp(activity, 9));
         continueButton.setMinimumHeight(dp(activity, 52));
-        continueButton.addView(decoration(activity, "book", AppColors.SURFACE), new LinearLayout.LayoutParams(dp(activity, 28), dp(activity, 30)));
-        TextView continueLabel = text(activity, note?"继续记录":"继续阅读", 16, AppColors.SURFACE);
+        continueButton.addView(decoration(activity, "book", AppColors.ON_ACCENT), new LinearLayout.LayoutParams(dp(activity, 28), dp(activity, 30)));
+        TextView continueLabel = text(activity, note?"继续记录":"继续阅读", 16, AppColors.ON_ACCENT);
         continueLabel.setTypeface(null, 1);
         continueLabel.setPadding(dp(activity, 9), 0, 0, 0);
         continueButton.addView(continueLabel);
@@ -165,7 +165,7 @@ public final class DocumentDialogs {
             return false;
         });
         gap(dialog.body, 24);
-        addButtons(dialog, "保存", AppColors.ACCENT, AppColors.SURFACE, save);
+        addButtons(dialog, "保存", AppColors.ACCENT, AppColors.ON_ACCENT, save);
         dialog.show();
         input.requestFocus();
         input.post(() -> {

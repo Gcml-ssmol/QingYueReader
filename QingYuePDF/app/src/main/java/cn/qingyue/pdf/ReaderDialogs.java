@@ -215,7 +215,7 @@ public final class ReaderDialogs {
             return false;
         });
         gap(dialog.body, 24);
-        buttons(dialog, "前往", AppColors.ACCENT, AppColors.SURFACE, go);
+        buttons(dialog, "前往", AppColors.ACCENT, AppColors.ON_ACCENT, go);
         dialog.show();
         input.requestFocus();
         input.post(() -> {
@@ -412,7 +412,7 @@ public final class ReaderDialogs {
     }
 
     private static void singleButton(CardDialog dialog, String title, Runnable action) {
-        Button button = button(dialog.owner, title, AppColors.ACCENT, AppColors.SURFACE);
+        Button button = button(dialog.owner, title, AppColors.ACCENT, AppColors.ON_ACCENT);
         button.setOnClickListener(v -> action.run());
         dialog.body.addView(button, new LinearLayout.LayoutParams(-1, -2));
     }

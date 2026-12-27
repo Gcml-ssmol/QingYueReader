@@ -18,8 +18,8 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 
-public class MainActivity extends Activity {
-    private static final int BG=AppColors.BACKGROUND, INK=AppColors.INK, MUTED=AppColors.MUTED, ACCENT=AppColors.ACCENT_DARK;
+public class MainActivity extends ThemedActivity {
+    private int BG, INK, MUTED, ACCENT;
     private static final int PICK=10;
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ArrayList<Doc> docs=new ArrayList<>();
@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     private PdfReaderView pdfView;
     private Doc current;
     private int requestedPage, generation;
-    private boolean importing, dead;
+    private boolean importing, dead, libraryWritable=true;
     private String filter="";
 
     static class Doc {
@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        BG=AppColors.BACKGROUND;INK=AppColors.INK;MUTED=AppColors.MUTED;ACCENT=AppColors.ACCENT_DARK;
         stylusOnly=getPreferences(0).getBoolean("stylusOnly",true);
         twoFingerUndo=getPreferences(0).getBoolean("twoFingerUndo",true);
         horizontalPaging=getPreferences(0).getBoolean("horizontalPaging",false);
@@ -72,8 +73,6 @@ public class MainActivity extends Activity {
         markerWidth=ToolSize.clamp(2,getPreferences(0).getFloat("markerSize",0.03f));
         eraserSize=ToolSize.clamp(3,getPreferences(0).getFloat("eraserSize",28f));
         try{JSONArray history=new JSONArray(getPreferences(0).getString("recentColors","[]"));for(int i=0;i<Math.min(6,history.length());i++)recentColors.add(history.getInt(i)|0xff000000);}catch(JSONException ignored){}
-        getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(android.os.Build.VERSION.SDK_INT>=27?BG:AppColors.INK);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|(android.os.Build.VERSION.SDK_INT>=27?View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR:0));
         load(); showLibrary();
         if(state!=null) {
             String id=state.getString("doc");
@@ -95,7 +94,7 @@ public class MainActivity extends Activity {
     }
     private Button button(String s, boolean primary) {
         Button b=new Button(this);b.setText(s);b.setTextSize(14);b.setAllCaps(false);
-        b.setTextColor(primary?AppColors.SURFACE:ACCENT);b.setBackground(shape(primary?AppColors.ACCENT:AppColors.SOFT,14));
+        b.setTextColor(primary?AppColors.ON_ACCENT:ACCENT);b.setBackground(shape(primary?AppColors.ACCENT:AppColors.SOFT,14));
         b.setMinHeight(dp(48));b.setMinimumHeight(dp(48)); b.setPadding(dp(16),0,dp(16),0);return b;
     }
     private LinearLayout column() {LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -121,7 +120,7 @@ public class MainActivity extends Activity {
         TextView name=text("晴阅",31,INK);name.setTypeface(null,1);brand.addView(name);
         TextView pdfTag=text("阅读 · 笔记",12,ACCENT);pdfTag.setTypeface(null,1);pdfTag.setPadding(dp(9),dp(4),dp(9),dp(4));pdfTag.setBackground(shape(AppColors.SOFT,8));LinearLayout.LayoutParams tag=new LinearLayout.LayoutParams(-2,-2);tag.leftMargin=dp(10);brand.addView(pdfTag,tag);
         titles.addView(brand);space(titles,4);titles.addView(text("把阅读，留给自己",13,MUTED));header.addView(titles,stackedHeader?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1));
-        TextView local=text("本地 · 离线",11,ACCENT);local.setPadding(dp(13),dp(8),dp(13),dp(8));local.setBackground(shape(AppColors.SOFT,18));LinearLayout.LayoutParams localParams=new LinearLayout.LayoutParams(-2,-2);if(stackedHeader)localParams.topMargin=dp(10);header.addView(local,localParams);content.addView(header);space(content,22);
+        TextView local=text("本地 · 离线",11,ACCENT);local.setPadding(dp(13),dp(8),dp(13),dp(8));local.setBackground(shape(AppColors.SOFT,18));LinearLayout.LayoutParams localParams=new LinearLayout.LayoutParams(-2,-2);if(stackedHeader)localParams.topMargin=dp(10);header.addView(local,localParams);content.addView(header);Button appearance=button("外观设置",false);appearance.setOnClickListener(v->{if(importing){toast("请等待导入完成");return;}startActivity(new Intent(this,AppearanceActivity.class));});LinearLayout.LayoutParams appearanceParams=new LinearLayout.LayoutParams(-2,-2);appearanceParams.topMargin=dp(10);content.addView(appearance,appearanceParams);space(content,16);
         LinearLayout hero=column();hero.setPadding(dp(18),dp(16),dp(18),dp(18));hero.setBackground(new WarmBackdrop(true));
         LinearLayout heroRow=row();FolderArtView art=new FolderArtView(this);heroRow.addView(art,new LinearLayout.LayoutParams(dp(82),dp(90)));
         LinearLayout copy=column();copy.setPadding(dp(14),0,0,0);copy.addView(text("你的随身文档库",21,INK));space(copy,7);copy.addView(text("读一份文档，记下一点灵感。",13,AppColors.MUTED));heroRow.addView(copy,new LinearLayout.LayoutParams(0,-2,1));hero.addView(heroRow);space(hero,12);
@@ -137,7 +136,7 @@ public class MainActivity extends Activity {
         if(current!=null||list==null)return;list.removeAllViews();Collections.sort(docs,(a,b)->Long.compare(b.opened,a.opened));counter.setText("我的文档  ·  "+docs.size()+" 份");int count=0;
         for(Doc d:docs){if(!d.name.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT)))continue;count++;
             LinearLayout card=row();card.setPadding(dp(16),dp(16),dp(8),dp(16));GradientDrawable cardBg=shape(AppColors.SURFACE,20);cardBg.setStroke(dp(1),0x60efdcc9);card.setBackground(cardBg);
-            TextView cover=text(d.isNote()?"笔记":d.format,14,ACCENT);cover.setTypeface(null,1);cover.setGravity(Gravity.CENTER);GradientDrawable coverBg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xffffeddd,0xffffdbc0});coverBg.setCornerRadius(dp(11));cover.setBackground(coverBg);card.addView(cover,new LinearLayout.LayoutParams(dp(52),dp(68)));
+            TextView cover=text(d.isNote()?"笔记":d.format,14,ACCENT);cover.setTypeface(null,1);cover.setGravity(Gravity.CENTER);GradientDrawable coverBg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{AppColors.SOFT,AppColors.isDark()?AppColors.SURFACE:0xffffdbc0});coverBg.setCornerRadius(dp(11));cover.setBackground(coverBg);card.addView(cover,new LinearLayout.LayoutParams(dp(52),dp(68)));
             LinearLayout details=column();details.setPadding(dp(14),0,dp(12),0);TextView name=text(d.name,16,INK);name.setTypeface(null,1);name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);details.addView(name);space(details,5);
             details.addView(text(metadata(d),12,MUTED));space(details,7);details.addView(text(d.isNote()?"继续记录 · 手写 / 图片 / 图形":"继续阅读 · 第 "+(d.page+1)+" 页",12,ACCENT));space(details,8);
             if(!d.isNote()){ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);progress.setProgress(Math.round((d.page+1)*1000f/d.pages));progress.setProgressTintList(android.content.res.ColorStateList.valueOf(AppColors.ACCENT));progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(AppColors.SOFT));details.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));}
@@ -147,6 +146,7 @@ public class MainActivity extends Activity {
     }
     private String metadata(Doc d){return d.isNote()?("infinite".equals(d.paper)?"无限画布":d.paper)+" · "+("grid".equals(d.template)?"网格":"ruled".equals(d.template)?"横线":"空白"):d.pages+" 页 · "+size(d.size)+("PDF".equals(d.format)?"":" · 文字排版");}
     private void createNote(){
+        if(!canModifyLibrary())return;
         if(importing){toast("正在导入，请稍候");return;}
         trackDocumentDialog(NoteDialogs.create(this,(name,template,paper)->{
             Doc d=new Doc();d.id=UUID.randomUUID().toString();d.name=name;d.hash="";d.type="note";d.format="NOTE";d.template=template;d.paper=paper;d.pages=1;d.opened=System.currentTimeMillis();
@@ -158,13 +158,15 @@ public class MainActivity extends Activity {
     private void load() {
         try {JSONArray a=new JSONArray(getPreferences(0).getString("library","[]"));
             for(int i=0;i<a.length();i++){Doc d=Doc.parse(a.getJSONObject(i));if(d.id.matches("[a-f0-9-]{36}")&&d.pages>0&&(d.isNote()?NoteStore.exists(this,d.id):file(d).isFile())){d.page=Math.max(0,Math.min(d.page,d.pages-1));docs.add(d);}}
-        } catch(Exception e){toast("文档列表读取失败，请重新导入文件");}
+        } catch(Exception e){libraryWritable=false;toast("文档列表读取失败，已保留原始数据并暂停修改；请勿卸载或清除应用数据。");}
     }
     private void save() {
+        if(!libraryWritable)return;
         try {JSONArray a=new JSONArray();for(Doc d:docs)a.put(d.json());getPreferences(0).edit().putString("library",a.toString()).apply();}
         catch(JSONException e){toast("保存阅读记录失败");}
     }
     private void pick() {
+        if(!canModifyLibrary())return;
         if(importing){toast("正在导入，请稍候");return;}
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");
         i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/pdf","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document","text/plain","application/octet-stream"});
@@ -175,6 +177,7 @@ public class MainActivity extends Activity {
         if(request==PICK&&result==RESULT_OK&&data!=null&&data.getData()!=null)importPdf(data.getData());
     }
     private void importPdf(Uri uri) {
+        if(!canModifyLibrary())return;
         if(importing)return;importing=true;
         Dialog progress=ReaderDialogs.progress(this,"正在导入文档","正在保存到本机。Word 与文本将按文字重新排版，较长文档需要一些时间…");importDialog=progress;progress.setOnDismissListener(v->{if(importDialog==progress)importDialog=null;});
         worker.execute(()->{
@@ -215,6 +218,7 @@ public class MainActivity extends Activity {
         });
     }
     private void manage(Doc d) {
+        if(!canModifyLibrary())return;
         trackDocumentDialog(DocumentDialogs.actions(this,d.name,metadata(d),d.page+1,d.pages,d.isNote(),d.format,
             ()->open(d),
             ()->trackDocumentDialog(DocumentDialogs.rename(this,d.name,name->{d.name=name;save();populate();})),
@@ -391,6 +395,7 @@ public class MainActivity extends Activity {
     private void render(int page){if(pdfView!=null)pdfView.jumpTo(page);}
     private void releaseView(){dismissToolPopup();closeReaderDialog();closeSearch();if(documentDialog!=null){documentDialog.dismiss();documentDialog=null;}if(pdfView!=null){pdfView.dispose();pdfView=null;}readerHeader=null;headerToggle=null;}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    private boolean canModifyLibrary(){if(libraryWritable)return true;toast("文档列表损坏，已暂停修改以保留数据。请保留应用并反馈此问题。");return false;}
     @Override public void onBackPressed(){if(importing)return;if(toolPopup!=null&&toolPopup.isShowing()){dismissToolPopup();return;}if(pdfView!=null&&pdfView.isPickingColor()){pdfView.cancelColorPick();return;}if(current!=null)showLibrary();else super.onBackPressed();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(current!=null){out.putString("doc",current.id);out.putBoolean("headerCollapsed",headerCollapsed);out.putString("readerQuery",searchDialog==null?readerQuery:searchDialog.getQuery());}}
     @Override protected void onPause(){dismissToolPopup();closeReaderDialog();closeSearch();if(pdfView!=null)pdfView.pause();save();super.onPause();}

@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$SdkRoot,
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build-local'),
-    [string]$OutputApk = (Join-Path $PSScriptRoot 'qingyue-pdf-1.7.0.apk')
+    [string]$OutputApk = (Join-Path $PSScriptRoot 'qingyue-pdf-1.8.0.apk')
 )
 $ErrorActionPreference='Stop'
 $SdkRoot=(Resolve-Path -LiteralPath $SdkRoot).Path
@@ -40,10 +40,19 @@ $desugarRoot=Join-Path $BuildDirectory 'libraries\desugar'
 $desugarJson=Join-Path $desugarRoot 'META-INF\desugar\d8\desugar.json'
 $desugarDex=Join-Path $BuildDirectory 'libraries\desugar-dex'
 New-Item -ItemType Directory -Force -Path $desugarDex | Out-Null
-& (Join-Path $bt 'aapt2.exe') compile --dir (Join-Path $src 'res') -o (Join-Path $BuildDirectory 'resources.zip')
-Check 'Resource compilation'
-& (Join-Path $bt 'aapt2.exe') link -o (Join-Path $BuildDirectory 'unsigned.apk') -I $androidJar --manifest (Join-Path $src 'AndroidManifest.xml') --java (Join-Path $BuildDirectory 'generated') (Join-Path $BuildDirectory 'resources.zip')
-Check 'Resource linking'
+# Windows SDK native tools require relative arguments for Unicode project directories.
+$resourceInput=Join-Path $BuildDirectory ('resource-input-'+[Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $resourceInput | Out-Null
+Copy-Item -LiteralPath (Join-Path $src 'res') -Destination (Join-Path $resourceInput 'res') -Recurse
+Copy-Item -LiteralPath (Join-Path $src 'AndroidManifest.xml') -Destination $resourceInput
+Push-Location -LiteralPath $BuildDirectory
+try {
+    $resourceName=Split-Path $resourceInput -Leaf
+    & (Join-Path $bt 'aapt2.exe') compile --dir "$resourceName/res" -o 'resources.zip'
+    Check 'Resource compilation'
+    & (Join-Path $bt 'aapt2.exe') link -o 'unsigned.apk' -I $androidJar --manifest "$resourceName/AndroidManifest.xml" --java 'generated' 'resources.zip'
+    Check 'Resource linking'
+} finally { Pop-Location }
 $sources=@(Get-ChildItem -LiteralPath (Join-Path $src 'java') -Recurse -Filter '*.java' | ForEach-Object FullName)
 & javac -encoding UTF-8 --release 8 -classpath $compileClasspath -d (Join-Path $BuildDirectory 'classes') @sources
 Check 'Java compilation'
@@ -91,17 +100,24 @@ try {
         } finally { $jarArchive.Dispose() }
     }
 } finally { $archive.Dispose() }
-& (Join-Path $bt 'zipalign.exe') -f -p 4 (Join-Path $BuildDirectory 'unsigned.apk') (Join-Path $BuildDirectory 'aligned.apk')
-Check 'APK alignment'
+Push-Location -LiteralPath $BuildDirectory
+try {
+    & (Join-Path $bt 'zipalign.exe') -f -P 16 4 'unsigned.apk' 'aligned.apk'
+    Check 'APK alignment'
+} finally { Pop-Location }
 $key=Join-Path $BuildDirectory 'local-test.keystore'
 if(-not (Test-Path -LiteralPath $key)) {
     & keytool -genkeypair -keystore $key -storepass android -keypass android -alias localtest -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=QingYue Local Build, O=Personal, C=CN'
     Check 'Local signing key generation'
 }
-& (Join-Path $bt 'apksigner.bat') sign --ks $key --ks-key-alias localtest --ks-pass pass:android --key-pass pass:android --out $OutputApk (Join-Path $BuildDirectory 'aligned.apk')
-Check 'APK signing'
-& (Join-Path $bt 'apksigner.bat') verify --verbose $OutputApk
-Check 'Signature verification'
-& (Join-Path $bt 'zipalign.exe') -c 4 $OutputApk
-Check 'Alignment verification'
+Push-Location -LiteralPath $BuildDirectory
+try {
+    & (Join-Path $bt 'apksigner.bat') sign --ks 'local-test.keystore' --ks-key-alias localtest --ks-pass pass:android --key-pass pass:android --out 'signed.apk' 'aligned.apk'
+    Check 'APK signing'
+    & (Join-Path $bt 'apksigner.bat') verify --verbose 'signed.apk'
+    Check 'Signature verification'
+    & (Join-Path $bt 'zipalign.exe') -c -P 16 4 'signed.apk'
+    Check 'Alignment verification'
+} finally { Pop-Location }
+Copy-Item -LiteralPath (Join-Path $BuildDirectory 'signed.apk') -Destination $OutputApk -Force
 Get-FileHash -LiteralPath $OutputApk -Algorithm SHA256

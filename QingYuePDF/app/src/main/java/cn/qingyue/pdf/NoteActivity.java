@@ -43,9 +43,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** Native note editor. The canvas owns drawing, history and durable note data. */
-public final class NoteActivity extends Activity {
+public final class NoteActivity extends ThemedActivity {
     private static final int PICK_IMAGE = 31;
+    private static final int EXPORT_PDF = 32, EXPORT_PNG = 33;
     private static final ExecutorService IMAGES = Executors.newSingleThreadExecutor();
+    private static final ExecutorService EXPORTS = Executors.newSingleThreadExecutor();
+    private static final ConcurrentHashMap<String, ExportJob> EXPORT_JOBS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, ImageJob> IMAGE_JOBS = new ConcurrentHashMap<>();
     private String noteId, name, tool = "pen";
     private NoteDocument document;
@@ -61,6 +64,14 @@ public final class NoteActivity extends Activity {
     private PopupWindow popup;
     private Dialog dialog;
     private SharedPreferences common, preferences;
+    private String pendingExport;
+
+    private static final class ExportJob {
+        final String noteId;
+        final NoteDocument snapshot;
+        final boolean pdf;
+        ExportJob(String noteId, NoteDocument snapshot, boolean pdf) { this.noteId = noteId; this.snapshot = snapshot; this.pdf = pdf; }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -74,10 +85,7 @@ public final class NoteActivity extends Activity {
         penSize = clamp(preferences.getFloat("pen", 2f), .5f, 20f);
         markerSize = clamp(preferences.getFloat("marker", 18f), 4f, 60f);
         eraserSize = clamp(preferences.getFloat("eraser", 30f), 8f, 100f);
-        if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); }
-        getWindow().setStatusBarColor(AppColors.BACKGROUND);
-        getWindow().setNavigationBarColor(android.os.Build.VERSION.SDK_INT >= 27 ? AppColors.BACKGROUND : AppColors.INK);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (android.os.Build.VERSION.SDK_INT >= 27 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+        if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); pendingExport = state.getString("pendingExport"); }
         root = NoteDialogs.column(this); root.setBackgroundColor(AppColors.BACKGROUND); root.setFitsSystemWindows(true); setContentView(root);
         try { document = NoteStore.load(this, noteId); }
         catch (Exception failure) {
@@ -104,8 +112,37 @@ public final class NoteActivity extends Activity {
         TextView title = NoteDialogs.label(this, name, 16, AppColors.INK); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END); title.setTypeface(null, 1); titles.addView(title);
         status = NoteDialogs.label(this, paperDescription() + " · 自动保存", 10, AppColors.MUTED); status.setSingleLine(true); status.setEllipsize(android.text.TextUtils.TruncateAt.END); status.setPadding(0, dp(3), 0, 0); titles.addView(status);
         header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        addExportButton();
         addIcon(header, icon("settings", "笔记设置", v -> settings()));
         root.addView(header, new LinearLayout.LayoutParams(-1, dp(59)));
+    }
+
+    private void addExportButton() {
+        TextView button = NoteDialogs.label(this, "导出", 12, AppColors.ACCENT_DARK);
+        button.setGravity(Gravity.CENTER); button.setContentDescription("导出笔记");
+        button.setOnClickListener(v -> {
+            Dialog choices = new android.app.AlertDialog.Builder(this)
+                    .setTitle("导出笔记")
+                    .setItems(new String[]{"PDF 文档", "PNG 图片"}, (dialog, which) -> beginExport(which == 0))
+                    .create();
+            choices.show(); showDialog(choices);
+        });
+        header.addView(button, new LinearLayout.LayoutParams(dp(44), -1));
+    }
+
+    private void beginExport(boolean pdf) {
+        if (canvas == null || pendingExport != null) return;
+        dismissPopup(); canvas.finishGesture();
+        NoteDocument snapshot = canvas.snapshot();
+        try { BasicNoteExportBounds.forDocument(snapshot); }
+        catch (IOException error) { toast(error.getMessage()); return; }
+        String token = UUID.randomUUID().toString();
+        EXPORT_JOBS.put(token, new ExportJob(noteId, snapshot, pdf)); pendingExport = token;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(pdf ? "application/pdf" : "image/png")
+                .putExtra(Intent.EXTRA_TITLE, name + (pdf ? ".pdf" : ".png"));
+        try { startActivityForResult(intent, pdf ? EXPORT_PDF : EXPORT_PNG); }
+        catch (android.content.ActivityNotFoundException error) { EXPORT_JOBS.remove(token); pendingExport = null; toast("设备没有可用的文件选择器。"); }
     }
 
     private String paperDescription() {
@@ -280,6 +317,23 @@ public final class NoteActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == EXPORT_PDF || request == EXPORT_PNG) {
+            String token = pendingExport; pendingExport = null;
+            ExportJob job = token == null ? null : EXPORT_JOBS.remove(token);
+            if (result != RESULT_OK) return;
+            if (job == null || !job.noteId.equals(noteId) || job.pdf != (request == EXPORT_PDF)) { toast("导出已中断，请重新选择格式和位置。"); return; }
+            if (data == null || data.getData() == null) { toast("没有选择导出位置。"); return; }
+            Uri destination = data.getData(); Context app = getApplicationContext();
+            toast("正在导出笔记…");
+            EXPORTS.execute(() -> {
+                String message;
+                try { BasicNoteExport.write(app, job.noteId, job.snapshot, destination, job.pdf); message = "笔记已导出"; }
+                catch (IOException | RuntimeException | OutOfMemoryError error) { message = "导出失败：" + (error.getMessage() == null ? "请检查图片或存储空间" : error.getMessage()); }
+                final String resultMessage = message;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> Toast.makeText(app, resultMessage, Toast.LENGTH_LONG).show());
+            });
+            return;
+        }
         if (request != PICK_IMAGE || result != RESULT_OK || data == null || data.getData() == null || canvas == null) return;
         final Uri uri = data.getData(); final Context app = getApplicationContext();
         ImageJob job = new ImageJob(noteId); job.owner = new WeakReference<>(this);
@@ -370,9 +424,10 @@ public final class NoteActivity extends Activity {
     private static float clamp(float value, float minimum, float maximum) {return Float.isNaN(value) || Float.isInfinite(value) ? minimum : Math.max(minimum, Math.min(maximum, value));}
     @Override protected void onResume() {super.onResume(); resumed = true; consumeImage();}
     @Override protected void onPause() {resumed = false; dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.finishGesture(); canvas.save();} super.onPause();}
-    @Override protected void onSaveInstanceState(Bundle state) {super.onSaveInstanceState(state); state.putString("tool", tool); state.putBoolean("collapsed", headerCollapsed);}
+    @Override protected void onSaveInstanceState(Bundle state) {super.onSaveInstanceState(state); state.putString("tool", tool); state.putBoolean("collapsed", headerCollapsed); state.putString("pendingExport", pendingExport);}
     @Override protected void onDestroy() {
         destroyed = true; dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.dispose(); canvas = null;}
+        if (isFinishing() && pendingExport != null) { EXPORT_JOBS.remove(pendingExport); pendingExport = null; }
         ImageJob job = noteId == null ? null : IMAGE_JOBS.get(noteId);
         if (job != null && job.owner.get() == this) {
             job.owner = new WeakReference<>(null);
