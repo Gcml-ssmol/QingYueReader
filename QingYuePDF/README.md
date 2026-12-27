@@ -1,6 +1,17 @@
-# 晴阅 1.9.3 修复版
+# 晴阅 1.10.0
 
-Android 本地文档阅读、手写批注与单页笔记应用。本版在 1.9.1 基础上调整抬笔粗细、局部橡皮、删除与导航生命周期，并增加本地故障记录，无网络权限，无账号要求。
+Android 本地文档阅读、手写批注与单页笔记应用。本版加入文本框、圆珠笔、铅笔和离线中英文 OCR，可导出带可搜索文字层的 PDF 副本。无网络权限，无账号要求；延续 1.9.3 的导航与删除兼容修复。
+
+## 1.10.0 新增功能
+
+- 笔记工具栏「文本」支持多行文字、字号和颜色，选择后可编辑、移动、缩放或删除，支持撤销/重做。文字随笔记保存，随 PDF/PNG 导出。笔记格式升级至 v2，仍能读取旧 v1 笔记；新版保存后请用本版或更新版本打开。
+- PDF 与笔记新增圆珠笔、铅笔，各种文具分别保存颜色和粗细。PDF 圆珠笔固定压力，铅笔保留压感并使用半透明笔迹；抬笔前后共用绘制路径。橡皮保留局部擦除，笔记文本和图片不被橡皮删除。
+- PDF 与笔记可输入缩放百分比、拖动滑条或选常用倍率，范围 50%–300%。以视窗中心缩放，保留倍率显示。
+- PDF 阅读工具菜单「识别扫描文字（OCR）」可离线识别简体中文和英文印刷文字，每批最多 20 页。支持逐页复制、修订、保存识别文字；识别文字纳入 .qyb 备份、恢复与永久删除事务。
+- OCR 页面「导出可搜索 PDF」在原 PDF 副本的识别页叠加不可见文字层，保留所有原页面。文字可由 PDF 阅读器搜索/复制。原文件不变；此入口不包含晴阅内单独保存的手写批注。若还需要批注，可先导出带批注 PDF 并重新导入后识别。
+- PDF 导航明确区分原文目录、页缩略图、手动书签与批注；修正兼容库签名错配引发的导航/删除异常，保留本地故障记录。
+
+OCR 的修订文字可保存和复制，但本版不将修订后的文字重新排入坐标框；要导出文字层需使用未修改的识别结果。再次打开 OCR 页面时可载入当前页保存的文字，导出文字层前需重新识别。签名 PDF、禁止修改或提取的 PDF 暂不支持此导出。识别/导出过程中旋转屏幕或切到后台会取消任务；系统保存位置选择器中的普通旋转会保留待导出结果。识别准确度与扫描清晰度、版式有关，手写识别未作保证。
 
 ## 1.9.3 日志定位修复
 
@@ -16,7 +27,7 @@ Android 本地文档阅读、手写批注与单页笔记应用。本版在 1.9.1
 - PDF 导航控件采用弹窗主题，关闭快速滚动组件；空列表不强制选中第零项，异步定位仅作用于当前栏目。阅读器缓存淘汰和关闭时不再手动回收已交付绘制的位图。
 - 资料库「工具 → 故障记录」可查看、复制本地报告。记录 Java 异常调用栈；Android 11+ 可读取系统提供的上次崩溃/无响应原因摘要。报告不采集文档名称、正文、路径或异常消息，无自动上传；系统原生崩溃摘要不包含原生堆栈。
 
-OPPO Find X9 Pro / ColorOS 16 的导航闪退、小米 Pad 5 Pro / Android 13 / OS 1.0.2.0.TKYCNXM 的删除闪退尚无真机堆栈。本版修正了源码中的生命周期风险并增加诊断，不能视为已在这两台设备上确认解决。若仍闪退，重开应用后复制故障记录反馈。
+OPPO OPD2506 / Android 16 的导航闪退已有上方日志与真实 DEX 定位依据；小米 Pad 5 Pro / Android 13 / OS 1.0.2.0.TKYCNXM 的删除反馈仍无堆栈。尚未在反馈设备上复测；若仍闪退，重开应用后复制故障记录反馈。
 
 ## 已保留的 1.9.1 修改
 
@@ -25,7 +36,7 @@ OPPO Find X9 Pro / ColorOS 16 的导航闪退、小米 Pad 5 Pro / Android 13 / 
 - 导航页改用兼容 Android 6/7 的集合初始化；目录解析异常会提示失败并保留缩略图与书签入口。增加空列表/无效页码保护和目录节点循环限制。
 - 缩略图从缓存移出或关闭导航时，不再提前回收仍被界面引用的位图，避免后续绘制触发异常。
 
-用户反馈的导航闪退发生在页面刚显示后。本次修复代码中确定存在的异常与生命周期问题；没有该设备堆栈，也未连接设备复现，仍需在反馈设备上确认。
+用户反馈的导航闪退发生在页面刚显示后。1.9.3 已按后来提供的日志修正兼容库链接错误，本版继续包含该修复；仍需在反馈设备上确认。
 
 ## 文档库与阅读增强功能
 
@@ -47,7 +58,7 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 使用边界
 
-- OCR、双栏、录音、复习卡片、多页笔记与 WebDAV 同步未纳入本包。扫描件没有文字层时不能选择文字或检索文字。
+- 双栏、录音、复习卡片、多页笔记与 WebDAV 同步未纳入本包。扫描件请先用 OCR 导出可搜索 PDF，再将副本导入以搜索、选字。
 - Word/文本按正文重新排版为 PDF，复杂版式、图片与表格样式不会完整保留；需要原样阅读时请先转换为 PDF。
 - `.qyb` 用于恢复可编辑资料。PDF/PNG 是阅读副本，不能替代完整备份；应用内书签保留在 `.qyb`，不新增为导出 PDF 的目录项。备份未加密，请自行选择保存位置。
 - PDF 指定页码导出会去掉原目录，原文内部跳转、页标签或表单可能仍引用原页码，重要文件请核对副本。导出失败或取消后，系统保存位置可能留有不完整文件。
@@ -57,15 +68,18 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 安装
 
-安装 `qingyue-pdf-1.9.3.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 14，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
+安装 `qingyue-pdf-1.10.0.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 15，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
 
 ## 构建与验证
 
 需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。依赖与许可证随源码提供；包含 Android Studio / Gradle 配置，未附 Gradle Wrapper。
 
     .\build-apk.ps1 -SdkRoot 'C:\path\to\android-sdk' -BuildDirectory 'C:\path\to\build'
-    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle
+    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle,recognition
+    .\tests\recognition\run-pdf-export.ps1 -FontFile '.\app\src\main\assets\ocr\ocr-font.ttf'
 
 构建目录若没有 `local-test.keystore`，脚本会生成新的本地测试签名；覆盖旧版需要原签名。私钥不随源码交付。脚本校验依赖、编译 Java/DEX、打包 PDF 字体资源与许可证，并对齐和验证签名。POI 未使用的桌面绘图与 OSGi 类存在既有 D8 警告；正文解析路径有真实依赖烟测。
 
-本版审批记录和实际验证结果见 `delivery/1.9.3-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。
+OCR 原生库、离线模型与字体均附来源和许可证，构建检查其 SHA-256 与 arm64 ELF 的 16 KB 对齐；原生库以不压缩方式写入 APK。静态中文字体合成过程见 `third-party/ocr/FONT-PROVENANCE.md`。
+
+本版审批记录和实际验证结果见 `delivery/1.10.0-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。

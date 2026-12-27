@@ -7,11 +7,17 @@ import com.tom_roush.pdfbox.cos.COSDictionary;
 import com.tom_roush.pdfbox.cos.COSInteger;
 import com.tom_roush.pdfbox.cos.COSString;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
+import com.tom_roush.pdfbox.pdmodel.PDDocumentNameDictionary;
+import com.tom_roush.pdfbox.pdmodel.PDDestinationNameTreeNode;
 import com.tom_roush.pdfbox.pdmodel.PDPage;
 import com.tom_roush.pdfbox.pdmodel.common.PDPageLabelRange;
 import com.tom_roush.pdfbox.pdmodel.common.PDPageLabels;
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline;
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination;
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination;
+import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo;
+import java.util.Collections;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.concurrent.Callable;
@@ -81,6 +87,32 @@ public final class NavigationSmoke {
         check(named.outline.size() == 1 && "Chapter".equals(named.outline.get(0).title)
                 && named.outline.get(0).page == 1 && "A-2".equals(named.outline.get(0).label), "Outline destination and label");
 
+        File advanced = new File(directory, "named-goto-nested.pdf");
+        try (PDDocument document = new PDDocument()) {
+            PDPage first = new PDPage(), second = new PDPage(), third = new PDPage();
+            document.addPage(first); document.addPage(second); document.addPage(third);
+            PDPageFitDestination target = new PDPageFitDestination(); target.setPage(third);
+            PDDestinationNameTreeNode destinations = new PDDestinationNameTreeNode();
+            destinations.setNames(Collections.singletonMap("chapter-three", target));
+            PDDocumentNameDictionary names = new PDDocumentNameDictionary(document.getDocumentCatalog());
+            names.setDests(destinations); document.getDocumentCatalog().setNames(names);
+            PDDocumentOutline outline = new PDDocumentOutline(); document.getDocumentCatalog().setDocumentOutline(outline);
+            PDOutlineItem heading = new PDOutlineItem(); heading.setTitle("Parent without destination"); outline.addLast(heading);
+            PDOutlineItem nested = new PDOutlineItem(); nested.setTitle("Named nested");
+            nested.setDestination(new PDNamedDestination("chapter-three")); heading.addLast(nested);
+            PDOutlineItem actionItem = new PDOutlineItem(); actionItem.setTitle("GoTo second");
+            PDPageFitDestination secondTarget = new PDPageFitDestination(); secondTarget.setPage(second);
+            PDActionGoTo action = new PDActionGoTo(); action.setDestination(secondTarget);
+            actionItem.setAction(action); outline.addLast(actionItem);
+            document.save(advanced);
+        }
+        PdfNavigationIndex advancedIndex = boundedLoad(advanced);
+        check(advancedIndex.outline.size() == 2, "Named and GoTo entries should resolve while parent without destination is skipped");
+        check("Named nested".equals(advancedIndex.outline.get(0).title) && advancedIndex.outline.get(0).page == 2
+                && advancedIndex.outline.get(0).depth == 1, "Named nested destination and depth");
+        check("GoTo second".equals(advancedIndex.outline.get(1).title) && advancedIndex.outline.get(1).page == 1
+                && advancedIndex.outline.get(1).depth == 0, "GoTo action destination");
+
         File damaged = new File(directory, "damaged.pdf");
         try (FileOutputStream output = new FileOutputStream(damaged)) {
             output.write("%PDF-1.7\ntruncated".getBytes("US-ASCII"));
@@ -95,7 +127,9 @@ public final class NavigationSmoke {
 
         File malformedLabels = new File(directory, "malformed-labels.pdf");
         try (PDDocument document = new PDDocument()) {
-            document.addPage(new PDPage());
+            PDPage page=new PDPage();document.addPage(page);
+            PDDocumentOutline outline=new PDDocumentOutline();document.getDocumentCatalog().setDocumentOutline(outline);
+            PDOutlineItem entry=new PDOutlineItem();entry.setTitle("Usable chapter");entry.setDestination(page);outline.addLast(entry);
             COSArray entries = new COSArray();
             entries.add(COSInteger.ZERO);
             entries.add(new COSString("a label range should be a dictionary"));
@@ -104,13 +138,9 @@ public final class NavigationSmoke {
             document.getDocumentCatalog().getCOSObject().setItem(COSName.PAGE_LABELS, labelsDictionary);
             document.save(malformedLabels);
         }
-        try {
-            boundedLoad(malformedLabels);
-            throw new AssertionError("Malformed page-label value was accepted");
-        } catch (ExecutionException expected) {
-            check(expected.getCause() instanceof java.io.IOException,
-                    "Malformed page labels escaped as unchecked exception: " + expected.getCause());
-        }
+        PdfNavigationIndex recoveredLabels=boundedLoad(malformedLabels);
+        check(recoveredLabels.outline.size()==1&&"Usable chapter".equals(recoveredLabels.outline.get(0).title)
+                &&"1".equals(recoveredLabels.label(0)),"Malformed labels hid valid outline");
 
         // PDFBox wraps a bad /Nums value in IOException itself; a bad /PageLabels
         // value reaches the catalog's unchecked COSDictionary cast.
@@ -120,15 +150,8 @@ public final class NavigationSmoke {
             document.getDocumentCatalog().getCOSObject().setItem(COSName.PAGE_LABELS, new COSString("not a number tree"));
             document.save(malformedRootLabels);
         }
-        try {
-            boundedLoad(malformedRootLabels);
-            throw new AssertionError("Malformed page-label root was accepted");
-        } catch (ExecutionException expected) {
-            check(expected.getCause() instanceof java.io.IOException,
-                    "Malformed page-label root escaped as unchecked exception: " + expected.getCause());
-            check(expected.getCause().getCause() instanceof ClassCastException,
-                    "Malformed page-label root did not exercise PDFBox ClassCastException: " + expected.getCause());
-        }
+        PdfNavigationIndex recoveredRootLabels=boundedLoad(malformedRootLabels);
+        check("1".equals(recoveredRootLabels.label(0)),"Malformed label root did not fall back to page number");
 
         File cyclic = new File(directory, "cyclic.pdf");
         try (PDDocument document = new PDDocument()) {
@@ -148,6 +171,6 @@ public final class NavigationSmoke {
         PdfNavigationIndex cycle = boundedLoad(cyclic);
         check(cycle.outline.size() <= PdfNavigationIndex.MAX_OUTLINE_ITEMS, "Cyclic outline exceeded item cap");
         check(cycle.pageLabels.length == 1, "Cyclic outline lost page labels");
-        System.out.println("NavigationSmoke passed: plain PDF, labeled outline, corrupt PDF, malformed page-label ClassCastException wrapped as IOException, cyclic outline; all loads bounded to 10 seconds.");
+        System.out.println("NavigationSmoke passed: named and GoTo targets, nested outline, broken-label fallback, corrupt PDF, cyclic outline; all loads bounded to 10 seconds.");
     }
 }

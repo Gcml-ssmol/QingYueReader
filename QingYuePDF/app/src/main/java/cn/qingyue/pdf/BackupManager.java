@@ -157,6 +157,16 @@ public final class BackupManager {
                         "documents/" + item.id + "/content.pdf", "document", item.id, pdf));
                 addInkSources(files, item, entries);
                 addReaderSource(files, item, entries);
+                File recognition = new File(new File(files, "recognition"), item.id);
+                if (recognition.isDirectory()) {
+                    for (Map.Entry<String, File> sidecar : collectAtomicTree(recognition).entrySet()) {
+                        if (!sidecar.getKey().matches("page-[0-9]+\\.txt"))
+                            throw new IOException("未知的 OCR 侧车文件：" + sidecar.getKey());
+                        entries.add(BackupArchive.EntrySource.fromFile(
+                                "documents/" + item.id + "/recognition/" + sidecar.getKey(),
+                                "recognition", item.id, sidecar.getValue()));
+                    }
+                }
             }
             if (!item.attachment.isEmpty()) {
                 File attachment = contained(attachments, item.attachment);
@@ -552,6 +562,7 @@ public final class BackupManager {
         String attachment;
         final ArrayList<String> annotations = new ArrayList<>();
         final ArrayList<String> notes = new ArrayList<>();
+        final ArrayList<String> recognition = new ArrayList<>();
     }
 
     private static final class Incoming {
@@ -589,6 +600,10 @@ public final class BackupManager {
                         && "reader".equals(entry.kind)) {
                     if (files.reader != null) throw new IOException("阅读记录重复");
                     files.reader = entry.path;
+                } else if (part.length == 4 && "recognition".equals(part[2])
+                        && part[3].matches("page-[0-9]+\\.txt")
+                        && "recognition".equals(entry.kind) && !item.isNote()) {
+                    files.recognition.add(entry.path);
                 } else if (part.length == 4 && "original".equals(part[2])
                         && "original".equals(entry.kind)) {
                     if (files.attachment != null) throw new IOException("备份原文件重复");
@@ -611,7 +626,7 @@ public final class BackupManager {
             ItemFiles files = incoming.files.get(item.id);
             if (item.isNote()) {
                 if (files.content != null || !files.annotations.isEmpty()
-                        || files.reader != null
+                        || files.reader != null || !files.recognition.isEmpty()
                         || !containsSuffix(files.notes, "/document.qnote")) {
                     throw new IOException("笔记原档不完整：" + item.name);
                 }
@@ -710,6 +725,13 @@ public final class BackupManager {
                 if (files.reader != null) addMove(plan, targets,
                         new File(filesRoot, ".restore/" + transactionId + "/validated/" + files.reader),
                         ReaderStore.file(filesRoot, id), item.name + " 阅读记录");
+                for (String path : files.recognition) {
+                    String filename = path.substring(path.lastIndexOf('/') + 1);
+                    addMove(plan, targets, new File(filesRoot, ".restore/" + transactionId
+                                    + "/validated/" + path),
+                            new File(new File(new File(filesRoot, "recognition"), id), filename),
+                            item.name + " OCR");
+                }
             }
             if (files.attachment != null) {
                 String filename = files.attachment.substring(files.attachment.lastIndexOf('/') + 1);
@@ -898,6 +920,7 @@ public final class BackupManager {
                 || new File(files, id + ".reader.bak").exists()
                 || new File(files, id + ".reader.new").exists()
                 || new File(new File(files, "notes"), id).exists()
+                || new File(new File(files, "recognition"), id).exists()
                 || new File(LibraryStore.attachmentsDirectory(context), id).exists()) return true;
         File[] root = files.listFiles();
         if (root != null) for (File file : root) {

@@ -12,8 +12,9 @@ if ($main -notmatch 'libraryAdapter\.dispose\(\)' -or
     $loader -notmatch 'currentGeneration\(item\.id, key\)') {
     throw 'Deleted/replaced library rows can still receive stale thumbnail work'
 }
-if ($main -notmatch 'quickModes=\{0,1,2,4\}' -or
-    $main -notmatch '\(i==3\?4:i\)==inkMode') {
+if ($main -notmatch 'quickModes=\{0,1,10,11,2,4\}' -or
+    $main -notmatch 'final int mode=quickModes\[i\]' -or
+    $main -notmatch 'setActive\(quickModes\[i\]==inkMode\)') {
     throw 'Quick eraser must select and highlight local eraser mode 4'
 }
 Write-Host 'Delete lifecycle and quick eraser static source checks passed'

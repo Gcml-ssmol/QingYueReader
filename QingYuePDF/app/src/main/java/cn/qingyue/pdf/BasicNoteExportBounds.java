@@ -23,7 +23,7 @@ final class BasicNoteExportBounds {
                 left = top = Double.POSITIVE_INFINITY;
                 right = bottom = Double.NEGATIVE_INFINITY;
                 for (NoteDocument.Item item : document.items()) {
-                    double pad = item.type == NoteDocument.IMAGE ? 0 : item.width / 2.0;
+                    double pad = item.type == NoteDocument.IMAGE || item.type == NoteDocument.TEXT ? 0 : item.width / 2.0;
                     left = Math.min(left, item.left() - pad); top = Math.min(top, item.top() - pad);
                     right = Math.max(right, item.right() + pad); bottom = Math.max(bottom, item.bottom() + pad);
                 }

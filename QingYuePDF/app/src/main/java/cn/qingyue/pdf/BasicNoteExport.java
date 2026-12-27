@@ -72,7 +72,9 @@ final class BasicNoteExport {
         paint.setColor(item.color); paint.setStrokeWidth(item.width);
         paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStyle(Paint.Style.STROKE);
-        if (item.type == NoteDocument.IMAGE) {
+        if (item.type == NoteDocument.TEXT) {
+            NoteTextLayout.draw(canvas, item);
+        } else if (item.type == NoteDocument.IMAGE) {
             File file = new File(NoteStore.imagesDirectory(context, noteId), item.image);
             BitmapFactory.Options options = new BitmapFactory.Options(); options.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(file.getAbsolutePath(), options);

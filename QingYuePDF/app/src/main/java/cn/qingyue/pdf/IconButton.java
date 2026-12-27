@@ -135,6 +135,13 @@ public final class IconButton extends View {
                 c.drawCircle(8, 9, 1.5f, paint);
                 poly(c, false, 4, 18, 9, 13, 12, 16, 17, 10, 21, 15);
                 break;
+            case "text":
+                line(c, 4, 5, 20, 5);
+                line(c, 4, 5, 4, 8);
+                line(c, 20, 5, 20, 8);
+                line(c, 12, 5, 12, 19);
+                line(c, 8, 19, 16, 19);
+                break;
             case "line":
                 line(c, 4, 19, 20, 5); dot(c, 4, 19, 1.6f); dot(c, 20, 5, 1.6f);
                 break;
@@ -272,6 +279,16 @@ public final class IconButton extends View {
                 break;
             case "pen":
                 pen(c);
+                break;
+            case "ballpoint":
+                poly(c, true, 5, 18, 6, 14, 17, 3, 20, 6, 9, 17, 5, 18);
+                line(c, 14, 6, 17, 9);
+                dot(c, 4.5f, 20, 1.3f);
+                break;
+            case "pencil":
+                poly(c, true, 3.5f, 20.5f, 6.5f, 14, 17, 3.5f, 20.5f, 7, 10, 17.5f);
+                poly(c, false, 6.5f, 14, 10, 17.5f, 3.5f, 20.5f);
+                line(c, 14.5f, 6, 18, 9.5f);
                 break;
             case "marker":
                 poly(c, true, 8, 14, 15.5f, 3.5f, 21, 7.5f, 13.5f, 18);

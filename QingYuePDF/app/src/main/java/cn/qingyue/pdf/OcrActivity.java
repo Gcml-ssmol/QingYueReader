@@ -1,0 +1,286 @@
+package cn.qingyue.pdf;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Offline OCR for a bounded PDF page range; export preserves the original library PDF. */
+public final class OcrActivity extends ThemedActivity {
+    public static final String EXTRA_DOC_ID="docId", EXTRA_PAGE="page";
+    private static final int CREATE_PDF=901, MAX_BATCH=20;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final LinkedHashMap<Integer,PageResult> results=new LinkedHashMap<>();
+    private final LinkedHashMap<Integer,EditText> editors=new LinkedHashMap<>();
+    private OcrCancellation cancellation; private ExportSnapshot pendingExport; private String recognizedSourceHash;
+    private int generation; private boolean destroyed,running;
+    private LibraryItem item; private File pdf;
+    private TextView status; private EditText fromInput,toInput;
+    private LinearLayout resultList; private Button recognize,save,copy,export,cancel;
+
+    private static final class PageResult {
+        final OcrHocr.Page boxes; final String recognized;
+        PageResult(OcrHocr.Page boxes,String recognized) { this.boxes=boxes; this.recognized=recognized; }
+    }
+    private static final class ExportSnapshot {
+        final File source; final String sourceHash; final Map<Integer,OcrHocr.Page> pages;
+        ExportSnapshot(File source,String sourceHash,Map<Integer,OcrHocr.Page> pages) {
+            this.source=source; this.sourceHash=sourceHash; this.pages=Collections.unmodifiableMap(new LinkedHashMap<>(pages));
+        }
+    }
+    private static final class Retained {
+        final LinkedHashMap<Integer,PageResult> pages; final LinkedHashMap<Integer,String> edits;
+        final ExportSnapshot pending; final String from,to,sourceHash;
+        Retained(LinkedHashMap<Integer,PageResult> pages,LinkedHashMap<Integer,String> edits,ExportSnapshot pending,String from,String to,String sourceHash) {
+            this.pages=pages;this.edits=edits;this.pending=pending;this.from=from;this.to=to;this.sourceHash=sourceHash;
+        }
+    }
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        String id=getIntent().getStringExtra(EXTRA_DOC_ID);
+        for(LibraryItem entry:LibraryStore.load(this).items)
+            if(entry.id.equals(id)&&!entry.isNote()&&!entry.isTrashed()){item=entry;break;}
+        if(item==null){Toast.makeText(this,"找不到 PDF 文档",Toast.LENGTH_LONG).show();finish();return;}
+        pdf=new File(getFilesDir(),item.id+".pdf");
+        if(!pdf.isFile()){Toast.makeText(this,"PDF 文件不存在",Toast.LENGTH_LONG).show();finish();return;}
+        int page=getIntent().getIntExtra(EXTRA_PAGE,item.page);
+        if(page<0||page>=item.pages)page=item.page;
+        buildLayout(page);
+        Object retained=getLastNonConfigurationInstance();
+        if(retained instanceof Retained){Retained previous=(Retained)retained;
+            fromInput.setText(previous.from);toInput.setText(previous.to);
+            results.putAll(previous.pages);pendingExport=previous.pending;recognizedSourceHash=previous.sourceHash;renderResults(previous.edits);
+            status.setText(pendingExport==null?"已恢复识别文字":"已恢复导出任务，请选择保存位置");
+        }else if(state!=null&&state.getBoolean("pendingExport"))
+            status.setText("导出任务已中断；请重新识别后再导出");
+        else loadSavedPage(page);
+        updateButtons();
+    }
+    private void buildLayout(int page) {
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(AppColors.BACKGROUND);root.setPadding(dp(16),dp(12),dp(16),dp(12));
+        LinearLayout heading=new LinearLayout(this);heading.setOrientation(LinearLayout.HORIZONTAL);
+        Button back=button(heading,"返回",v->finish());
+        TextView title=new TextView(this);title.setText("PDF 文字识别");title.setTextColor(AppColors.INK);title.setTextSize(20);
+        title.setGravity(17);heading.addView(title,new LinearLayout.LayoutParams(0,dp(48),1));root.addView(heading);
+        TextView name=new TextView(this);name.setText(item.name);name.setTextColor(AppColors.MUTED);name.setSingleLine(true);root.addView(name);
+        LinearLayout range=new LinearLayout(this);range.setOrientation(LinearLayout.HORIZONTAL);
+        fromInput=pageField(page+1,"起始页");toInput=pageField(page+1,"结束页");
+        range.addView(fromInput,new LinearLayout.LayoutParams(0,dp(52),1));
+        range.addView(toInput,new LinearLayout.LayoutParams(0,dp(52),1));root.addView(range);
+        TextView hint=new TextView(this);hint.setText("可识别第 1–"+item.pages+" 页；每次最多 "+MAX_BATCH+" 页。识别离线完成。");
+        hint.setTextColor(AppColors.MUTED);root.addView(hint);
+        TextView exportHint=new TextView(this);exportHint.setText("修订后的文字可保存和复制；PDF 文字层使用未修改的识别结果。副本保留原 PDF 页面，不包含晴阅内的手写批注。");
+        exportHint.setTextColor(AppColors.MUTED);exportHint.setTextSize(12);root.addView(exportHint);
+        HorizontalScrollView actionScroll=new HorizontalScrollView(this);actionScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);
+        recognize=button(actions,"开始识别",v->startRecognition());
+        save=button(actions,"保存文字",v->saveText());
+        copy=button(actions,"复制",v->copyText());
+        export=button(actions,"导出可搜索 PDF",v->chooseExport());
+        cancel=button(actions,"取消",v->cancelWork());
+        actionScroll.addView(actions);root.addView(actionScroll);
+        status=new TextView(this);status.setText("可识别当前页或指定页范围");status.setTextColor(AppColors.INK);
+        status.setPadding(dp(8),dp(10),dp(8),dp(10));root.addView(status);
+        ScrollView resultScroll=new ScrollView(this);resultScroll.setFillViewport(true);
+        resultList=new LinearLayout(this);resultList.setOrientation(LinearLayout.VERTICAL);resultList.setPadding(dp(8),dp(8),dp(8),dp(8));
+        GradientDrawable card=new GradientDrawable();card.setColor(AppColors.SURFACE);card.setCornerRadius(dp(12));
+        resultList.setBackground(card);resultScroll.addView(resultList);
+        root.addView(resultScroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+    }
+    private EditText pageField(int initial,String hint) {
+        EditText field=new EditText(this);field.setSingleLine(true);field.setInputType(2);field.setText(Integer.toString(initial));
+        field.setHint(hint);field.setTextColor(AppColors.INK);field.setTextSize(16);return field;
+    }
+    private Button button(LinearLayout row,String title,View.OnClickListener action) {
+        Button button=new Button(this);button.setText(title);button.setTextColor(AppColors.ACCENT_DARK);
+        button.setAllCaps(false);button.setOnClickListener(action);row.addView(button);return button;
+    }
+    private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
+    private void startRecognition() {
+        int from,to;
+        try {from=Integer.parseInt(fromInput.getText().toString().trim())-1;
+            to=Integer.parseInt(toInput.getText().toString().trim())-1;}
+        catch(NumberFormatException bad){status.setText("请输入有效起止页码");return;}
+        if(from<0||to<from||to>=item.pages||to-from+1>MAX_BATCH){status.setText("页范围无效；每次最多 "+MAX_BATCH+" 页");return;}
+        cancelWork(); final int task=++generation,start=from,end=to;
+        final File source=pdf;final OcrCancellation token=new OcrCancellation();
+        cancellation=token;running=true;results.clear();editors.clear();resultList.removeAllViews();pendingExport=null;recognizedSourceHash=null;
+        updateButtons();status.setText("正在准备离线识别…");
+        worker.execute(()->{
+            LinkedHashMap<Integer,PageResult> completed=new LinkedHashMap<>();
+            try {
+                String sourceHash=sourceHash(source,token);
+                for(int index=start;index<=end;index++) {
+                    token.throwIfCancelled();final int current=index;Bitmap bitmap=null;
+                    try {
+                        bitmap=OcrImageLoader.renderPdfPage(source,current,token).bitmap;
+                        OcrEngine.Result found=OcrEngine.recognize(getApplicationContext(),bitmap,current,token,
+                            (percent,stage)->main.post(()->{if(valid(task))status.setText("第 "+(current+1)+"/"+(end+1)+" 页 · "+stage+" "+percent+"%");}));
+                        OcrHocr.Page boxes=OcrHocr.parse(found.hocr);
+                        completed.put(current,new PageResult(boxes,found.text));
+                    } finally {if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();}
+                }
+                if(!sourceHash.equals(sourceHash(source,token)))throw new IOException("PDF 原文在识别期间发生变化，请重新打开");
+                main.post(()->{if(!valid(task))return;recognizedSourceHash=sourceHash;results.putAll(completed);renderResults(null);
+                    running=false;cancellation=null;updateButtons();status.setText("已识别 "+completed.size()+" 页，可逐页修订并保存");});
+            } catch(Exception | LinkageError | OutOfMemoryError failure) {
+                if(!token.isCancelled())CrashDiagnostics.record(getApplicationContext(),"OCR_RECOGNIZE",failure);
+                main.post(()->{if(!valid(task))return;running=false;cancellation=null;updateButtons();
+                    status.setText(token.isCancelled()?"已取消":"识别失败："+safeMessage(failure));});
+            }
+        });
+    }
+    private void renderResults(Map<Integer,String> edits) {
+        resultList.removeAllViews();editors.clear();
+        LinkedHashMap<Integer,String> displayed=new LinkedHashMap<>();
+        for(Map.Entry<Integer,PageResult> entry:results.entrySet())displayed.put(entry.getKey(),entry.getValue().recognized);
+        if(edits!=null)displayed.putAll(edits);
+        for(Map.Entry<Integer,String> entry:displayed.entrySet()){
+            int page=entry.getKey();TextView label=new TextView(this);label.setText("第 "+(page+1)+" 页");
+            label.setTextColor(AppColors.ACCENT_DARK);label.setTextSize(17);resultList.addView(label);
+            EditText edit=new EditText(this);edit.setText(entry.getValue());
+            edit.setTextColor(AppColors.INK);edit.setTextSize(15);edit.setGravity(3);edit.setMinLines(4);
+            resultList.addView(edit,new LinearLayout.LayoutParams(-1,-2));editors.put(page,edit);
+        }
+    }
+    private void saveText() {
+        if(editors.isEmpty()){status.setText("请先识别文字");return;}
+        final int task=generation;final String docId=item.id,hash=item.hash;
+        final LinkedHashMap<Integer,String> texts=new LinkedHashMap<>();
+        for(Map.Entry<Integer,EditText> entry:editors.entrySet())texts.put(entry.getKey(),entry.getValue().getText().toString());
+        worker.execute(()->{try {
+            for(Map.Entry<Integer,String> entry:texts.entrySet())OcrSidecar.save(getApplicationContext(),docId,entry.getKey(),hash,entry.getValue());
+            main.post(()->{if(valid(task))status.setText("已保存 "+texts.size()+" 页识别文字");});
+        }catch(IOException failure){CrashDiagnostics.record(getApplicationContext(),"OCR_SAVE",failure);
+            main.post(()->{if(valid(task))status.setText("保存失败："+failure.getMessage());});}});
+    }
+    private void copyText() {
+        StringBuilder text=new StringBuilder();
+        for(Map.Entry<Integer,EditText> entry:editors.entrySet())
+            text.append("第 ").append(entry.getKey()+1).append(" 页\n").append(entry.getValue().getText()).append("\n\n");
+        if(text.length()>200000){status.setText("文字较多，请分批识别后复制，或先保存文字");return;}
+        try{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OCR",text.toString()));}
+        catch(RuntimeException failure){status.setText("系统剪贴板暂不可用，请先保存文字");return;}
+        Toast.makeText(this,"已复制文字",Toast.LENGTH_SHORT).show();
+    }
+    private void chooseExport() {
+        if(results.isEmpty()){status.setText("请先识别带坐标的文字");return;}
+        LinkedHashMap<Integer,OcrHocr.Page> boxes=new LinkedHashMap<>();
+        for(Map.Entry<Integer,PageResult> entry:results.entrySet()){
+            EditText edit=editors.get(entry.getKey());
+            if(edit==null||!entry.getValue().recognized.equals(edit.getText().toString())){
+                status.setText("第 "+(entry.getKey()+1)+" 页文字已修改；请重新识别后导出，以免坐标与文字不一致");return;
+            }
+            if(!entry.getValue().boxes.words.isEmpty())boxes.put(entry.getKey(),entry.getValue().boxes);
+        }
+        if(boxes.isEmpty()){status.setText("所选页面没有可导出的文字框");return;}
+        if(recognizedSourceHash==null){status.setText("识别来源已失效，请重新识别");return;}
+        pendingExport=new ExportSnapshot(pdf,recognizedSourceHash,boxes);
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/pdf")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,item.name+"-可搜索.pdf");
+        try{startActivityForResult(intent,CREATE_PDF);}catch(RuntimeException unavailable){pendingExport=null;status.setText("无法打开系统保存位置选择器");}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if(request!=CREATE_PDF)return;
+        final ExportSnapshot snapshot=pendingExport;pendingExport=null;
+        if(result!=RESULT_OK||data==null||data.getData()==null){status.setText("已取消导出，识别结果仍可使用");return;}
+        if(snapshot==null){status.setText("导出状态已失效；请重新识别后重试");return;}
+        final Uri target=data.getData();final int task=++generation;final OcrCancellation token=new OcrCancellation();
+        cancellation=token;running=true;updateButtons();status.setText("正在生成可搜索 PDF…");
+        worker.execute(()->{
+            File temp=null,sourceCopy=null;boolean wroteDestination=false;
+            try {
+                sourceCopy=File.createTempFile("ocr-source-",".pdf",getCacheDir());
+                copySource(snapshot.source,sourceCopy,snapshot.sourceHash,token);
+                temp=File.createTempFile("ocr-export-",".pdf",getCacheDir());
+                OcrPdfExporter.export(getApplicationContext(),sourceCopy,temp,snapshot.pages,token);
+                token.throwIfCancelled();
+                try(FileInputStream in=new FileInputStream(temp);OutputStream out=getContentResolver().openOutputStream(target,"w")){
+                    if(out==null)throw new IOException("无法写入选择的位置");
+                    wroteDestination=true;
+                    byte[] buffer=new byte[65536];int n;
+                    while((n=in.read(buffer))!=-1){token.throwIfCancelled();out.write(buffer,0,n);}out.flush();
+                }
+                token.throwIfCancelled();
+                main.post(()->{if(valid(task)){running=false;cancellation=null;updateButtons();status.setText("已导出可搜索 PDF");}});
+            }catch(Exception | LinkageError | OutOfMemoryError failure){
+                if(!token.isCancelled())CrashDiagnostics.record(getApplicationContext(),"OCR_EXPORT",failure);
+                final boolean partial=wroteDestination;
+                main.post(()->{if(valid(task)){running=false;cancellation=null;updateButtons();status.setText((token.isCancelled()?"已取消":"导出失败："+safeMessage(failure))+(partial?"；保存位置可能留下未完成文件":""));}});
+            }finally{if(temp!=null)temp.delete();if(sourceCopy!=null)sourceCopy.delete();}
+        });
+    }
+    private static void copySource(File source,File copy,String expectedHash,OcrCancellation token)throws IOException {
+        MessageDigest digest;try{digest=MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException impossible){throw new IOException("无法校验 PDF 原文",impossible);}
+        try(InputStream in=new FileInputStream(source);OutputStream out=new FileOutputStream(copy)){
+            byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){token.throwIfCancelled();digest.update(buffer,0,n);out.write(buffer,0,n);}out.flush();
+        }
+        token.throwIfCancelled();if(expectedHash!=null&&!expectedHash.isEmpty()){
+            if(!expectedHash.equalsIgnoreCase(hex(digest.digest())))throw new IOException("PDF 原文已变化，请重新打开并识别");
+        }
+    }
+    private static String sourceHash(File source,OcrCancellation token)throws IOException {
+        MessageDigest digest;try{digest=MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException impossible){throw new IOException("无法校验 PDF 原文",impossible);}
+        try(InputStream in=new FileInputStream(source)){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){token.throwIfCancelled();digest.update(buffer,0,n);}}
+        token.throwIfCancelled();return hex(digest.digest());
+    }
+    private static String hex(byte[] digest){StringBuilder hash=new StringBuilder(digest.length*2);for(byte value:digest)hash.append(String.format(java.util.Locale.ROOT,"%02x",value&255));return hash.toString();}
+    private static String safeMessage(Throwable failure){String message=failure.getMessage();return message==null||message.trim().isEmpty()?"请稍后重试":message;}
+    private void loadSavedPage(int page) {
+        final int task=generation,requested=page;final String docId=item.id,hash=item.hash;
+        worker.execute(()->{try{String value=OcrSidecar.load(getApplicationContext(),docId,requested,hash);
+            main.post(()->{if(valid(task)&&!running&&!value.isEmpty()&&results.isEmpty()){
+                TextView label=new TextView(this);label.setText("第 "+(requested+1)+" 页 · 已保存文字");
+                label.setTextColor(AppColors.ACCENT_DARK);resultList.addView(label);
+                EditText edit=new EditText(this);edit.setText(value);edit.setMinLines(4);resultList.addView(edit);
+                editors.put(requested,edit);updateButtons();
+                status.setText("已载入保存文字；重新识别后可导出 PDF 文字层");
+            }});
+        }catch(IOException failure){CrashDiagnostics.record(getApplicationContext(),"OCR_SIDECAR_READ",failure);}});
+    }
+    private boolean valid(int task){return !destroyed&&generation==task;}
+    private void cancelWork(){if(cancellation!=null)cancellation.cancel();generation++;cancellation=null;running=false;
+        if(status!=null)status.setText("已取消");updateButtons();}
+    private void updateButtons(){if(recognize==null)return;fromInput.setEnabled(!running);toInput.setEnabled(!running);
+        recognize.setEnabled(!running);save.setEnabled(!running&&!editors.isEmpty());copy.setEnabled(!running&&!editors.isEmpty());
+        export.setEnabled(!running&&!results.isEmpty());cancel.setEnabled(running);}
+    @Override public Object onRetainNonConfigurationInstance(){
+        if(fromInput==null||toInput==null)return null;
+        LinkedHashMap<Integer,String> edits=new LinkedHashMap<>();
+        for(Map.Entry<Integer,EditText> entry:editors.entrySet())edits.put(entry.getKey(),entry.getValue().getText().toString());
+        return new Retained(new LinkedHashMap<>(results),edits,pendingExport,
+                fromInput.getText().toString(),toInput.getText().toString(),recognizedSourceHash);
+    }
+    @Override protected void onSaveInstanceState(Bundle out){out.putBoolean("pendingExport",pendingExport!=null);super.onSaveInstanceState(out);}
+    @Override protected void onStop(){if(running)cancelWork();super.onStop();}
+    @Override protected void onDestroy(){destroyed=true;cancelWork();worker.shutdownNow();main.removeCallbacksAndMessages(null);super.onDestroy();}
+}

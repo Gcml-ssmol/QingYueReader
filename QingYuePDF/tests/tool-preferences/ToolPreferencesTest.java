@@ -32,6 +32,16 @@ public final class ToolPreferencesTest {
         equal("rectangle", ToolPreferences.pdfToolName(7));
         equal("ellipse", ToolPreferences.pdfToolName(8));
         equal("arrow", ToolPreferences.pdfToolName(9));
+        equal("ballpoint", ToolPreferences.pdfToolName(10));
+        equal("pencil", ToolPreferences.pdfToolName(11));
+        equal("ballpointSize", ToolPreferences.pdfSizeKey(10));
+        equal("pencilSize", ToolPreferences.pdfSizeKey(11));
+        equal(1, ToolPreferences.pdfSizeType(10));
+        equal(1, ToolPreferences.pdfSizeType(11));
+        ToolPreferences.saveColor(pdf, "ballpoint", 0xff234567);
+        ToolPreferences.saveColor(pdf, "pencil", 0xff765432);
+        equal(0xff234567, ToolPreferences.color(pdf, "ballpoint", "inkColor", ToolPreferences.BLACK));
+        equal(0xff765432, ToolPreferences.color(pdf, "pencil", "inkColor", ToolPreferences.BLACK));
         equal(null, ToolPreferences.pdfToolName(4));
         equal("eraserSize", ToolPreferences.pdfSizeKey(3));
         equal("localEraserSize", ToolPreferences.pdfSizeKey(4));

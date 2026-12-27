@@ -144,7 +144,7 @@ public final class NoteDialogs {
         reset.setOnClickListener(v -> {card.dismiss(); fit.run();});
         card.body.addView(reset, new LinearLayout.LayoutParams(-1, -2));
         gap(card.body, 20);
-        TextView help = label(owner, "图片：点击图片选择，拖动移动，拖动四角等比例缩放。选择后可用垃圾桶删除。\n\n图形：选择直线、圆形、矩形或箭头后，在画布按住拖动，松手完成。长按或再次点击工具可调节粗细与颜色。\n\n无限画布：上下左右均可平移延伸，底纹跟随画布。笔记修改会自动保存。", 12, AppColors.MUTED);
+        TextView help = label(owner, "图片与文本：点击后选择，拖动移动，拖动四角调整大小。文本按钮可插入或编辑文字；选择后可用垃圾桶删除。\n\n图形：选择直线、圆形、矩形或箭头后，在画布按住拖动，松手完成。长按或再次点击工具可调节粗细与颜色。\n\n无限画布：上下左右均可平移延伸，底纹跟随画布。缩放按钮可选择 50% 至 300%，适应页面可恢复初始视图。笔记修改会自动保存。", 12, AppColors.MUTED);
         help.setLineSpacing(dp(owner, 4), 1f);
         card.body.addView(help);
         gap(card.body, 20);

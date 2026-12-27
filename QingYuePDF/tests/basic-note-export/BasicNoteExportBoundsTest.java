@@ -13,6 +13,12 @@ public final class BasicNoteExportBoundsTest {
         if (page.left > -125 || page.top > -75 || page.width < 350 || page.height < 400)
             throw new AssertionError("ink bounds");
         check(ink, -100, -50);
+        NoteDocument text = NoteDocument.create("blank", "infinite");
+        text.add(new NoteDocument.Item(text.newId(), NoteDocument.TEXT, 0xff000000, 24,
+                new double[]{-80, -30, 120, 90}, "", "中文 English\n第二行"));
+        page = BasicNoteExportBounds.forDocument(text);
+        if (page.left != -104 || page.top != -54 || page.width != 248 || page.height != 168)
+            throw new AssertionError("text export bounds should use its box without stroke padding");
         NoteDocument far = NoteDocument.create("blank", "infinite");
         far.add(new NoteDocument.Item(far.newId(), NoteDocument.STROKE, 0xff000000, 2,
                 new double[]{0, 0, 20000, 0}, ""));

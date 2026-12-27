@@ -21,6 +21,8 @@ public final class BackupReaderRoundTripTest {
         long inkRevision=InkStore.stage(ID+"-1",Collections.singletonList(stroke));
         InkStore.prepareClear(ID+"-1",Collections.singletonList(stroke));
         LibraryStore.save(context,Collections.singletonList(item));
+        byte[] corrected=("QY-OCR-1\n"+repeat('a',64)+"\n中文 English correction").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        OcrSidecar.save(context,ID,1,repeat('a',64),"中文 English correction");
         File archive=new File(root,"roundtrip.qyb");
         BackupManager.createSnapshot(context,Collections.singletonList(item),archive,
                 BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
@@ -38,12 +40,18 @@ public final class BackupReaderRoundTripTest {
         check(ReaderStore.load(root,copy.id).markups().size()==1,"highlight lost");
         check(InkStore.load(root,copy.id+"-1").size()==1,"ink lost");
         check(InkStore.loadClearRecovery(root,copy.id+"-1").size()==1,"clear recovery lost");
+        File restoredSidecar=new File(new File(new File(root,"recognition"),copy.id),"page-1.txt");
+        check(Arrays.equals(Files.readAllBytes(restoredSidecar.toPath()),corrected),"OCR sidecar lost on KEEP_BOTH restore");
         TrashManager.Deletion deletion=TrashManager.stagePermanentDelete(context,copy);
+        check(!restoredSidecar.exists(),"OCR sidecar not staged");
+        try{OcrSidecar.save(context,copy.id,1,repeat('a',64),"late write");throw new AssertionError("OCR revived staged delete");}
+        catch(java.io.IOException expected){}
         check(!ReaderStore.file(root,copy.id).exists(),"reader sidecar not staged");
         check(!InkStore.clearFile(root,copy.id+"-1").exists(),"clear sidecar not staged");
         deletion.rollback();
         check(ReaderStore.load(root,copy.id).bookmarks().size()==1,"reader rollback lost");
         check(InkStore.loadClearRecovery(root,copy.id+"-1").size()==1,"clear rollback lost");
+        check(Arrays.equals(Files.readAllBytes(restoredSidecar.toPath()),corrected),"OCR rollback lost");
         long staleInk=InkStore.stage(copy.id+"-1",Collections.singletonList(stroke));
         long staleReader=ReaderStore.stage(root,copy.id,metadata);
         TrashManager.Deletion committed=TrashManager.stagePermanentDelete(context,copy);
@@ -52,7 +60,9 @@ public final class BackupReaderRoundTripTest {
         check(!ReaderStore.file(root,copy.id).exists(),"deleted reader callback revived file");
         committed.commit();
         check(!InkStore.file(root,copy.id+"-1").exists(),"deleted ink survived commit");
+        check(!restoredSidecar.exists(),"deleted OCR sidecar survived commit");
         noteDeleteQueuedSave();
+        noteTextBackup();
         System.out.println("BackupReaderRoundTripTest passed: pending snapshot, KEEP_BOTH, reader/ink/clear, delete rollback");
         System.exit(0); // NoteStore's process-wide async worker intentionally stays alive in the app.
     }
@@ -71,5 +81,26 @@ public final class BackupReaderRoundTripTest {
         deletion.rollback();
         check(NoteStore.load(context,id)!=null,"note rollback did not revive store");
     }
+    private static void noteTextBackup()throws Exception{
+        File root=Files.createTempDirectory("note-text-backup-").toFile();Context context=new Context(root);
+        String id="44444444-4444-4444-8444-444444444444";
+        NoteDocument note=NoteStore.create(context,id,"blank","A4");
+        NoteDocument.Item text=new NoteDocument.Item(note.newId(),NoteDocument.TEXT,0xff336699,22,
+                new double[]{30,40,230,110},"","备份中文 English\nline 2");
+        note.add(text);NoteStore.save(context,id,note);
+        LibraryItem item=new LibraryItem();item.id=id;item.name="text note";item.type="note";
+        LibraryStore.save(context,Collections.singletonList(item));
+        File archive=new File(root,"text.qyb");BackupManager.createSnapshot(context,
+                Collections.singletonList(item),archive,BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        BackupManager.restore(context,archive,BackupManager.ConflictPolicy.KEEP_BOTH,false,
+                BackupManager.NEVER_CANCEL,BackupManager.NO_PROGRESS);
+        LibraryItem copy=null;for(LibraryItem candidate:LibraryStore.load(context).items)
+            if(!id.equals(candidate.id))copy=candidate;
+        check(copy!=null,"text note copy missing");
+        NoteDocument restored=NoteStore.load(context,copy.id);
+        check(restored!=null&&restored.items().size()==1&&restored.items().get(0).text.equals(text.text),
+                "v2 text note lost on backup restore");
+    }
     private static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);}
+    private static String repeat(char value,int count){char[] chars=new char[count];Arrays.fill(chars,value);return new String(chars);}
 }

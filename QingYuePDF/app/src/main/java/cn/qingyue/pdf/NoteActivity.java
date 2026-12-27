@@ -155,14 +155,14 @@ public final class NoteActivity extends ThemedActivity {
         LinearLayout strip = NoteDialogs.row(this); strip.setPadding(dp(6), 0, dp(5), 0);
         HorizontalScrollView scroll = new HorizontalScrollView(this); scroll.setHorizontalScrollBarEnabled(false); scroll.setFillViewport(false);
         LinearLayout bar = NoteDialogs.row(this);
-        String[] kinds = {"hand", "pen", "marker", "eraser", "select", "line", "circle", "rectangle", "arrow"};
-        String[] labels = {"移动画布", "画笔", "荧光笔", "橡皮", "选择与调整图片", "直线", "圆形", "矩形", "箭头"};
+        String[] kinds = {"hand", "pen", "ballpoint", "pencil", "marker", "eraser", "select", "line", "circle", "rectangle", "arrow"};
+        String[] labels = {"移动画布", "钢笔", "圆珠笔", "铅笔", "荧光笔", "橡皮", "选择与调整图片和文本", "直线", "圆形", "矩形", "箭头"};
         for (int i = 0; i < kinds.length; i++) {
             final String kind = kinds[i];
             IconButton button = icon(kind, labels[i], v -> {
                 if (kind.equals(tool) && adjustable(kind)) { toolSettings(kind, v); return; }
                 selectTool(kind);
-                if (kind.equals("select")) toast("点击图片后可拖动，拖动四角调整大小");
+                if (kind.equals("select")) toast("点击图片或文本后拖动，拖动四角调整大小");
             });
             if (adjustable(kind)) button.setOnLongClickListener(v -> {selectTool(kind); toolSettings(kind, v); return true;});
             tools.put(kind, button); addIcon(bar, button);
@@ -175,12 +175,14 @@ public final class NoteActivity extends ThemedActivity {
         bar.addView(colorButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
         divider(bar);
         imageButton = icon("image", "插入图片", v -> pickImage()); addIcon(bar, imageButton);
-        trash = icon("trash", "删除选中的图片", v -> {if (canvas != null) canvas.deleteSelected();}); addIcon(bar, trash);
+        TextView textButton = NoteDialogs.label(this, "文本", 14, AppColors.ACCENT_DARK);textButton.setGravity(Gravity.CENTER);textButton.setContentDescription("插入或编辑文本框");textButton.setOnClickListener(v -> editText());bar.addView(textButton,new LinearLayout.LayoutParams(dp(48),dp(44)));
+        trash = icon("trash", "删除选中的图片或文本", v -> {if (canvas != null) canvas.deleteSelected();}); addIcon(bar, trash);
         stylus = icon("stylus", "仅手写笔绘制", v -> {
             stylusOnly = !stylusOnly; common.edit().putBoolean("stylusOnly", stylusOnly).apply(); applyTool();
             toast(stylusOnly ? "仅手写笔绘制；手指移动画布" : "已允许手指绘制；双指移动画布");
         }); addIcon(bar, stylus);
         addIcon(bar, icon("fit", "恢复画布位置与缩放", v -> {if (canvas != null) canvas.fit();}));
+        TextView zoomControl=NoteDialogs.label(this,"缩放",12,AppColors.ACCENT_DARK);zoomControl.setGravity(Gravity.CENTER);zoomControl.setContentDescription("调整缩放百分比");zoomControl.setOnClickListener(v -> chooseZoom());bar.addView(zoomControl,new LinearLayout.LayoutParams(dp(48),dp(44)));
         scroll.addView(bar); strip.addView(scroll, new LinearLayout.LayoutParams(0, dp(48), 1));
         divider(strip); headerToggle = icon("down", "收起标题栏", v -> setCollapsed(!headerCollapsed)); addIcon(strip, headerToggle);
         root.addView(strip, new LinearLayout.LayoutParams(-1, dp(48)));
@@ -192,6 +194,16 @@ public final class NoteActivity extends ThemedActivity {
         dismissPopup(); header.setVisibility(collapsed ? View.GONE : View.VISIBLE); headerToggle.setRotation(collapsed ? 0 : 180);
         headerToggle.setContentDescription(collapsed ? "展开笔记标题与设置" : "收起标题栏");
     }
+    private void editText(){
+        if(canvas==null)return;canvas.finishGesture();NoteDocument.Item selected=canvas.selectedText();
+        LinearLayout body=NoteDialogs.column(this);body.setPadding(dp(20),dp(8),dp(20),0);
+        EditText content=new EditText(this);content.setHint("输入文字，可换行");content.setMinLines(3);content.setMaxLines(12);content.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);content.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16000)});if(selected!=null)content.setText(selected.text);body.addView(content);
+        EditText sizeInput=new EditText(this);sizeInput.setHint("字号 8–72");sizeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);sizeInput.setText(String.valueOf(selected==null?20:(int)selected.width));body.addView(sizeInput);
+        int[] palette={0xff36302b,0xffb75448,0xff236ba0,0xff318263,0xff7a55a3};String[] names={"深色","红色","蓝色","绿色","紫色"};
+        android.widget.Spinner colors=new android.widget.Spinner(this);android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names);colors.setAdapter(adapter);if(selected!=null){for(int i=0;i<palette.length;i++)if(palette[i]==selected.color)colors.setSelection(i);}body.addView(colors);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(selected==null?"插入文本框":"编辑文本框").setView(body).setNegativeButton("取消",null).setPositiveButton("保存",null).create();dialog.setOnShowListener(v -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {int size;try{size=Integer.parseInt(sizeInput.getText().toString().trim());}catch(NumberFormatException e){size=20;}size=Math.max(8,Math.min(72,size));if(content.getText().toString().trim().isEmpty()){content.setError("请输入文字");return;}canvas.putText(content.getText().toString(),size,palette[colors.getSelectedItemPosition()]);tool="select";applyTool();dialog.dismiss();}));dialog.show();showDialog(dialog);
+    }
+    private void chooseZoom(){if(canvas==null)return;String[] choices={"50%","75%","100%","125%","150%","200%","250%","300%","适应页面"};new android.app.AlertDialog.Builder(this).setTitle("缩放 · 当前 "+canvas.zoomPercent()+"%").setItems(choices,(d,index)->{if(index==8)canvas.fit();else canvas.setZoomPercent(new int[]{50,75,100,125,150,200,250,300}[index]);}).show();}
     private void settings() {
         if (canvas == null) return;
         dismissPopup(); canvas.finishGesture();
@@ -202,7 +214,7 @@ public final class NoteActivity extends ThemedActivity {
     }
     private boolean adjustable(String kind) { return !"hand".equals(kind) && !"select".equals(kind); }
     private boolean colorTool(String kind) { return adjustable(kind) && !"eraser".equals(kind); }
-    private float size(String kind) { return "marker".equals(kind) ? markerSize : "eraser".equals(kind) ? eraserSize : "pen".equals(kind) ? penSize : clamp(preferences.getFloat(kind + "Size", 2f), .5f, 20f); }
+    private float size(String kind) { return "marker".equals(kind) ? markerSize : "eraser".equals(kind) ? eraserSize : "pen".equals(kind) ? penSize : clamp(preferences.getFloat(kind + "Size", "ballpoint".equals(kind) ? 1.3f : "pencil".equals(kind) ? 2.5f : 2f), .5f, 20f); }
     private void selectTool(String kind) {
         dismissPopup();
         tool = kind;
@@ -231,7 +243,7 @@ public final class NoteActivity extends ThemedActivity {
         LinearLayout shell = NoteDialogs.column(this); shell.setPadding(dp(7), dp(5), dp(7), dp(8)); shell.setFocusableInTouchMode(true);
         LinearLayout heading = NoteDialogs.row(this); heading.setPadding(dp(6), 0, 0, 0);
         IconButton decoration = icon(kind, "", null); decoration.setTint(AppColors.ACCENT_DARK); decoration.setBackground(NoteDialogs.shape(this, AppColors.SOFT, 12)); decoration.setOnLongClickListener(null); decoration.setClickable(false); decoration.setFocusable(false); addIcon(heading, decoration);
-        TextView title = NoteDialogs.label(this, erasing ? "橡皮" : kind.equals("marker") ? "荧光笔" : "笔迹与图形", 17, AppColors.INK); title.setTypeface(null, 1); title.setPadding(dp(10), 0, 0, 0); heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1)); addIcon(heading, icon("close", "关闭工具设置", v -> dismissPopup())); shell.addView(heading);
+        TextView title = NoteDialogs.label(this, erasing ? "橡皮" : kind.equals("marker") ? "荧光笔" : kind.equals("ballpoint") ? "圆珠笔" : kind.equals("pencil") ? "铅笔" : kind.equals("pen") ? "钢笔" : "笔迹与图形", 17, AppColors.INK); title.setTypeface(null, 1); title.setPadding(dp(10), 0, 0, 0); heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1)); addIcon(heading, icon("close", "关闭工具设置", v -> dismissPopup())); shell.addView(heading);
         ScrollView scrolling = new ScrollView(this); scrolling.setVerticalScrollBarEnabled(false);
         LinearLayout panel = NoteDialogs.column(this); panel.setPadding(dp(12), dp(12), dp(12), dp(8)); scrolling.addView(panel); shell.addView(scrolling, new LinearLayout.LayoutParams(-1, 0, 1));
         TextView widthLabel = NoteDialogs.label(this, "", 12, AppColors.MUTED); panel.addView(widthLabel); NoteDialogs.gap(panel, 8);
@@ -255,7 +267,7 @@ public final class NoteActivity extends ThemedActivity {
         }); panel.addView(seek, new LinearLayout.LayoutParams(-1, dp(44)));
         EditText hex = new EditText(this); hex.setTextColor(AppColors.INK); hex.setTextSize(14); hex.setSingleLine(true); hex.setSelectAllOnFocus(true); hex.setText(hex(color)); hex.setHint("#RRGGBB"); hex.setFilters(new InputFilter[]{new InputFilter.LengthFilter(7)}); hex.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         if (erasing) {
-            NoteDialogs.gap(panel, 8); panel.addView(NoteDialogs.label(this, "只擦除圆圈覆盖的笔迹，保留其余部分。图片请用选择工具调整或删除。", 12, AppColors.MUTED));
+            NoteDialogs.gap(panel, 8); panel.addView(NoteDialogs.label(this, "只擦除圆圈覆盖的笔迹，保留其余部分。图片和文本请用选择工具调整或删除。", 12, AppColors.MUTED));
         } else {
             NoteDialogs.gap(panel, 12); panel.addView(NoteDialogs.label(this, "常用颜色", 12, AppColors.MUTED));
             int[] colors = {0xff000000, 0xff666666, 0xffaaaaaa, 0xffffffff, 0xffe53935, 0xffff7043, 0xfff6c343, 0xff81c784, 0xff16805b, 0xff00acc1, 0xff2464d6, 0xff3949ab, 0xff8e44ad, 0xffd94f9b, 0xff8d6e63, 0xffffcdd2, 0xffc8e6c9, 0xffbbdefb};

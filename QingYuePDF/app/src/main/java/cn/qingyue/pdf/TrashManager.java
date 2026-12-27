@@ -17,6 +17,7 @@ public final class TrashManager {
     private static final String MANIFEST_NAME="transaction.bin";
     private static final Object ACTIVE_LOCK=new Object();
     private static final Set<String> ACTIVE_TRANSACTIONS=new HashSet<>();
+    private static final Set<String> STAGED_IDS=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private TrashManager() { }
 
     public static void moveToTrash(LibraryItem item,long now) {
@@ -32,10 +33,13 @@ public final class TrashManager {
      * atomically save an index without the item, then commit(). If index saving fails, rollback().
      */
     public static Deletion stagePermanentDelete(Context context,LibraryItem item)throws IOException {
-        synchronized(NoteStore.class){synchronized(ReaderStore.class){synchronized(InkStore.class){
-            return stagePermanentDeleteLocked(context,item);
-        }}}
+        synchronized(TrashManager.class){synchronized(NoteStore.class){synchronized(ReaderStore.class){synchronized(InkStore.class){
+            Deletion deletion=stagePermanentDeleteLocked(context,item);
+            STAGED_IDS.add(item.id);
+            return deletion;
+        }}}}
     }
+    static boolean isDeletionStaged(String id){return STAGED_IDS.contains(id);}
 
     private static Deletion stagePermanentDeleteLocked(Context context,LibraryItem item)throws IOException {
         if(context==null||item==null)throw new IOException("删除参数无效");item.validate();
@@ -49,6 +53,7 @@ public final class TrashManager {
         try{
             if(item.isNote())addIfExists(moves,new File(new File(files,"notes"),item.id),new File(transactionRoot,"note"));
             else addIfExists(moves,new File(files,item.id+".pdf"),new File(transactionRoot,"content.pdf"));
+            addIfExists(moves,new File(new File(files,"recognition"),item.id),new File(transactionRoot,"recognition"));
             addIfExists(moves,new File(files,item.id+".reader"),new File(transactionRoot,"reader/metadata.reader"));
             addIfExists(moves,new File(files,item.id+".reader.bak"),new File(transactionRoot,"reader/metadata.reader.bak"));
             addIfExists(moves,new File(files,item.id+".reader.new"),new File(transactionRoot,"reader/metadata.reader.new"));
@@ -114,8 +119,8 @@ public final class TrashManager {
                     NoteStore.revive(context,plan.documentId);
                     ReaderStore.revive(context.getFilesDir(),plan.documentId);
                     InkStore.reviveDocument(plan.documentId);
-                    deleteTree(transaction);rolledBack++;
-                }else{deleteTree(transaction);cleaned++;}
+                    deleteTree(transaction);STAGED_IDS.remove(plan.documentId);rolledBack++;
+                }else{deleteTree(transaction);STAGED_IDS.remove(plan.documentId);cleaned++;}
             }catch(IOException|RuntimeException failure){retained++;warnings.add(transaction.getName()+"："+safeMessage(failure));}
         }
         File[] remaining=root.listFiles();if(remaining!=null&&remaining.length==0)root.delete();
@@ -146,7 +151,7 @@ public final class TrashManager {
             if(resourcesRestored)throw new IllegalStateException("删除事务已经回滚");
             register(root);
             try{committed=true;return cleanupCommitted();}
-            finally{unregister(root);}
+            finally{STAGED_IDS.remove(documentId);unregister(root);}
         }
 
         /** Retries only the cleanup of an already committed deletion; it never restores files. */
@@ -176,7 +181,7 @@ public final class TrashManager {
                 }
                 try{deleteTree(root);cleanupFailure=null;}
                 catch(IOException|RuntimeException problem){cleanupFailure=asIOException("无法清理回滚事务目录",problem);throw new IOException("文件已恢复，但事务目录清理未完成；目录保留在 "+root.getAbsolutePath()+"，可再次调用 rollback() 重试清理",cleanupFailure);}
-            }finally{unregister(root);}
+            }finally{if(resourcesRestored)STAGED_IDS.remove(documentId);unregister(root);}
         }
 
         /** Test/process-owner hook: leaves durable files for recoverPending() to adjudicate. */

@@ -55,7 +55,7 @@ public class MainActivity extends ThemedActivity {
     private PopupWindow toolPopup;
     private int inkMode=0,inkColor=ToolPreferences.BLACK;
     private float inkWidth=0.006f;
-    private float markerWidth=0.03f,eraserSize=28f,localEraserSize=28f;
+    private float markerWidth=0.03f,ballpointWidth=0.006f,pencilWidth=0.008f,eraserSize=28f,localEraserSize=28f;
     private final float[] shapeWidths=new float[10];
     private final ArrayList<Integer> recentColors=new ArrayList<>();
     private boolean stylusOnly=true;
@@ -92,6 +92,8 @@ public class MainActivity extends ThemedActivity {
         inkColor=ToolPreferences.color(getPreferences(0),"pen","inkColor",ToolPreferences.BLACK);
         inkWidth=ToolSize.clamp(1,getPreferences(0).getFloat("penSize",0.006f));
         markerWidth=ToolSize.clamp(2,getPreferences(0).getFloat("markerSize",0.03f));
+        ballpointWidth=ToolSize.clamp(1,getPreferences(0).getFloat("ballpointSize",0.006f));
+        pencilWidth=ToolSize.clamp(1,getPreferences(0).getFloat("pencilSize",0.008f));
         eraserSize=ToolSize.clamp(3,getPreferences(0).getFloat("eraserSize",28f));
         localEraserSize=ToolSize.clamp(3,getPreferences(0).getFloat("localEraserSize",28f));
         for(int mode=6;mode<=9;mode++)shapeWidths[mode]=ToolSize.clamp(1,getPreferences(0).getFloat(ToolPreferences.pdfSizeKey(mode),0.006f));
@@ -482,7 +484,7 @@ public class MainActivity extends ThemedActivity {
         LinearLayout strip=row();strip.setPadding(dp(4),0,dp(4),0);strip.setBackgroundColor(AppColors.SURFACE);
         HorizontalScrollView scroll=new HorizontalScrollView(this);scroll.setHorizontalScrollBarEnabled(false);scroll.setFillViewport(false);
         LinearLayout toolbar=row();toolbar.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(2),dp(2),dp(2),dp(2));
-        inkButtons.clear();String[] kinds={"hand","pen","marker","eraser"},labels={"浏览 / 手指滚动","画笔；长按或再次点击调节","荧光笔；长按或再次点击调节","局部橡皮；长按或再次点击调节"};int[] quickModes={0,1,2,4};
+        inkButtons.clear();String[] kinds={"hand","pen","ballpoint","pencil","marker","eraser"},labels={"浏览 / 手指滚动","钢笔；长按或再次点击调节","圆珠笔；长按或再次点击调节","铅笔；长按或再次点击调节","荧光笔；长按或再次点击调节","局部橡皮；长按或再次点击调节"};int[] quickModes={0,1,10,11,2,4};
         for(int i=0;i<kinds.length;i++){final int mode=quickModes[i];IconButton b=icon(kinds[i],labels[i],v->{
             if(inkMode==mode&&mode!=0){penSettings(mode,v);return;}selectInkMode(mode);
         });if(mode!=0)b.setOnLongClickListener(v->{selectInkMode(mode);penSettings(mode,v);return true;});inkButtons.add(b);addIcon(toolbar,b);}
@@ -492,6 +494,7 @@ public class MainActivity extends ThemedActivity {
         stylusButton=icon("stylus","切换仅手写笔绘制",v->{stylusOnly=!stylusOnly;getPreferences(0).edit().putBoolean("stylusOnly",stylusOnly).apply();applyTool();toast(stylusOnly?"仅手写笔绘制；手指滚动与翻页":"已允许手指绘制；双指可以移动页面");});addIcon(toolbar,stylusButton);
         scroll.addView(toolbar);strip.addView(scroll,new LinearLayout.LayoutParams(0,dp(48),1));
         View edge=new View(this);edge.setBackgroundColor(AppColors.BORDER);strip.addView(edge,new LinearLayout.LayoutParams(dp(1),dp(22)));
+        addIcon(strip,icon("fit","设置 PDF 缩放比例",v->showZoomControls()));
         addIcon(strip,icon("search","搜索 PDF 内容",v->searchPdf()));
         addIcon(strip,icon("select","选择当前页文字",v->{if(readerActions!=null)readerActions.beginTextSelection();}));
         headerToggle=icon("down","收起标题栏",v->setHeaderCollapsed(!headerCollapsed));headerToggle.setRotation(180);addIcon(strip,headerToggle);root.addView(strip,new LinearLayout.LayoutParams(-1,dp(48)));
@@ -532,10 +535,20 @@ public class MainActivity extends ThemedActivity {
         if(name!=null)inkColor=ToolPreferences.color(getPreferences(0),name,"inkColor",ToolPreferences.BLACK);
         applyTool();
     }
+    private void showZoomControls(){
+        final PdfReaderView target=pdfView;if(target==null)return;target.pause();closeReaderDialog();dismissToolPopup();
+        LinearLayout panel=column();panel.setPadding(dp(22),dp(10),dp(22),dp(6));
+        TextView hint=text("以当前视窗中心缩放，双指缩放仍可使用",12,MUTED);panel.addView(hint);
+        EditText value=new EditText(this);value.setSingleLine(true);value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);value.setText(Integer.toString(target.zoomPercent()));value.setSelectAllOnFocus(true);value.setHint("50—300");value.setContentDescription("缩放百分比，范围 50 到 300");panel.addView(value,new LinearLayout.LayoutParams(-1,dp(52)));
+        SeekBar slider=new SeekBar(this);slider.setMax(250);slider.setProgress(target.zoomPercent()-50);slider.setContentDescription("缩放百分比滑条");slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int progress,boolean user){if(user)value.setText(Integer.toString(progress+50));}});panel.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));
+        LinearLayout shortcuts=row();for(int percent:new int[]{50,100,200,300}){Button button=new Button(this);button.setText(percent+"%");button.setAllCaps(false);button.setOnClickListener(v->{value.setText(Integer.toString(percent));slider.setProgress(percent-50);});shortcuts.addView(button,new LinearLayout.LayoutParams(0,dp(44),1));}panel.addView(shortcuts);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("PDF 缩放").setView(panel).setNegativeButton("取消",null).setNeutralButton("适应宽度",(d,w)->{if(pdfView==target)target.fitWidth();}).setPositiveButton("应用",null).create();
+        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{int percent=Integer.parseInt(value.getText().toString().trim());if(percent<50||percent>300)throw new NumberFormatException();if(pdfView==target)target.setZoomPercent(percent);dialog.dismiss();}catch(NumberFormatException invalid){value.setError("请输入 50 到 300 的整数");}}));dialog.show();
+    }
     private void applyTool(){if(pdfView!=null){if(readerActions!=null)readerActions.cancelTextSelection();pdfView.setTool(inkMode,inkColor,toolSize(inkMode),inkMode==4?localEraserSize:eraserSize,stylusOnly);}String name=ToolPreferences.pdfToolName(inkMode);if(name!=null)ToolPreferences.saveColor(getPreferences(0),name,inkColor);String sizeKey=ToolPreferences.pdfSizeKey(inkMode);if(sizeKey!=null)getPreferences(0).edit().putFloat(sizeKey,toolSize(inkMode)).apply();updateInkTools();}
     private void updateInkTools(){
         if(current==null)return;
-        for(int i=0;i<inkButtons.size();i++)inkButtons.get(i).setActive((i==3?4:i)==inkMode);
+        int[] quickModes={0,1,10,11,2,4};for(int i=0;i<inkButtons.size();i++)inkButtons.get(i).setActive(quickModes[i]==inkMode);
         if(stylusButton!=null){stylusButton.setActive(stylusOnly);stylusButton.setContentDescription(stylusOnly?"仅手写笔绘制，已开启":"仅手写笔绘制，已关闭");}
         if(colorButton!=null)colorButton.setColor(inkColor);
         if(pdfView!=null){undoButton.setEnabled(pdfView.canUndo());redoButton.setEnabled(pdfView.canRedo());readerStatus.setText(pdfView.status());readerStatus.setTextColor(pdfView.status().contains("失败")||pdfView.status().contains("未保存")?0xffbf3939:MUTED);}
@@ -544,15 +557,15 @@ public class MainActivity extends ThemedActivity {
     }
     private String hex(int c){return String.format(Locale.ROOT,"#%06X",c&0xffffff);}
     private void rememberColor(){recentColors.remove(Integer.valueOf(inkColor));recentColors.add(0,inkColor);while(recentColors.size()>6)recentColors.remove(recentColors.size()-1);JSONArray colors=new JSONArray();for(int c:recentColors)colors.put(c);getPreferences(0).edit().putString("recentColors",colors.toString()).apply();}
-    private float toolSize(int tool){return tool==4?localEraserSize:tool==3?eraserSize:tool==2?markerWidth:tool>=6&&tool<=9?shapeWidths[tool]:inkWidth;}
+    private float toolSize(int tool){return tool==4?localEraserSize:tool==3?eraserSize:tool==2?markerWidth:tool==10?ballpointWidth:tool==11?pencilWidth:tool>=6&&tool<=9?shapeWidths[tool]:inkWidth;}
     private void dismissToolPopup(){if(toolPopup!=null)toolPopup.dismiss();}
     private void penSettings(int tool,View anchor){
         final PdfReaderView target=pdfView;if(target==null)return;dismissToolPopup();target.pause();
         final boolean eraser=tool==3||tool==4;
-        final String toolTitle=tool==1?"画笔":tool==2?"荧光笔":tool==3?"整笔橡皮":tool==4?"局部橡皮":tool==6?"直线":tool==7?"矩形":tool==8?"椭圆":"箭头";
+        final String toolTitle=tool==1?"钢笔":tool==10?"圆珠笔":tool==11?"铅笔":tool==2?"荧光笔":tool==3?"整笔橡皮":tool==4?"局部橡皮":tool==6?"直线":tool==7?"矩形":tool==8?"椭圆":"箭头";
         LinearLayout shell=column();shell.setPadding(dp(6),dp(4),dp(6),dp(8));shell.setFocusableInTouchMode(true);
         LinearLayout heading=row();heading.setPadding(dp(6),0,0,0);
-        IconButton toolIcon=new IconButton(this,eraser?"eraser":tool==2?"marker":tool>=6?"line":"pen",toolTitle);toolIcon.setTint(AppColors.ACCENT_DARK);toolIcon.setBackground(shape(AppColors.SOFT,12));toolIcon.setOnLongClickListener(null);toolIcon.setLongClickable(false);toolIcon.setFocusable(false);addIcon(heading,toolIcon);
+        IconButton toolIcon=new IconButton(this,eraser?"eraser":tool==2?"marker":tool==10?"ballpoint":tool==11?"pencil":tool>=6&&tool<=9?"line":"pen",toolTitle);toolIcon.setTint(AppColors.ACCENT_DARK);toolIcon.setBackground(shape(AppColors.SOFT,12));toolIcon.setOnLongClickListener(null);toolIcon.setLongClickable(false);toolIcon.setFocusable(false);addIcon(heading,toolIcon);
         TextView title=text(toolTitle,18,INK);title.setTypeface(null,1);title.setPadding(dp(10),0,0,0);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         addIcon(heading,icon("close","关闭工具设置",v->dismissToolPopup()));shell.addView(heading);
         View rule=new View(this);rule.setBackgroundColor(AppColors.BORDER);shell.addView(rule,new LinearLayout.LayoutParams(-1,dp(1)));
@@ -560,9 +573,9 @@ public class MainActivity extends ThemedActivity {
         LinearLayout panel=column();panel.setPadding(dp(14),dp(15),dp(14),dp(10));scroll.addView(panel);shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         TextView sizeLabel=text("",12,MUTED);panel.addView(sizeLabel);space(panel,8);
         SizePreviewView preview=new SizePreviewView(this);panel.addView(preview,new LinearLayout.LayoutParams(-1,dp(88)));
-        Runnable refreshSize=()->{float diameter=eraser?toolSize(tool)*getResources().getDisplayMetrics().density:target.previewDiameter(toolSize(tool));preview.setPreview(tool==2?(inkColor&0xffffff)|0x55000000:inkColor,diameter,eraser);sizeLabel.setText((eraser?"擦除范围":"线条粗细")+"  ·  "+String.format(Locale.CHINA,"%.1f px",diameter));};
+        Runnable refreshSize=()->{float diameter=eraser?toolSize(tool)*getResources().getDisplayMetrics().density:target.previewDiameter(toolSize(tool));preview.setPreview(tool==2?(inkColor&0xffffff)|0x55000000:tool==11?(inkColor&0xffffff)|0xb0000000:inkColor,diameter,eraser);sizeLabel.setText((eraser?"擦除范围":"线条粗细")+"  ·  "+String.format(Locale.CHINA,"%.1f px",diameter));};
         SeekBar seek=new SeekBar(this);seek.setMax(100);seek.setProgress(ToolSize.toProgress(ToolPreferences.pdfSizeType(tool),toolSize(tool)));seek.setContentDescription(eraser?"橡皮范围大小":"笔画粗细");
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int n,boolean user){if(!user)return;float value=ToolSize.fromProgress(ToolPreferences.pdfSizeType(tool),n);if(tool==3)eraserSize=value;else if(tool==4)localEraserSize=value;else if(tool==2)markerWidth=value;else if(tool>=6&&tool<=9)shapeWidths[tool]=value;else inkWidth=value;refreshSize.run();applyTool();}});panel.addView(seek,new LinearLayout.LayoutParams(-1,dp(44)));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int n,boolean user){if(!user)return;float value=ToolSize.fromProgress(ToolPreferences.pdfSizeType(tool),n);if(tool==3)eraserSize=value;else if(tool==4)localEraserSize=value;else if(tool==2)markerWidth=value;else if(tool==10)ballpointWidth=value;else if(tool==11)pencilWidth=value;else if(tool>=6&&tool<=9)shapeWidths[tool]=value;else inkWidth=value;refreshSize.run();applyTool();}});panel.addView(seek,new LinearLayout.LayoutParams(-1,dp(44)));
         final EditText code=new EditText(this);code.setSingleLine(true);code.setTextSize(14);code.setTextColor(INK);code.setHintTextColor(MUTED);code.setSelectAllOnFocus(true);code.setHint("#RRGGBB");code.setText(hex(inkColor));code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(7)});code.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);code.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE|android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         if(eraser){space(panel,8);panel.addView(text(tool==4?"圆圈表示局部擦除范围。":"圆圈表示擦除范围，触及的整条笔迹会被移除。",12,MUTED));}
         else {
@@ -612,10 +625,12 @@ public class MainActivity extends ThemedActivity {
         trackReaderDialog(ReaderDialogs.menu(this,horizontalPaging,
             ()->{if(pdfView==target)readerSettings();},
             ()->{if(pdfView==target)target.fitWidth();},
+            ()->{if(pdfView==target)showZoomControls();},
             ()->{if(readerActions==actions)actions.showNavigator();},
             ()->{if(readerActions==actions)actions.showAdvancedTools();},
             ()->{if(readerActions==actions)actions.beginTextSelection();},
             ()->{if(readerActions==actions){android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard!=null){clipboard.setPrimaryClip(ClipData.newPlainText("晴阅来源",actions.currentSource().toUri()));toast("当前页来源链接已复制");}}},
+            ()->{if(pdfView==target&&current!=null){target.pause();Intent intent=new Intent(this,OcrActivity.class);intent.putExtra(OcrActivity.EXTRA_DOC_ID,current.id);intent.putExtra(OcrActivity.EXTRA_PAGE,target.page());startActivity(intent);}},
             ()->{if(readerActions==actions)showExportOptions();},
             actions.canRestoreLastClear(),
             ()->{if(readerActions==actions)actions.restoreLastClear();},

@@ -5,9 +5,9 @@ import java.util.*;
 
 /** Vector note data. Coordinates use points and may extend on either axis on infinite paper. */
 public final class NoteDocument {
-    public static final int STROKE=0,LINE=1,CIRCLE=2,RECTANGLE=3,ARROW=4,IMAGE=5;
+    public static final int STROKE=0,LINE=1,CIRCLE=2,RECTANGLE=3,ARROW=4,IMAGE=5,TEXT=6;
     static final int MAX_ITEMS=10000,MAX_POINTS=1000000;
-    private static final int MAGIC=0x514e4f54,VERSION=1;
+    private static final int MAGIC=0x514e4f54,VERSION=2;
     public final String template,size;
     public final double width,height;
     public double centerX,centerY,zoom=1;
@@ -22,28 +22,31 @@ public final class NoteDocument {
         public final float width;
         /** Stroke vertices, or x1,y1,x2,y2 for geometry/image bounds. */
         public final double[] points;
-        public final String image;
+        public final String image,text;
         private final double left,top,right,bottom;
-        public Item(long id,int type,int color,float width,double[] points,String image){
-            this.id=id;this.type=type;this.color=color;this.width=width;this.points=points.clone();this.image=image==null?"":image;
+        public Item(long id,int type,int color,float width,double[] points,String image){this(id,type,color,width,points,image,"");}
+        public Item(long id,int type,int color,float width,double[] points,String image,String text){
+            this.id=id;this.type=type;this.color=color;this.width=width;this.points=points.clone();this.image=image==null?"":image;this.text=text==null?"":text;
             validate();
             double l=points[0],t=points[1],r=l,b=t;for(int i=2;i<points.length;i+=2){l=Math.min(l,points[i]);r=Math.max(r,points[i]);t=Math.min(t,points[i+1]);b=Math.max(b,points[i+1]);}
             if(type==ARROW){double[] a=arrowHeads(points,width);for(int i=0;i<4;i+=2){l=Math.min(l,a[i]);r=Math.max(r,a[i]);t=Math.min(t,a[i+1]);b=Math.max(b,a[i+1]);}}
             left=l;top=t;right=r;bottom=b;
         }
         private void validate(){
-            if(id<=0||type<STROKE||type>IMAGE||!finite(width)||width<=0||width>200||points.length<2||points.length%2!=0||points.length>MAX_POINTS*2)throw new IllegalArgumentException("无效的笔记图形");
+            if(id<=0||type<STROKE||type>TEXT||!finite(width)||width<=0||width>200||points.length<2||points.length%2!=0||points.length>MAX_POINTS*2)throw new IllegalArgumentException("无效的笔记图形");
             if(type!=STROKE&&points.length!=4)throw new IllegalArgumentException("无效的图形坐标");
             for(double v:points)if(!finite(v))throw new IllegalArgumentException("无效的笔记坐标");
             if(type==IMAGE&&(!image.matches("[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|webp)")||points[2]<=points[0]||points[3]<=points[1]))throw new IllegalArgumentException("无效的笔记图片");
+            if(type==TEXT&&(text.isEmpty()||text.length()>16000||points[2]-points[0]<24||points[3]<=points[1]))throw new IllegalArgumentException("无效的文本框");
         }
-        public Item bounds(double x,double y,double w,double h){return new Item(id,type,color,width,new double[]{x,y,x+w,y+h},image);}
+        public Item bounds(double x,double y,double w,double h){return new Item(id,type,color,width,new double[]{x,y,x+w,y+h},image,text);}
+        public Item withText(String value,float size,int ink,double height){return new Item(id,TEXT,ink,size,new double[]{left,top,right,top+height},"",value);}
         public double left(){return left;}
         public double top(){return top;}
         public double right(){return right;}
         public double bottom(){return bottom;}
         public boolean near(double x,double y,double radius){
-            if(type==IMAGE)return x>=left()-radius&&x<=right()+radius&&y>=top()-radius&&y<=bottom()+radius;
+            if(type==IMAGE||type==TEXT)return x>=left()-radius&&x<=right()+radius&&y>=top()-radius&&y<=bottom()+radius;
             double r=radius+width*.5;
             if(x<left()-r||x>right()+r||y<top()-r||y>bottom()+r)return false;
             if(type==STROKE||type==LINE||type==ARROW){
@@ -81,7 +84,7 @@ public final class NoteDocument {
         ArrayList<Item> next=new ArrayList<>(preview.size());HashSet<Long> used=new HashSet<>();
         for(Item item:preview){
             long id=item.id;
-            if(!used.add(id)){id=newId();used.add(id);item=new Item(id,item.type,item.color,item.width,item.points,item.image);}
+            if(!used.add(id)){id=newId();used.add(id);item=new Item(id,item.type,item.color,item.width,item.points,item.image,item.text);}
             next.add(item);
         }
         commit(next);return true;
@@ -92,7 +95,7 @@ public final class NoteDocument {
             throw new IllegalArgumentException("无效的橡皮轨迹");
         ArrayList<Item> result=new ArrayList<>();
         for(Item item:source){
-            if(item.type==IMAGE){result.add(item);continue;}
+            if(item.type==IMAGE||item.type==TEXT){result.add(item);continue;}
             double effective=radius+item.width/2.0;
             if(Math.max(ax,bx)+effective<item.left()||Math.min(ax,bx)-effective>item.right()||
                     Math.max(ay,by)+effective<item.top()||Math.min(ay,by)-effective>item.bottom()){
@@ -184,11 +187,11 @@ public final class NoteDocument {
     }
     public static void write(OutputStream stream,NoteDocument d)throws IOException{
         validateItems(d.items);if(!finite(d.centerX)||!finite(d.centerY)||!finite(d.zoom)||d.zoom<.025||d.zoom>32)throw new IOException("无效的笔记视图坐标");DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream));out.writeInt(MAGIC);out.writeInt(VERSION);out.writeUTF(d.template);out.writeUTF(d.size);out.writeBoolean(d.viewportSaved);out.writeDouble(d.centerX);out.writeDouble(d.centerY);out.writeDouble(d.zoom);out.writeInt(d.items.size());
-        for(Item item:d.items){out.writeLong(item.id);out.writeInt(item.type);out.writeInt(item.color);out.writeFloat(item.width);out.writeUTF(item.image);out.writeInt(item.points.length);for(double p:item.points)out.writeDouble(p);}out.flush();
+        for(Item item:d.items){out.writeLong(item.id);out.writeInt(item.type);out.writeInt(item.color);out.writeFloat(item.width);out.writeUTF(item.image);out.writeInt(item.points.length);for(double p:item.points)out.writeDouble(p);out.writeUTF(item.text);}out.flush();
     }
     public static NoteDocument read(InputStream stream)throws IOException{
-        try{DataInputStream in=new DataInputStream(new BufferedInputStream(stream));if(in.readInt()!=MAGIC||in.readInt()!=VERSION)throw new IOException("不支持的笔记版本");NoteDocument d=create(in.readUTF(),in.readUTF());d.viewportSaved=in.readBoolean();d.centerX=in.readDouble();d.centerY=in.readDouble();d.zoom=in.readDouble();if(!finite(d.centerX)||!finite(d.centerY)||!finite(d.zoom)||d.zoom<.025||d.zoom>32)throw new IOException("笔记视图数据损坏");int count=in.readInt();if(count<0||count>MAX_ITEMS)throw new IOException("笔记项目数量无效");int total=0;
-            for(int n=0;n<count;n++){long id=in.readLong();int type=in.readInt(),color=in.readInt();float width=in.readFloat();String image=in.readUTF();int len=in.readInt();if(len<2||len%2!=0||len>MAX_POINTS*2||(total+=len/2)>MAX_POINTS)throw new IOException("笔记坐标数量无效");double[] p=new double[len];for(int j=0;j<len;j++)p[j]=in.readDouble();d.items.add(new Item(id,type,color,width,p,image));if(id==Long.MAX_VALUE)throw new IOException("笔记项目编号无效");d.nextId=Math.max(d.nextId,id+1);}validateItems(d.items);if(in.read()!=-1)throw new IOException("笔记末尾数据损坏");return d;
+        try{DataInputStream in=new DataInputStream(new BufferedInputStream(stream));if(in.readInt()!=MAGIC)throw new IOException("不支持的笔记版本");int version=in.readInt();if(version!=1&&version!=VERSION)throw new IOException("不支持的笔记版本");NoteDocument d=create(in.readUTF(),in.readUTF());d.viewportSaved=in.readBoolean();d.centerX=in.readDouble();d.centerY=in.readDouble();d.zoom=in.readDouble();if(!finite(d.centerX)||!finite(d.centerY)||!finite(d.zoom)||d.zoom<.025||d.zoom>32)throw new IOException("笔记视图数据损坏");int count=in.readInt();if(count<0||count>MAX_ITEMS)throw new IOException("笔记项目数量无效");int total=0;
+            for(int n=0;n<count;n++){long id=in.readLong();int type=in.readInt(),color=in.readInt();float width=in.readFloat();String image=in.readUTF();int len=in.readInt();if(len<2||len%2!=0||len>MAX_POINTS*2||(total+=len/2)>MAX_POINTS)throw new IOException("笔记坐标数量无效");double[] p=new double[len];for(int j=0;j<len;j++)p[j]=in.readDouble();String text=version==1?"":in.readUTF();d.items.add(new Item(id,type,color,width,p,image,text));if(id==Long.MAX_VALUE)throw new IOException("笔记项目编号无效");d.nextId=Math.max(d.nextId,id+1);}validateItems(d.items);if(in.read()!=-1)throw new IOException("笔记末尾数据损坏");return d;
         }catch(IllegalArgumentException e){throw new IOException("笔记数据损坏",e);}
     }
     public static double segmentDistance(double x,double y,double ax,double ay,double bx,double by){double dx=bx-ax,dy=by-ay;double denominator=dx*dx+dy*dy;double t=denominator==0?0:Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/denominator));return Math.hypot(x-ax-t*dx,y-ay-t*dy);}

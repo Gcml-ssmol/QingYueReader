@@ -158,19 +158,33 @@ public final class ReaderDialogs {
     public static Dialog menu(Activity owner,boolean horizontal,Runnable settings,Runnable fit,
             Runnable navigate,Runnable advanced,Runnable export,boolean canRestore,Runnable restore,
             Runnable clear,Runnable help){
-        return menu(owner,horizontal,settings,fit,navigate,advanced,null,null,export,canRestore,restore,clear,help);
+        return menu(owner,horizontal,settings,fit,null,navigate,advanced,null,null,export,canRestore,restore,clear,help);
     }
 
     public static Dialog menu(Activity owner,boolean horizontal,Runnable settings,Runnable fit,
             Runnable navigate,Runnable advanced,Runnable selectText,Runnable source,Runnable export,
             boolean canRestore,Runnable restore,Runnable clear,Runnable help){
+        return menu(owner,horizontal,settings,fit,null,navigate,advanced,selectText,source,export,canRestore,restore,clear,help);
+    }
+
+    public static Dialog menu(Activity owner,boolean horizontal,Runnable settings,Runnable fit,Runnable zoom,
+            Runnable navigate,Runnable advanced,Runnable selectText,Runnable source,Runnable export,
+            boolean canRestore,Runnable restore,Runnable clear,Runnable help){
+        return menu(owner,horizontal,settings,fit,zoom,navigate,advanced,selectText,source,null,export,canRestore,restore,clear,help);
+    }
+
+    public static Dialog menu(Activity owner,boolean horizontal,Runnable settings,Runnable fit,Runnable zoom,
+            Runnable navigate,Runnable advanced,Runnable selectText,Runnable source,Runnable recognize,Runnable export,
+            boolean canRestore,Runnable restore,Runnable clear,Runnable help){
         CardDialog dialog=new CardDialog(owner);title(dialog,"阅读工具","导航、批注整理与可靠导出","settings",false,true);gap(dialog.body,16);
-        action(dialog,"book","目录、缩略图与书签","浏览目录、页缩略图、自定义书签和批注",false,navigate);gap(dialog.body,8);
-        action(dialog,"pen","批注增强工具","局部橡皮、套索、规则图形与压感笔迹",false,advanced);gap(dialog.body,8);
+        action(dialog,"book","目录、缩略图与书签","浏览原文目录、页缩略图、手动书签和批注",false,navigate);gap(dialog.body,8);
+        action(dialog,"pen","批注增强工具","圆珠笔、铅笔、局部橡皮、套索与规则图形",false,advanced);gap(dialog.body,8);
         if(selectText!=null){action(dialog,"select","选择 PDF 文字","拖动文字后复制、标亮或摘录到笔记",false,selectText);gap(dialog.body,8);}
+        if(recognize!=null){action(dialog,"text","识别扫描文字（OCR）","离线识别中英文，导出可搜索 PDF 副本",false,recognize);gap(dialog.body,8);}
         if(source!=null){action(dialog,"note","复制当前页来源","生成含文档和页码的可回跳链接",false,source);gap(dialog.body,8);}
         action(dialog,"note","导出与分享","保留文字层的带批注 PDF，或导出当前页 PNG",false,export);gap(dialog.body,8);
         action(dialog,"settings","阅读设置",horizontal?"左右翻页 · 手势与阅读偏好":"上下滚动 · 手势与阅读偏好",false,settings);gap(dialog.body,8);
+        if(zoom!=null){action(dialog,"fit","缩放比例","50%—300%，可输入数值或拖动滑条",false,zoom);gap(dialog.body,8);}
         action(dialog,"fit",horizontal?"恢复整页显示":"恢复适合宽度","重置页面缩放与位置",false,fit);gap(dialog.body,8);
         action(dialog,"info","操作说明","翻页、搜索、文字选择与批注提示",false,help);
         if(canRestore){gap(dialog.body,14);action(dialog,"undo","恢复最近清空","合并清空前内容与清空后新增笔迹",false,restore);}gap(dialog.body,14);
@@ -192,9 +206,9 @@ public final class ReaderDialogs {
     }
 
     public static Dialog advancedTools(Activity owner,boolean hasSelection,AdvancedToolSelection callback,Runnable copy,Runnable delete){
-        CardDialog dialog=new CardDialog(owner);title(dialog,"批注增强工具","局部擦除、套索与规则图形","pen",false,true);gap(dialog.body,16);
-        int[] tools={PdfReaderView.TOOL_LOCAL_ERASER,PdfReaderView.TOOL_LASSO,PdfReaderView.TOOL_LINE,PdfReaderView.TOOL_RECTANGLE,PdfReaderView.TOOL_ELLIPSE,PdfReaderView.TOOL_ARROW};
-        String[] icons={"eraser","select","line","rectangle","circle","arrow"},names={"局部橡皮","套索选择","直线","矩形","椭圆","箭头"},details={"只擦除笔迹经过的局部，不删除整笔","圈选后再次拖动即可移动","拖动起点与终点绘制","拖动两角绘制","拖动外接框绘制","拖动绘制带箭头直线"};
+        CardDialog dialog=new CardDialog(owner);title(dialog,"批注增强工具","多种文具、局部擦除、套索与规则图形","pen",false,true);gap(dialog.body,16);
+        int[] tools={PdfReaderView.TOOL_BALLPOINT,PdfReaderView.TOOL_PENCIL,PdfReaderView.TOOL_LOCAL_ERASER,PdfReaderView.TOOL_LASSO,PdfReaderView.TOOL_LINE,PdfReaderView.TOOL_RECTANGLE,PdfReaderView.TOOL_ELLIPSE,PdfReaderView.TOOL_ARROW};
+        String[] icons={"ballpoint","pencil","eraser","select","line","rectangle","circle","arrow"},names={"圆珠笔","铅笔","局部橡皮","套索选择","直线","矩形","椭圆","箭头"},details={"固定线宽，不随笔压变化","柔和透明笔迹，支持笔压","只擦除笔迹经过的局部，不删除整笔","圈选后再次拖动即可移动","拖动起点与终点绘制","拖动两角绘制","拖动外接框绘制","拖动绘制带箭头直线"};
         for(int i=0;i<tools.length;i++){final int tool=tools[i];action(dialog,icons[i],names[i],details[i],false,()->{if(callback!=null)callback.selected(tool);});if(i+1<tools.length)gap(dialog.body,8);}
         if(hasSelection){gap(dialog.body,16);section(dialog.body,"当前套索选择","移动由页面拖动完成");gap(dialog.body,8);action(dialog,"plus","复制所选笔迹","复制后轻微偏移，仍可继续移动",false,copy);gap(dialog.body,8);action(dialog,"trash","删除所选笔迹","可使用撤销恢复",true,delete);}
         dialog.show();return dialog;

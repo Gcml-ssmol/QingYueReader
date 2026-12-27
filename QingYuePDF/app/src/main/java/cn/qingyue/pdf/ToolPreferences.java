@@ -13,6 +13,8 @@ final class ToolPreferences {
         switch (mode) {
             case 1: return "pen";
             case 2: return "marker";
+            case 10: return "ballpoint";
+            case 11: return "pencil";
             case 6: return "line";
             case 7: return "rectangle";
             case 8: return "ellipse";
@@ -25,6 +27,8 @@ final class ToolPreferences {
         switch (mode) {
             case 1: return "penSize";
             case 2: return "markerSize";
+            case 10: return "ballpointSize";
+            case 11: return "pencilSize";
             case 3: return "eraserSize";
             case 4: return "localEraserSize";
             case 6: return "lineSize";

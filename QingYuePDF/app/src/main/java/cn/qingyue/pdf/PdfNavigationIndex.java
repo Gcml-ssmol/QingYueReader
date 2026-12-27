@@ -27,7 +27,9 @@ public final class PdfNavigationIndex {
         if(context==null||file==null||!file.isFile())throw new FileNotFoundException("PDF");PDFBoxResourceLoader.init(context.getApplicationContext());
         File scratch=new File(context.getCacheDir(),"pdf-navigation");if(!scratch.isDirectory()&&!scratch.mkdirs())throw new IOException("Cannot create scratch directory");
         try(PDDocument document=PDDocument.load(file,MemoryUsageSetting.setupMixed(12L*1024*1024).setTempDir(scratch))){
-            String[] labels=null;PDPageLabels pageLabels=document.getDocumentCatalog().getPageLabels();if(pageLabels!=null)labels=pageLabels.getLabelsByPageIndices();
+            String[] labels=null;
+            try{PDPageLabels pageLabels=document.getDocumentCatalog().getPageLabels();if(pageLabels!=null)labels=pageLabels.getLabelsByPageIndices();}
+            catch(IOException|RuntimeException malformedLabels){/* Broken labels do not invalidate a usable outline. */}
             if(labels==null||labels.length!=document.getNumberOfPages()){labels=new String[document.getNumberOfPages()];for(int i=0;i<labels.length;i++)labels[i]=Integer.toString(i+1);}
             else for(int i=0;i<labels.length;i++)if(labels[i]==null||labels[i].trim().length()==0)labels[i]=Integer.toString(i+1);
             ArrayList<Item> items=new ArrayList<>();PDDocumentOutline root=document.getDocumentCatalog().getDocumentOutline();
