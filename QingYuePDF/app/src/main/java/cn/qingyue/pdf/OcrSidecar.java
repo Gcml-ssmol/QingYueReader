@@ -40,6 +40,9 @@ public final class OcrSidecar {
         boolean live=false;
         for(LibraryItem item:library.items)if(docId.equals(item.id)&&!item.isNote()&&!item.isTrashed()){live=true;break;}
         if(!live)throw new IOException("文档已移除，无法保存 OCR");
+        // OCR can outlive its reader. Reject a result computed before an in-place PDF edit.
+        if(actualPdfHash!=null&&!actualPdfHash.equalsIgnoreCase(pdfHash(new File(context.getFilesDir(),docId+".pdf"))))
+            throw new IOException("PDF 已更新，请重新识别此页后保存 OCR");
         File dir=directory(context,docId);
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法保存 OCR 结果");
         AtomicFile file=new AtomicFile(new File(dir,"page-"+page+".txt"));
@@ -75,6 +78,12 @@ public final class OcrSidecar {
         return allowLegacyConverted&&value.startsWith(legacyIdentity)?value.substring(legacyIdentity.length()):"";
     }
     private static boolean validHash(String hash){return hash!=null&&hash.matches("[0-9a-fA-F]{64}");}
+    private static String pdfHash(File file)throws IOException {
+        try{java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+            try(InputStream in=new java.io.FileInputStream(file)){byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1)digest.update(buffer,0,n);}
+            StringBuilder value=new StringBuilder();for(byte b:digest.digest())value.append(String.format(Locale.ROOT,"%02x",b&255));return value.toString();
+        }catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
     private static String read(Context context,String docId,int page)throws IOException {
         File target=new File(directory(context,docId),"page-"+page+".txt");
         if (!target.isFile() && !new File(target.getPath()+".bak").isFile()) return "";

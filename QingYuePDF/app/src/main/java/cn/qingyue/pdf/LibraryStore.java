@@ -33,6 +33,11 @@ import java.util.Set;
 /** Atomic Android storage, 1.7 migration, and explicit local-library reconstruction. */
 public final class LibraryStore {
     private static final Object WRITE_LOCK = new Object();
+    private static volatile String recoveryWarning="";
+    private static volatile Thread recoveryThread;
+    static Object transactionLock(){return WRITE_LOCK;}
+    static void recoveryGate(String warning,Thread owner){recoveryThread=owner;recoveryWarning=warning==null?"":warning;}
+    private static String recoveryWarning(){return Thread.currentThread()==recoveryThread?"":recoveryWarning;}
     private static final String LEGACY_PREFERENCES = "MainActivity";
     private static final String LEGACY_KEY = "library";
     private static final int MAX_RECOVERY_FILES = 64;
@@ -89,6 +94,8 @@ public final class LibraryStore {
 
     /** Loads v2 when present; otherwise performs a non-destructive one-time 1.7 migration. */
     public static State load(Context context) {
+        String blocked=recoveryWarning();
+        if(!blocked.isEmpty())return new State(new ArrayList<>(),new ArrayList<>(),false,false,blocked);
         // AtomicFile.openRead() may restore its .bak file before opening the stream.  That is a
         // filesystem mutation, so readers must share the same lock as startWrite()/finishWrite()
         // or a foreground reload can race a background import/restore and roll the index back.
@@ -154,6 +161,7 @@ public final class LibraryStore {
 
     public static void save(Context context, Collection<LibraryItem> items,
                             Collection<LibraryFolder> folders) throws IOException {
+        if(!recoveryWarning().isEmpty())throw new IOException(recoveryWarning());
         String json;
         try {
             json = LibraryIndex.encodeV2(items, folders, System.currentTimeMillis());

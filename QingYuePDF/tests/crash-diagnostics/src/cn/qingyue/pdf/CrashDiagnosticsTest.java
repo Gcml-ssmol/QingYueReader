@@ -77,6 +77,12 @@ public final class CrashDiagnosticsTest {
             Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(),secret());
             check(calls[0]==1&&CrashDiagnostics.hasUnreadFatal(delegated),"default handler not delegated");
         }finally{Thread.setDefaultUncaughtExceptionHandler(original);}
-        System.out.println("CrashDiagnosticsTest passed: privacy, bounded causes, fatal precedence, prompts, exit attribution, handler delegation");
+        QingYueApplication startup=new QingYueApplication();startup.testBaseContext=app(root,"startup");
+        try{Thread.setDefaultUncaughtExceptionHandler(prior);startup.onCreate();
+            check(QingYueApplication.instance()==startup,"real Application instance not installed");
+            check(Thread.getDefaultUncaughtExceptionHandler()!=prior,"real Application skipped crash diagnostics");
+            check(PdfPageInsertion.startCalls==1&&PdfPageInsertion.lastContext==startup,"real Application skipped recovery startup");
+        }finally{Thread.setDefaultUncaughtExceptionHandler(original);}
+        System.out.println("CrashDiagnosticsTest passed: privacy, bounded causes, fatal precedence, prompts, exit attribution, handler delegation, real Application recovery startup");
     }
 }

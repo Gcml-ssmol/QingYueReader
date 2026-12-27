@@ -30,11 +30,14 @@ public final class ReaderActions implements AutoCloseable {
     private final ArrayList<java.util.List<ReaderDocument.TextBox>> textUndo=new ArrayList<>();
     private String pendingText;private int pendingColor;private float pendingSize;
     private int metadataLoadToken;private boolean navigationRequested,navigationPagesRequested;
+    private ReaderNavigationDialog.Selection pageInsertion;
 
     public ReaderActions(Activity owner,PdfReaderView view,File pdf,File directory,String documentId,String documentName,int pageCount){
         if(owner==null||view==null||pdf==null||directory==null)throw new IllegalArgumentException("Reader actions input");this.owner=owner;this.view=view;this.pdf=pdf;this.directory=directory;this.documentId=documentId;this.documentName=documentName==null?"":documentName;this.pageCount=pageCount;this.searchSession=PdfSearchDialog.retainedSession(pdf);view.setTextBoxListener(new PdfReaderView.TextBoxListener(){public void selected(ReaderDocument.TextBox box){editText(box,null);}public void moved(ReaderDocument.TextBox box,float x,float y){if(!requireWritableMetadata())return;try{recordTextUndo();document.updateTextBox(box,box.text,box.color,x,y,box.size);textChanged();}catch(RuntimeException problem){toast("文字框移动失败，请重试");}}public void placed(int page,float x,float y){if(pendingText!=null&&requireWritableMetadata()){try{ReaderDocument.TextBox preview=new ReaderDocument.TextBox("preview",page,pendingText,pendingColor,0,0,pendingSize,0);float maxX=Math.max(0,1-PdfTextBoxes.estimatedWidth(preview)),maxY=Math.max(0,view.pageHeight(page)-PdfTextBoxes.lines(pendingText).size()*PdfTextBoxes.lineHeight(preview));recordTextUndo();document.addTextBox(page,pendingText,pendingColor,Math.min(x,maxX),Math.min(y,maxY),pendingSize);if(PdfTextBoxes.estimatedWidth(preview)>1)toast("文字行过长，可点击文字框编辑并换行");pendingText=null;textChanged();}catch(RuntimeException problem){toast("文字框数量已达上限或内容无效");}}}});loadMetadata();
     }
     public void setSourceConsumer(SourceConsumer consumer){sourceConsumer=consumer;}
+    public void setPageInsertion(ReaderNavigationDialog.Selection callback){pageInsertion=callback;}
+    public synchronized boolean exporting(){return activeExport!=null;}
     public void setAdvancedToolSelection(ReaderDialogs.AdvancedToolSelection selection){toolSelection=selection;}
     public ReaderDocument metadata(){return document.copy();}
     public boolean metadataReady(){return metadataReady;}
@@ -63,7 +66,7 @@ public final class ReaderActions implements AutoCloseable {
     }
     private void openNavigator(){
         if(closed||owner.isFinishing()||owner.isDestroyed()||!requireWritableMetadata())return;
-        try{navigationDialog=ReaderNavigationDialog.show(owner,pdf,directory,documentId,pageCount,view.page(),document,page->{if(!closed)view.jumpTo(page);},updated->{if(closed)return;document=updated;view.setReaderDocument(document);saveMetadata();});if(navigationPagesRequested)navigationDialog.showPages();}
+        try{navigationDialog=ReaderNavigationDialog.show(owner,pdf,directory,documentId,pageCount,view.page(),document,page->{if(!closed)view.jumpTo(page);},updated->{if(closed)return;document=updated;view.setReaderDocument(document);saveMetadata();});navigationDialog.setPageInsertion(pageInsertion);if(navigationPagesRequested)navigationDialog.showPages();}
         catch(RuntimeException|LinkageError problem){CrashDiagnostics.markStage("导航创建");CrashDiagnostics.record(owner,"导航打开失败",problem);toast("导航未能打开，可在首页工具中查看故障记录");}
     }
     public void toggleBookmark(){if(!requireWritableMetadata()||actionDialog!=null)return;final int page=view.page();actionDialog=ReaderNavigationDialog.editBookmarkName(owner,page,"第 "+(page+1)+" 页",false,label->{if(!requireWritableMetadata())return;try{document.addBookmark(page,label);saveMetadata();toast("已添加书签");}catch(IllegalStateException limit){toast("书签数量已达上限");}});actionDialog.setOnDismissListener(v->actionDialog=null);}
@@ -176,5 +179,12 @@ public final class ReaderActions implements AutoCloseable {
     private void dismissNavigation(){navigationRequested=false;if(navigationDialog!=null){navigationDialog.dismiss();navigationDialog=null;}}
     private void dismissAction(){if(actionDialog!=null){actionDialog.dismiss();actionDialog=null;}}
     private void toast(String value){if(!owner.isFinishing()&&!owner.isDestroyed())Toast.makeText(owner,value,Toast.LENGTH_LONG).show();}
+    /** Called only by the host's worker, after close(), before releasing its document lease. */
+    void awaitClosed(){
+        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())throw new IllegalStateException("Do not wait for PDF work on the UI thread");
+        boolean interrupted=false;
+        while(!io.isTerminated())try{io.awaitTermination(1,java.util.concurrent.TimeUnit.DAYS);}catch(InterruptedException ignored){interrupted=true;}
+        if(interrupted)Thread.currentThread().interrupt();
+    }
     @Override public void close(){if(closed)return;cancelExport();closed=true;metadataCallbacks.clear();pauseDialogs();view.cancelTextSelection();view.setTextBoxListener(null);main.removeCallbacksAndMessages(null);io.shutdown();}
 }

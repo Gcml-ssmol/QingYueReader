@@ -144,6 +144,12 @@ public final class IconButton extends View {
 
     private void drawIcon(Canvas c) {
         switch (kind) {
+            case "sidebar":
+            case "pages":
+                rect.set(3, 4, 21, 20);
+                c.drawRoundRect(rect, 1.5f, 1.5f, paint);
+                line(c, 7.5f, 4, 7.5f, 20);
+                break;
             case "gear":
                 for (int i = 0; i < 8; i++) {
                     double angle = i * Math.PI / 4;

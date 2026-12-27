@@ -61,6 +61,16 @@ public final class ReaderDocument {
     public TextBox updateTextBox(TextBox old,String text,int color,float x,float y,float size){if(old==null)throw new IllegalArgumentException("text box");for(int i=0;i<textBoxes.size();i++)if(textBoxes.get(i).id.equals(old.id)){TextBox item=new TextBox(old.id,old.page,text,color,x,y,size,old.createdAt);textBoxes.set(i,item);return item;}throw new IllegalArgumentException("Unknown text box");}
     /** Detached snapshot suitable for worker-thread persistence/export. Items are immutable. */
     public ReaderDocument copy(){ReaderDocument result=new ReaderDocument();result.bookmarks.addAll(bookmarks);result.markups.addAll(markups);result.textBoxes.addAll(textBoxes);return result;}
+    /** Preserve stable IDs and coordinates while their original pages move. */
+    public ReaderDocument insertingPage(int index,int oldCount)throws IOException {
+        if(index<0||index>oldCount)throw new IOException("插页位置无效");
+        ReaderDocument result=new ReaderDocument();
+        for(Bookmark b:bookmarks)result.bookmarks.add(new Bookmark(b.id,shift(b.page,index,oldCount),b.label,b.createdAt));
+        for(Markup m:markups)result.markups.add(new Markup(m.id,shift(m.page,index,oldCount),m.color,m.quote,m.boxes,m.createdAt));
+        for(TextBox t:textBoxes)result.textBoxes.add(new TextBox(t.id,shift(t.page,index,oldCount),t.text,t.color,t.x,t.y,t.size,t.createdAt));
+        return result;
+    }
+    private static int shift(int page,int index,int oldCount)throws IOException {if(page<0||page>=oldCount)throw new IOException("批注页码超出原文档，已取消插页");return page>=index?page+1:page;}
     public boolean bookmarked(int page){for(Bookmark item:bookmarks)if(item.page==page)return true;return false;}
     public Bookmark addBookmark(int page,String label){
         if(bookmarks.size()>=MAX_BOOKMARKS)throw new IllegalStateException("Too many bookmarks");

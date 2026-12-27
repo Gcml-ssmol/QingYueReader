@@ -34,7 +34,7 @@ public final class PdfReaderView extends View {
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
     private final ExecutorService worker;
     /** Detail rendering never queues behind a large annotation save. */
-    private final ExecutorService renderWorker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"qingyue-pdf-detail");t.setPriority(Thread.NORM_PRIORITY-1);return t;});
+    private final ThreadPoolExecutor renderWorker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<>(),r->{Thread t=new Thread(r,"qingyue-pdf-detail");t.setPriority(Thread.NORM_PRIORITY-1);return t;});
     private final File pdf,directory;
     private final String docId;
     private final int count;
@@ -62,6 +62,8 @@ public final class PdfReaderView extends View {
     private boolean penOnly=true;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG),pen=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
+    private final InkStrokeRenderer.Cache strokeCache=new InkStrokeRenderer.Cache();
+    private final RectF bitmapDestination=new RectF();
     private final InkInput.Router penRouter=new InkInput.Router();
     private final TouchNavigation.Guard navigationGuard=new TouchNavigation.Guard();
     private final TouchNavigation.Pinch pinch;
@@ -91,6 +93,8 @@ public final class PdfReaderView extends View {
     private final Runnable flingFrame=()->advanceFling();
     private String documentStatus="准备文档…";
     private final LinkedHashMap<PdfRenderPlan.Key,Bitmap> detailCache=new LinkedHashMap<>(32,.75f,true);
+    private final ArrayList<Map.Entry<PdfRenderPlan.Key,Bitmap>> detailDrawList=new ArrayList<>();
+    private boolean detailDrawListDirty=true;
     private final HashSet<PdfRenderPlan.Key> detailPending=new HashSet<>();
     private final HashSet<PdfRenderPlan.Key> detailFailed=new HashSet<>();
     private long detailBytes;private volatile int detailGeneration;
@@ -108,6 +112,7 @@ public final class PdfReaderView extends View {
     private static final class PageState {
         final int number;final String key;
         Bitmap bitmap;InkPage ink=new InkPage(Collections.emptyList());
+        final InkStrokeRenderer.Page inkDrawing=new InkStrokeRenderer.Page();
         boolean readable,failed,previewLoading;long revision;String status="已保存";
         PageState(int page,String key){number=page;this.key=key;}
     }
@@ -373,7 +378,7 @@ public final class PdfReaderView extends View {
     }
     private static final class RenderedTile {final PdfRenderPlan.Tile tile;final Bitmap bitmap;RenderedTile(PdfRenderPlan.Tile tile,Bitmap bitmap){this.tile=tile;this.bitmap=bitmap;}}
     private void requestDetailSoon(){if(disposed)return;removeCallbacks(detailRequest);postDelayed(detailRequest,150);}
-    private void cancelDetailRequests(){detailGeneration++;detailPending.clear();detailFailed.clear();removeCallbacks(detailRequest);}
+    private void cancelDetailRequests(){detailGeneration++;detailPending.clear();detailFailed.clear();renderWorker.getQueue().clear();removeCallbacks(detailRequest);}
     private void requestDetail(){
         if(disposed||layout==null||getWidth()<1||getHeight()<1||!detailPending.isEmpty())return;
         int[] range=visible();ArrayList<PdfRenderPlan.Tile> wanted=new ArrayList<>();
@@ -391,6 +396,7 @@ public final class PdfReaderView extends View {
         try{renderWorker.execute(()->renderDetails(generation,wanted));}catch(RejectedExecutionException ignored){detailPending.clear();}
     }
     private void renderDetails(int generation,List<PdfRenderPlan.Tile> wanted){
+        if(disposed||generation!=detailGeneration||Thread.currentThread().isInterrupted())return;
         ArrayList<RenderedTile> rendered=new ArrayList<>();
         try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(pdf,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer renderer=new PdfRenderer(fd)){
             int opened=-1;PdfRenderer.Page source=null;
@@ -408,22 +414,23 @@ public final class PdfReaderView extends View {
             }finally{if(source!=null)source.close();}
         }catch(Exception|OutOfMemoryError ignored){}
         main.post(()->{
-            for(PdfRenderPlan.Tile tile:wanted)detailPending.remove(tile.key);
             if(disposed||generation!=detailGeneration){for(RenderedTile item:rendered)if(!item.bitmap.isRecycled())item.bitmap.recycle();return;}
+            for(PdfRenderPlan.Tile tile:wanted)detailPending.remove(tile.key);
             HashSet<PdfRenderPlan.Key> completed=new HashSet<>();for(RenderedTile item:rendered)completed.add(item.tile.key);for(PdfRenderPlan.Tile tile:wanted)if(!completed.contains(tile.key))detailFailed.add(tile.key);
             for(RenderedTile item:rendered){Bitmap previous=detailCache.put(item.tile.key,item.bitmap);if(previous!=null)detailBytes-=previous.getAllocationByteCount();detailBytes+=item.bitmap.getAllocationByteCount();}
-            trimDetailCache();invalidate();requestDetailSoon();
+            detailDrawList.clear();detailDrawListDirty=true;trimDetailCache();invalidate();requestDetailSoon();
         });
     }
     private void trimDetailCache(){
         long budget=Math.min(32L*1024*1024,Math.max(8L*1024*1024,Runtime.getRuntime().maxMemory()/8));
         Iterator<Map.Entry<PdfRenderPlan.Key,Bitmap>> iterator=detailCache.entrySet().iterator();
-        while(detailBytes>budget&&iterator.hasNext()){Map.Entry<PdfRenderPlan.Key,Bitmap> entry=iterator.next();Bitmap bitmap=entry.getValue();detailBytes-=bitmap.getAllocationByteCount();iterator.remove();}
+        while(detailBytes>budget&&iterator.hasNext()){Map.Entry<PdfRenderPlan.Key,Bitmap> entry=iterator.next();Bitmap bitmap=entry.getValue();detailBytes-=bitmap.getAllocationByteCount();iterator.remove();detailDrawList.clear();detailDrawListDirty=true;}
     }
     // Once drawn, a bitmap can still belong to the render thread's display list.
     // Eviction drops our reference; GC releases pixels after the last renderer is done.
-    private void clearDetailCache(){detailCache.clear();detailBytes=0;}
+    private void clearDetailCache(){detailCache.clear();detailBytes=0;detailDrawList.clear();detailDrawListDirty=true;}
     private void persist(PageState p){
+        if(disposed)return;
         InkHistoryRegistry.put(p.key,p.ink);List<InkPage.Stroke> snapshot=p.ink.strokes();long version=++p.revision;long storageRevision=InkStore.stage(p.key,snapshot);p.status="保存中";notifyHost();invalidate();
         worker.execute(()->{boolean ok=true;try{ok=InkStore.saveStaged(directory,p.key,storageRevision);if(ok)notifyInkSaved();}catch(IOException|RuntimeException e){ok=false;}final boolean saved=ok;
             main.post(()->{if(p.revision==version){p.status=saved?"已保存":"未保存，点此重试";notifyHost();}if(!saved)host.error("批注保存失败，请检查空间并返回对应页点击状态重试");});
@@ -450,7 +457,7 @@ public final class PdfReaderView extends View {
         PdfTextSearch.Hit active=activeSearchHit>=0&&activeSearchHit<searchHits.size()?searchHits.get(activeSearchHit):null;List<PdfTextSearch.Hit> pageHits=searchByPage.get(page);
         if(pageHits!=null)for(PdfTextSearch.Hit hit:pageHits)drawBoxes(c,hit.boxes,hit==active?0x88f28c28:0x55f6c343,hit==active);
         if(textSelection!=null&&textSelection.page==page)drawBoxes(c,textSelection.boxes,0x663b82f6,true);
-        for(InkPage.Stroke s:p==writing&&erased!=null?erased:p.ink.strokes())drawStroke(c,s);
+        p.inkDrawing.draw(c,pen,strokeCache,p==writing&&erased!=null?erased:p.ink.strokes(),-x/w,-y/w,(getWidth()-x)/w,(getHeight()-y)/w);
         if(p==writing&&draft!=null&&!draft.isEmpty()){
             float[] points=array(draft);if(isShapeMode()&&points.length>=4){int kind=mode==TOOL_LINE?InkPage.KIND_LINE:mode==TOOL_RECTANGLE?InkPage.KIND_RECTANGLE:mode==TOOL_ELLIPSE?InkPage.KIND_ELLIPSE:InkPage.KIND_ARROW;drawStroke(c,InkPage.shape(kind,draftColor,draftWidth,points[0],points[1],points[2],points[3]));}
             else if(!isShapeMode())drawStroke(c,draftStroke());
@@ -462,21 +469,23 @@ public final class PdfReaderView extends View {
         if(left==Float.MAX_VALUE)return;paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(.002f);paint.setColor(0xffd97718);paint.setPathEffect(new DashPathEffect(new float[]{.012f,.008f},0));canvas.drawRoundRect(left-.008f,top-.008f,right+.008f,bottom+.008f,.008f,.008f,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);
     }
     private void drawPdfLayer(Canvas c,PageState state,float x,float y,float w,float h){
-        c.drawBitmap(state.bitmap,null,new RectF(x,y,x+w,y+h),paint);
-        ArrayList<Map.Entry<PdfRenderPlan.Key,Bitmap>> tiles=new ArrayList<>();
-        for(Map.Entry<PdfRenderPlan.Key,Bitmap> entry:detailCache.entrySet())if(entry.getKey().page==state.number&&!entry.getValue().isRecycled())tiles.add(entry);
-        Collections.sort(tiles,(a,b)->Integer.compare(a.getKey().renderWidth,b.getKey().renderWidth));c.save();c.clipRect(x,y,x+w,y+h);
-        for(Map.Entry<PdfRenderPlan.Key,Bitmap> entry:tiles){PdfRenderPlan.Key key=entry.getKey();Bitmap bitmap=entry.getValue();
+        bitmapDestination.set(x,y,x+w,y+h);c.drawBitmap(state.bitmap,null,bitmapDestination,paint);
+        if(detailDrawListDirty){detailDrawList.clear();detailDrawList.addAll(detailCache.entrySet());Collections.sort(detailDrawList,(a,b)->Integer.compare(a.getKey().renderWidth,b.getKey().renderWidth));detailDrawListDirty=false;}
+        c.save();c.clipRect(x,y,x+w,y+h);
+        for(Map.Entry<PdfRenderPlan.Key,Bitmap> entry:detailDrawList){PdfRenderPlan.Key key=entry.getKey();Bitmap bitmap=entry.getValue();
+            if(key.page!=state.number||bitmap.isRecycled())continue;
             float left=x+key.column*PdfRenderPlan.TILE_SIZE*w/key.renderWidth,top=y+key.row*PdfRenderPlan.TILE_SIZE*w/key.renderWidth;
             float right=left+bitmap.getWidth()*w/key.renderWidth,bottom=top+bitmap.getHeight()*w/key.renderWidth;
-            c.drawBitmap(bitmap,null,new RectF(left,top,right,bottom),paint);
-        }c.restore();for(Map.Entry<PdfRenderPlan.Key,Bitmap> entry:tiles)detailCache.get(entry.getKey());
+            if(right<0||bottom<0||left>getWidth()||top>getHeight())continue;
+            bitmapDestination.set(left,top,right,bottom);c.drawBitmap(bitmap,null,bitmapDestination,paint);detailCache.get(key);
+        }c.restore();
     }
     private void drawBoxes(Canvas canvas,List<ReaderDocument.Box> boxes,int color,boolean outline){
         paint.setStyle(Paint.Style.FILL);paint.setColor(color);for(ReaderDocument.Box box:boxes)canvas.drawRoundRect(box.left,box.top,box.right,box.bottom,.003f,.003f,paint);
         if(outline){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(.0015f);paint.setColor(0xffd97718);for(ReaderDocument.Box box:boxes)canvas.drawRoundRect(box.left,box.top,box.right,box.bottom,.003f,.003f,paint);paint.setStyle(Paint.Style.FILL);}
     }
     @Override protected void onDraw(Canvas c){
+        strokeCache.beginFrame();
         super.onDraw(c);paint.setStyle(Paint.Style.FILL);
         if(layout==null){paint.setColor(AppColors.MUTED);paint.setTextSize(dp(14));paint.setTextAlign(Paint.Align.CENTER);c.drawText(documentStatus,getWidth()/2f,getHeight()/2f,paint);return;}
         int[] range=visible();float w=pageWidth(),x=left();
@@ -580,6 +589,7 @@ public final class PdfReaderView extends View {
     }
     private void inkEvent(MotionEvent e,int index,boolean ending){if(writing==null||index<0)return;cursorX=e.getX(index);cursorY=e.getY(index);for(int h=0;h<e.getHistorySize();h++){float x=inkX(e.getHistoricalX(index,h)),y=inkY(e.getHistoricalY(index,h));inkPoint(x,y,pressureSamples.move(e.getHistoricalPressure(index,h)));}float x=inkX(e.getX(index)),y=inkY(e.getY(index));float pressure=e.getPressure(index);inkPoint(x,y,ending?pressureSamples.release(pressure):pressureSamples.move(pressure));invalidate();}
     public void finishGesture(){
+        if(disposed)return;
         discardPendingFingerInk();twoFingerTap.reset();navigationActive=false;horizontalHidePending=false;
         if(writing!=null)try{
             if(mode==TOOL_LASSO&&!movingSelection&&draft!=null&&draft.size()>=6){float[] polygon=array(draft);selectedInk=writing.ink.select(polygon);selectedInkPage=selectedInk.isEmpty()?null:writing;}
@@ -803,5 +813,5 @@ public final class PdfReaderView extends View {
     private void cancelTouchDraft(){writing=null;draft=null;draftPressure=null;erased=null;localEraseDraft=null;wholeErasing=false;moveOriginal=null;movingSelection=false;touchWriting=false;}
     @Override public boolean performClick(){super.performClick();return true;}
     public void pause(){finishGesture();stopFling();cancelPageAnimation();cancelColorPick();}
-    public void dispose(){pause();disposed=true;cancelDetailRequests();renderWorker.shutdownNow();resetVelocity();cache.clear();clearDetailCache();}
+    public void dispose(){pause();disposed=true;cancelDetailRequests();renderWorker.shutdownNow();resetVelocity();cache.clear();clearDetailCache();strokeCache.clear();}
 }

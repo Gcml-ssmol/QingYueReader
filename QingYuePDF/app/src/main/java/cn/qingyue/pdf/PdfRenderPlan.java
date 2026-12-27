@@ -5,6 +5,7 @@ import java.util.*;
 /** Pure geometry for quantized visible-page detail tiles. */
 public final class PdfRenderPlan {
     public static final int TILE_SIZE=512, MAX_RENDER_WIDTH=8192;
+    private static final int[] LEVELS={2048,3072,4096,5120,6144,8192};
     public static final class Key {
         public final int page,renderWidth,column,row;
         public Key(int page,int renderWidth,int column,int row){this.page=page;this.renderWidth=renderWidth;this.column=column;this.row=row;}
@@ -27,7 +28,7 @@ public final class PdfRenderPlan {
     public static int renderWidth(int previewWidth,float displayedWidth){
         if(previewWidth<=0||!(displayedWidth>0)||displayedWidth<=previewWidth*1.12f)return 0;
         int wanted=(int)Math.ceil(Math.min(MAX_RENDER_WIDTH,displayedWidth*1.12f));
-        int[] levels={2048,3072,4096,5120,6144,8192};for(int level:levels)if(level>=wanted)return level;return MAX_RENDER_WIDTH;
+        for(int level:LEVELS)if(level>=wanted)return level;return MAX_RENDER_WIDTH;
     }
 
     /**
@@ -47,6 +48,16 @@ public final class PdfRenderPlan {
             int left=column*TILE_SIZE,top=row*TILE_SIZE,width=Math.min(TILE_SIZE,renderWidth-left),height=Math.min(TILE_SIZE,pageHeight-top);
             result.add(new Tile(new Key(page,renderWidth,column,row),left,top,width,height));
         }
+        // Render useful pixels before the surrounding prefetch margin; each worker batch is small.
+        final float centerX=(l+r)/2,centerY=(t+b)/2;
+        Collections.sort(result,(a,z)->{
+            boolean av=a.pageRight()>l&&a.pageLeft()<r&&a.pageBottom()>t&&a.pageTop()<b;
+            boolean zv=z.pageRight()>l&&z.pageLeft()<r&&z.pageBottom()>t&&z.pageTop()<b;
+            if(av!=zv)return av?-1:1;
+            double ad=Math.pow((a.pageLeft()+a.pageRight())/2-centerX,2)+Math.pow((a.pageTop()+a.pageBottom())/2-centerY,2);
+            double zd=Math.pow((z.pageLeft()+z.pageRight())/2-centerX,2)+Math.pow((z.pageTop()+z.pageBottom())/2-centerY,2);
+            return Double.compare(ad,zd);
+        });
         return Collections.unmodifiableList(result);
     }
     private static float clamp(float value,float min,float max){return Math.max(min,Math.min(max,value));}

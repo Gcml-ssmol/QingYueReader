@@ -9,5 +9,6 @@ public final class QingYueApplication extends Application {
         super.onCreate();
         current=this;
         CrashDiagnostics.install(this);
+        PdfPageInsertion.startRecovery(this);
     }
 }

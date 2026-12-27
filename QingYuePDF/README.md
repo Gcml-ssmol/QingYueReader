@@ -1,4 +1,15 @@
-# 晴阅 1.13.3
+# 晴阅 1.13.4
+
+## 1.13.4 插页与绘制优化
+
+当前版本为 1.13.4（versionCode 22）。PDF 与笔记的页面栏提供「插入空白页」，可在当前页之前或之后插入，默认之后并选中新页。例如原 PDF 第 12 页后插入，新空白页为第 13 页，原第 13 页及后续页顺延。
+
+- PDF 原位修改库内工作文件，文档编号、导入身份和保留的来源附件不变。迁移原页笔迹、清空恢复记录、书签、文字批注、OCR 修订和库内笔记来源链接；原 PDF 的内部目录、链接及页标签保持原目标，新页继承相邻页尺寸与旋转，可书写、重开和备份。
+- 插页前排空保存队列；其他窗口仍在编辑目标 PDF 或引用笔记时会提示先关闭。事务保留原件并在下次启动后台恢复；恢复未完成时不开放编辑。加密、限制修改及已签名 PDF 暂不支持插页；损坏的侧车或笔记会保守阻止操作。应用外已复制的旧页号来源链接不会自动更新。
+- 页面栏按钮固定在画笔工具条最左侧，使用矩形分栏图标；PDF 与笔记一致，窄屏也可访问插页。缩略图行复用并检查异步请求身份，减少滚动时的重复创建和串图。
+- 笔迹几何采用有界缓存，PDF 高清瓦片优先绘制可见区域；仍保持原有笔迹顺序、颜色和荧光笔透明度。桌面计数验证了重复构造减少，实际设备帧率与内存表现尚待测量。
+
+本节描述三组交付的实现范围，最终整包验证见 `delivery/1.13.4-review.md` 和安装包旁的验证说明。尚未完成真机验收，尤其需核对大 PDF 插页、持续书写、侧栏布局和等待期间旋转恢复。以下历史章节保留各版原记录。
 
 ## 1.13.3 反馈修复
 
@@ -131,16 +142,16 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 安装
 
-安装 `qingyue-pdf-1.13.3.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 21，目标 API 35。正式 APK 须沿用原签名，覆盖安装可保留数据；不要先卸载旧版。更新前建议保存一份 `.qyb`。多页笔记保存为 v3，更新后请继续使用本版或更新版本，旧版不能读取新笔记格式。
+安装 `qingyue-pdf-1.13.4.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 22，目标 API 35。正式 APK 须沿用原签名，覆盖安装可保留数据；不要先卸载旧版。更新前建议保存一份 `.qyb`。多页笔记保存为 v3，更新后请继续使用本版或更新版本，旧版不能读取新笔记格式。
 
-    adb install -r .\qingyue-pdf-1.13.3.apk
+    adb install -r .\qingyue-pdf-1.13.4.apk
 
 ## 构建与验证
 
 需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。依赖与许可证随源码提供；包含 Android Studio / Gradle 配置，未附 Gradle Wrapper。
 
     .\build-apk.ps1 -SdkRoot 'C:\path\to\android-sdk' -BuildDirectory 'C:\path\to\build'
-    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle,recognition,library-sidebar,pdf-text-import,global-search,ocr-sidecar-v2,appearance,interaction,navigation-layout
+    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle,recognition,library-sidebar,pdf-text-import,global-search,ocr-sidecar-v2,appearance,interaction,navigation-layout,pdf-page-insertion,page-insertion-ui,render-performance
     .\tests\global-search\run-current-providers.ps1 -BuildDirectory 'C:\path\to\provider-tests'
     .\tests\recognition\run-pdf-export.ps1 -FontFile '.\app\src\main\assets\ocr\ocr-font.ttf'
 
@@ -148,4 +159,4 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 OCR 原生库、离线模型与字体均附来源和许可证，构建检查其 SHA-256 与 arm64 ELF 的 16 KB 对齐；原生库以不压缩方式写入 APK。静态中文字体合成过程见 `third-party/ocr/FONT-PROVENANCE.md`。
 
-本版审批记录和实际验证结果见 `delivery/1.13.3-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。
+本版审批记录和实际验证结果见 `delivery/1.13.4-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。

@@ -52,6 +52,8 @@ public final class NoteActivity extends ThemedActivity {
     private static final ConcurrentHashMap<String, ImageJob> IMAGE_JOBS = new ConcurrentHashMap<>();
     private String noteId, name, tool = "pen";
     private NoteDocument document;
+    private DocumentEditLease editLease;
+    private IconButton sidebarToggle;
     private NoteCanvasView canvas;
     private LinearLayout root, header, readingBody;
     private NotePageSidebar pageSidebar, dialogSidebar;
@@ -95,11 +97,12 @@ public final class NoteActivity extends ThemedActivity {
         if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); pendingExport = state.getString("pendingExport"); sourceConsumed=state.getBoolean("sourceConsumed",false); }
         if (colorTool(tool)) color = ToolPreferences.color(preferences, tool, "color", common.getInt("inkColor", ToolPreferences.BLACK));
         root = NoteDialogs.column(this); root.setBackgroundColor(AppColors.BACKGROUND); root.setFitsSystemWindows(true); setContentView(root);
-        try { document = NoteStore.load(this, noteId); }
+        try { editLease=DocumentEditLease.acquire(this,noteId); document = NoteStore.load(this, noteId); }
         catch (Exception failure) {
+            if(editLease!=null){editLease.close();editLease=null;}
             status = NoteDialogs.label(this, "笔记暂时无法打开", 18, AppColors.INK);
             status.setGravity(Gravity.CENTER); root.addView(status, new LinearLayout.LayoutParams(-1, -1));
-            showDialog(ReaderDialogs.message(this, "无法打开笔记", "笔记文件不可用或已损坏，请返回文档库。", true));
+            showDialog(ReaderDialogs.message(this, "无法打开笔记", failure.getMessage()==null?"笔记文件不可用，请返回文档库。":failure.getMessage(), true));
             return;
         }
         int requestedPage=state!=null&&state.containsKey("currentPage")?state.getInt("currentPage"):getIntent().getIntExtra("page",document.currentPage());
@@ -108,7 +111,7 @@ public final class NoteActivity extends ThemedActivity {
         makeHeader(); makeToolbar();
         canvas = new NoteCanvasView(this, document, noteId, new NoteCanvasView.Host() {
             @Override public void changed() { updateTools(); }
-            @Override public void pageAdded() { toast("已新建第 " + document.pageCount() + " 页"); }
+            @Override public void pageAdded() { toast("已插入第 " + (document.currentPage()+1) + " 页"); refreshPageSidebars(true); }
             @Override public void pageChanged() { syncLibraryPages(); }
             @Override public void readingScrolled() { if (!headerCollapsed) setCollapsed(true); }
             @Override public void error(String message) { if (!destroyed) { if (status != null) {status.setText("保存或操作失败"); status.setTextColor(0xffb75448);} if (resumed) showDialog(ReaderDialogs.message(NoteActivity.this, "笔记提示", message, true)); else toast(message); } }
@@ -209,7 +212,7 @@ public final class NoteActivity extends ThemedActivity {
         LinearLayout strip = NoteDialogs.row(this); strip.setPadding(dp(6), 0, dp(5), 0);
         final int toolbarHeight = AppColors.isClassic() ? 48 : 60;
         if (!AppColors.isClassic()) strip.setBackground(NoteDialogs.shape(this, AppColors.SURFACE, 17));
-        TextView pageRail=NoteDialogs.label(this,"▣ 页",12,AppColors.ACCENT_DARK);pageRail.setGravity(Gravity.CENTER);pageRail.setContentDescription("从左侧展开页面工作栏");pageRail.setOnClickListener(v->showPages());strip.addView(pageRail,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        sidebarToggle=icon("sidebar","展开页面缩略图",v->showPages());if(!AppColors.isClassic())sidebarToggle.setVisualLabel("页面");strip.addView(sidebarToggle,new LinearLayout.LayoutParams(dp(50),dp(toolbarHeight)));
         HorizontalScrollView scroll = new HorizontalScrollView(this); scroll.setHorizontalScrollBarEnabled(false); scroll.setFillViewport(false);
         LinearLayout bar = NoteDialogs.row(this);
         String[] kinds = {"hand", "pen", "ballpoint", "pencil", "marker", "eraser", "select", "line", "circle", "rectangle", "arrow"};
@@ -298,7 +301,7 @@ public final class NoteActivity extends ThemedActivity {
     private void settings() {
         if (canvas == null) return;
         dismissPopup(); canvas.finishGesture();
-        Dialog pageSettings=new android.app.AlertDialog.Builder(this).setTitle("笔记设置").setItems(new String[]{document.infinite()?"新建页面（无限画布请点这里）":"新建页面", "切换页面方向（当前："+(horizontalPages?"左右":"上下")+"）", "笔迹与操作设置"},(d,which)->{if(which==0)canvas.addPage();else if(which==1){horizontalPages=!horizontalPages;preferences.edit().putBoolean("horizontalPages",horizontalPages).apply();canvas.setHorizontalPages(horizontalPages);toast("已切换为"+(horizontalPages?"左右":"上下")+"滑动模式");}else toolOptions();}).create();pageSettings.show();showDialog(pageSettings);
+        Dialog pageSettings=new android.app.AlertDialog.Builder(this).setTitle("笔记设置").setItems(new String[]{"插入空白页（当前页前 / 后）", "切换页面方向（当前："+(horizontalPages?"左右":"上下")+"）", "笔迹与操作设置"},(d,which)->{if(which==0)showNoteInsertionOptions(document.currentPage());else if(which==1){horizontalPages=!horizontalPages;preferences.edit().putBoolean("horizontalPages",horizontalPages).apply();canvas.setHorizontalPages(horizontalPages);toast("已切换为"+(horizontalPages?"左右":"上下")+"滑动模式");}else toolOptions();}).create();pageSettings.show();showDialog(pageSettings);
     }
     private void toolOptions(){showDialog(NoteDialogs.settings(this, stylusOnly, twoFingerUndo, (pen, undoEnabled) -> {
             stylusOnly = pen; twoFingerUndo = undoEnabled;
@@ -309,14 +312,24 @@ public final class NoteActivity extends ThemedActivity {
         return new NotePageSidebar(this,document,noteId,new NotePageSidebar.Actions(){
             public void select(int page){if(canvas==null)return;canvas.selectPage(page);refreshPageSidebars(true);if(modal&&dialog!=null)dialog.dismiss();}
             public void move(int from,int to){if(canvas!=null){canvas.movePage(from,to);refreshPageSidebars(true);}}
-            public void add(){if(canvas!=null){canvas.addPage();refreshPageSidebars(true);}}
+            public void insert(int page){showNoteInsertionOptions(page);}
             public void close(){if(modal){if(dialog!=null)dialog.dismiss();}else{pagesExpanded=false;preferences.edit().putBoolean("pagesExpanded",false).apply();updatePageSidebar();}}
         });
+    }
+    private void showNoteInsertionOptions(int page){
+        if(canvas==null||destroyed)return;
+        dismissPopup();canvas.finishGesture();final NoteCanvasView target=canvas;final int count=document.pageCount();
+        if(page<0||page>=count)return;
+        showDialog(PageInsertionDialog.show(this,page,count,index->{
+            if(destroyed||canvas!=target||document.pageCount()!=count){toast("页面已变化，请重新选择");return;}
+            target.insertPage(index);refreshPageSidebars(true);
+        }));
     }
     private void refreshPageSidebars(boolean force){if(pageSidebar!=null)pageSidebar.refresh(force);if(dialogSidebar!=null)dialogSidebar.refresh(force);}
     private void updatePageSidebar(){
         if(pageSidebar==null||readingBody==null)return;int width=readingBody.getWidth()>0?Math.round(readingBody.getWidth()/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
         int rail=ReaderSidebarLayout.width(width);boolean visible=pagesExpanded&&rail>0;pageSidebar.setVisibility(visible?View.VISIBLE:View.GONE);
+        if(sidebarToggle!=null){sidebarToggle.setActive(visible);sidebarToggle.setContentDescription(visible?"收起页面缩略图":"展开页面缩略图");}
         if(visible&&pageSidebar.getLayoutParams().width!=dp(rail)){pageSidebar.getLayoutParams().width=dp(rail);pageSidebar.requestLayout();pageSidebar.refresh(true);}
     }
     private void showPages(){
@@ -568,6 +581,7 @@ public final class NoteActivity extends ThemedActivity {
     @Override protected void onNewIntent(Intent incoming){super.onNewIntent(incoming);setIntent(incoming);if(canvas!=null&&noteId.equals(incoming.getStringExtra("id"))&&incoming.hasExtra("page")){int page=incoming.getIntExtra("page",-1);if(page>=0&&page<document.pageCount())canvas.selectPage(page);}}
     @Override protected void onDestroy() {
         destroyed = true; dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.dispose(); canvas = null;}
+        if(editLease!=null){editLease.close();editLease=null;}
         if (isFinishing() && pendingExport != null) { EXPORT_JOBS.remove(pendingExport); pendingExport = null; }
         ImageJob job = noteId == null ? null : IMAGE_JOBS.get(noteId);
         if (job != null && job.owner.get() == this) {

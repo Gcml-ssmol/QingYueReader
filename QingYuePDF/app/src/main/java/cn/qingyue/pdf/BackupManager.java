@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 
 /** Android storage/SAF adapter for {@link BackupArchive}. */
 public final class BackupManager {
-    private static final Object TRANSACTION_LOCK = new Object();
+    static final Object TRANSACTION_LOCK = new Object();
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final int MAX_TREE_DEPTH = 16;
     private static final int MAX_TREE_FILES = 50_000;

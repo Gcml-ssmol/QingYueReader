@@ -31,11 +31,13 @@ final class NotePagePreviewView extends View {
     private static final HashMap<String,ArrayList<WeakReference<NotePagePreviewView>>> WAITING=new HashMap<>();
     private final NoteDocument document;
     private final String noteId;
-    private final int page;
+    private int page;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect visible=new Rect();
 
     NotePagePreviewView(Context context,NoteDocument document,String noteId,int page){super(context);this.document=document;this.noteId=noteId;this.page=page;setContentDescription("第"+(page+1)+"页预览");}
+
+    void bindPage(int page){this.page=page;setContentDescription("第"+(page+1)+"页预览");invalidate();}
 
     @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);float viewWidth=getWidth(),viewHeight=getHeight();paint.setStyle(Paint.Style.FILL);paint.setColor(AppColors.PAPER);canvas.drawRect(1,1,viewWidth-1,viewHeight-1,paint);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1);paint.setColor(AppColors.BORDER);canvas.drawRect(1,1,viewWidth-1,viewHeight-1,paint);
         if(!getLocalVisibleRect(visible))return;List<NoteDocument.Item> items=document.pageItems(page);double left=0,top=0,right=document.width,bottom=document.height;
