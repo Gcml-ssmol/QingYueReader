@@ -47,13 +47,15 @@ public final class AppearanceActivity extends ThemedActivity {
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         heading(content, "界面风格", "选择资料库与阅读器的界面");
-        LinearLayout styles = choiceRow(content, 2);
+        LinearLayout styles = choiceRow(content, 3);
+        tile(styles, "批注工作台", "石墨面板与黄色选中态", "style", AppColors.STYLE_STUDIO,
+                AppColors.style(), "dark");
         tile(styles, "Codex · 极简", "中性色与清晰层级", "style", AppColors.STYLE_CREAM,
                 AppColors.style(), "cream");
         tile(styles, "经典 · 原版", "保留原来的界面样式", "style", AppColors.STYLE_CLASSIC,
                 AppColors.style(), "classic");
         heading(content, "界面主题", "选择阅读时的界面颜色");
-        int mode = prefs.getInt("mode", 0);
+        int mode = prefs.getInt("mode", AppColors.isStudio() ? 2 : 0);
         if (AppColors.isClassic()) {
             choice(content, "跟随系统", "自动适应设备的深浅色设置", "◐", 0, mode, "mode", false);
             choice(content, "浅色 · 中性", "明亮界面与清晰层级", "☀", 1, mode, "mode", false);

@@ -17,6 +17,7 @@ public final class IconButton extends View {
     private final Path path = new Path();
     private final RectF rect = new RectF();
     private final String kind;
+    private final android.graphics.drawable.Drawable studioGlyph;
     private boolean active;
     private int tint = AppColors.INK;
     private boolean customTint;
@@ -25,6 +26,8 @@ public final class IconButton extends View {
     public IconButton(Context context, String kind, String label) {
         super(context);
         this.kind = kind;
+        int resource = AppColors.isStudio() ? getResources().getIdentifier("studio_" + kind, "drawable", context.getPackageName()) : 0;
+        studioGlyph = resource == 0 ? null : context.getDrawable(resource).mutate();
         caption.setTextAlign(Paint.Align.CENTER);
         caption.setTextSize(UiMetrics.sp(context, 10));
         setContentDescription(label);
@@ -95,7 +98,7 @@ public final class IconButton extends View {
         float opacity = isEnabled() ? 1f : 0.32f;
         paint.setStyle(Paint.Style.FILL);
         if (active || isPressed() || isFocused()) {
-            paint.setColor(isPressed() || active ? AppColors.SOFT : AppColors.BACKGROUND);
+            paint.setColor(active && AppColors.isStudio() ? AppColors.ACCENT : isPressed() || active ? AppColors.SOFT : AppColors.BACKGROUND);
             paint.setAlpha(Math.round(255 * opacity));
             float inset = dp(3);
             rect.set(inset, inset, getWidth() - inset, getHeight() - inset);
@@ -119,10 +122,22 @@ public final class IconButton extends View {
         float top = (getHeight() - groupHeight) / 2f;
         canvas.translate((getWidth() - size) / 2f, top);
         canvas.scale(size / 24f, size / 24f);
-        drawIcon(canvas);
+        if (studioGlyph == null) {
+            drawIcon(canvas);
+        } else {
+            boolean coloredNib = "pencil".equals(kind) || "marker".equals(kind);
+            if (active || customTint || !coloredNib) {
+                studioGlyph.setTint(active ? AppColors.ON_ACCENT : customTint ? tint : AppColors.INK);
+            } else {
+                studioGlyph.setTintList(null);
+            }
+            studioGlyph.setBounds(0, 0, 24, 24);
+            studioGlyph.setAlpha(Math.round(255 * opacity));
+            studioGlyph.draw(canvas);
+        }
         canvas.restore();
         if (labeled) {
-            caption.setColor(active ? AppColors.ACCENT_DARK : AppColors.MUTED);
+            caption.setColor(active ? (AppColors.isStudio() ? AppColors.ON_ACCENT : AppColors.ACCENT_DARK) : AppColors.MUTED);
             caption.setAlpha(Math.round(255 * opacity));
             canvas.drawText(visualLabel, getWidth() / 2f, top + size + gap - captionMetrics.top, caption);
         }

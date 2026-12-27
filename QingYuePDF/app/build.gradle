@@ -3,11 +3,11 @@ android {
     namespace 'cn.qingyue.pdf'
     compileSdk 35
     defaultConfig {
-        applicationId 'cn.qingyue.pdf'
+        applicationId 'cn.qingyue.pdf.studio'
         minSdk 23
         targetSdk 35
-        versionCode 38
-        versionName '1.17.6'
+        versionCode 36
+        versionName '1.18.0'
     }
     compileOptions {
         coreLibraryDesugaringEnabled true

@@ -13,7 +13,7 @@ public final class UiDisplayMode {
 
     public static int selected(Context context) {
         int value = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-                .getInt("nightPages", FOLLOW_THEME);
+                .getInt("nightPages", AppColors.isStudio() ? ORIGINAL : FOLLOW_THEME);
         return value >= FOLLOW_THEME && value <= NIGHT_PAGE ? value : FOLLOW_THEME;
     }
 

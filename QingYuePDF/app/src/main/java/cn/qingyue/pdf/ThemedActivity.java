@@ -27,7 +27,7 @@ public class ThemedActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         AppColors.apply(this);
         paletteRevision = AppColors.revision();
-        String theme = AppColors.isClassic() ? (AppColors.isDark() ? "DarkAppTheme" : "AppTheme")
+        String theme = AppColors.isStudio() ? (AppColors.isDark() ? "StudioDarkTheme" : "StudioLightTheme") : AppColors.isClassic() ? (AppColors.isDark() ? "DarkAppTheme" : "AppTheme")
                 : (AppColors.isDark() ? "CreamDarkAppTheme" : "CreamAppTheme");
         int style = getResources().getIdentifier(theme, "style", getPackageName());
         if (style != 0) setTheme(style);

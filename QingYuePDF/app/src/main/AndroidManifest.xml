@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.qingyue.pdf" android:versionCode="38" android:versionName="1.17.6">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.qingyue.pdf.studio" android:versionCode="36" android:versionName="1.18.0">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application android:name=".QingYueApplication" android:label="晴阅" android:icon="@drawable/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
-        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+    <application android:name="cn.qingyue.pdf.QingYueApplication" android:label="晴阅工作台" android:icon="@drawable/ic_launcher" android:theme="@style/StudioDarkTheme" android:allowBackup="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
+        <activity android:name="cn.qingyue.pdf.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -36,12 +36,12 @@
                 <data android:mimeType="application/epub+zip" />
             </intent-filter>
         </activity>
-        <activity android:name=".NoteActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".OcrActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".PdfEpubActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".ExportCenterActivity" android:exported="false" />
-        <service android:name=".EpubExportService" android:exported="false" android:foregroundServiceType="dataSync" />
-        <activity android:name=".GlobalSearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".AppearanceActivity" android:exported="false" />
+        <activity android:name="cn.qingyue.pdf.NoteActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="cn.qingyue.pdf.OcrActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="cn.qingyue.pdf.PdfEpubActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="cn.qingyue.pdf.ExportCenterActivity" android:exported="false" />
+        <service android:name="cn.qingyue.pdf.EpubExportService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <activity android:name="cn.qingyue.pdf.GlobalSearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="cn.qingyue.pdf.AppearanceActivity" android:exported="false" />
     </application>
 </manifest>

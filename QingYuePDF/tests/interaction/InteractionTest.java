@@ -57,13 +57,11 @@ public final class InteractionTest {
         check(d.turn(-270,260,90)==0,"cross-axis drag cannot flip");
         d.reset();d.add(100,0);check(d.turn(100,0,90)==-1,"right/down goes to previous page");
         d.reset();d.add(-200,0);
-        near(d.forwardPull(-200,2),200,"forward edge motion is measured in screen pixels");
-        near(d.forwardPull(-200,190),0,"diagonal pull is not an append");
-        near(d.retract(5),0,"finger jitter is absorbed by the pull");
-        near(d.forwardPull(-195,2),195,"a small reversal reduces the pull gradually");
-        near(d.retract(210),15,"only the remaining motion pans back");
-        near(d.forwardPull(-10,0),0,"retracting clears the pull");
-        d.add(-200,0);
+        check(d.canAddPage(true,false,1,400,-200,2,90),"deliberate hand-tool edge pull retains creation");
+        check(!d.canAddPage(false,false,1,400,-200,2,90),"writing tool finger cannot add pages");
+        check(!d.canAddPage(true,true,1,400,-200,2,90),"pen cannot accidentally add pages");
+        check(!d.canAddPage(true,false,2,400,-200,2,90),"zoomed drag cannot add pages");
+        check(!d.canAddPage(true,false,1,100,-200,2,90),"brief palm fling cannot add pages");
         d.add(10,0);check(d.turn(100,0,90)==0,"reversal clears edge pull");
     }
     private static void resizeAnchors(){

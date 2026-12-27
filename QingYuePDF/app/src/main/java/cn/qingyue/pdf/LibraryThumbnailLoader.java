@@ -76,6 +76,10 @@ public final class LibraryThumbnailLoader implements Closeable {
 
     /** Returns a token that a recycled row must cancel or compare in its callback. */
     public Token request(LibraryItem source, int requestedWidth, int requestedHeight, Callback callback) {
+        return requestPage(source, 0, requestedWidth, requestedHeight, callback);
+    }
+
+    public Token requestPage(LibraryItem source, int pageIndex, int requestedWidth, int requestedHeight, Callback callback) {
         if (source == null || callback == null) throw new IllegalArgumentException("缩略图请求不完整");
         int[] dimensions = boundedDimensions(requestedWidth, requestedHeight);
         LibraryItem item = source.copy();
@@ -84,7 +88,8 @@ public final class LibraryThumbnailLoader implements Closeable {
             Long value = generations.get(item.id);
             generation = value == null ? 0 : value;
         }
-        String key = cacheKey(item, dimensions[0], dimensions[1]) + "|g" + generation;
+        final int page = Math.max(0, Math.min(pageIndex, Math.max(0, item.pages - 1)));
+        String key = cacheKey(item, dimensions[0], dimensions[1]) + "|p" + page + "|g" + generation;
         Token token = new Token(serial.incrementAndGet(), key);
         if (closed) { token.cancel(); return token; }
         Bitmap ready = cache.get(key);
@@ -104,7 +109,7 @@ public final class LibraryThumbnailLoader implements Closeable {
         }
         if (start) {
             try {
-                worker.execute(() -> render(key, item, dimensions[0], dimensions[1]));
+                worker.execute(() -> render(key, item, page, dimensions[0], dimensions[1]));
             } catch (RejectedExecutionException stopped) {
                 synchronized (pendingLock) {
                     ArrayList<Job> abandoned = pending.remove(key);
@@ -139,12 +144,12 @@ public final class LibraryThumbnailLoader implements Closeable {
         cache.evictAll();
     }
 
-    private void render(String key, LibraryItem item, int width, int height) {
+    private void render(String key, LibraryItem item, int pageIndex, int width, int height) {
         Bitmap bitmap = null;
         if (!closed && !Thread.currentThread().isInterrupted() &&
                 currentGeneration(item.id, key)) {
             try {
-                bitmap = item.isNote() ? renderNote(item, width, height) : renderPdf(item, width, height);
+                bitmap = item.isNote() ? renderNote(item, pageIndex, width, height) : renderPdf(item, pageIndex, width, height);
             } catch (IOException | RuntimeException | LinkageError | OutOfMemoryError ignored) { }
         }
         if (bitmap != null && !closed && currentGeneration(item.id, key)) cache.put(key, bitmap);
@@ -168,13 +173,13 @@ public final class LibraryThumbnailLoader implements Closeable {
         }
     }
 
-    private Bitmap renderPdf(LibraryItem item, int width, int height) throws IOException {
+    private Bitmap renderPdf(LibraryItem item, int pageIndex, int width, int height) throws IOException {
         File file = new File(context.getFilesDir(), item.id + ".pdf");
         if (!file.isFile()) throw new IOException("PDF 不存在");
         try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
              PdfRenderer renderer = new PdfRenderer(descriptor)) {
             if (renderer.getPageCount() < 1) throw new IOException("PDF 没有页面");
-            try (PdfRenderer.Page page = renderer.openPage(0)) {
+            try (PdfRenderer.Page page = renderer.openPage(Math.min(pageIndex, renderer.getPageCount() - 1))) {
                 float scale = Math.min(width / (float) Math.max(1, page.getWidth()),
                         height / (float) Math.max(1, page.getHeight()));
                 int renderedWidth = Math.max(1, Math.min(width, Math.round(page.getWidth() * scale)));
@@ -193,13 +198,13 @@ public final class LibraryThumbnailLoader implements Closeable {
         }
     }
 
-    private Bitmap renderNote(LibraryItem item, int width, int height) throws IOException {
+    private Bitmap renderNote(LibraryItem item, int pageIndex, int width, int height) throws IOException {
         NoteDocument document = NoteStore.load(context, item.id);
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(result);
         canvas.drawColor(AppColors.SOFT);
-        List<NoteDocument.Item> items = firstPageItems(document);
-        double[] bounds = noteBounds(document, items, reflectedContentBounds(document), width / (double) height);
+        List<NoteDocument.Item> items = pageItems(document, pageIndex);
+        double[] bounds = noteBounds(document, items, reflectedContentBounds(document, pageIndex), width / (double) height);
         double worldWidth = Math.max(1, bounds[2] - bounds[0]);
         double worldHeight = Math.max(1, bounds[3] - bounds[1]);
         float margin = Math.max(2, Math.min(width, height) * .035f);
@@ -214,7 +219,7 @@ public final class LibraryThumbnailLoader implements Closeable {
         canvas.clipRect((float) bounds[0], (float) bounds[1], (float) bounds[2], (float) bounds[3]);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(AppColors.SURFACE);
+        paint.setColor(AppColors.isStudio() ? AppColors.PAPER : AppColors.SURFACE);
         canvas.drawRect((float) bounds[0], (float) bounds[1], (float) bounds[2], (float) bounds[3], paint);
         drawTemplate(canvas, document, bounds, scale, paint);
         drawItems(canvas, items, item.id, scale, paint);
@@ -322,9 +327,27 @@ public final class LibraryThumbnailLoader implements Closeable {
                     canvas.drawLine((float) points[2], (float) points[3], (float) arrow[2], (float) arrow[3], paint);
                     pointBudget -= 4;
                     break;
+                case NoteDocument.TEXT:
+                    if (item.text.length() <= 2048) {
+                        NoteTextLayout.draw(canvas, item);
+                    } else {
+                        int save = canvas.save();
+                        canvas.translate((float)item.left(), (float)item.top());
+                        NoteTextLayout.layout(item.text.substring(0, 2048), item.width,
+                                item.color, item.right()-item.left()).draw(canvas);
+                        canvas.restoreToCount(save);
+                    }
+                    pointBudget -= 2;
+                    break;
                 case NoteDocument.STROKE:
                 default:
                     int vertices = points.length / 2;
+                    if (vertices >= 2 && vertices <= Math.min(4096, pointBudget)) {
+                        if (item.pressures != null) paint.setStyle(Paint.Style.FILL);
+                        canvas.drawPath(NoteStrokes.path(points,item.pressures,item.width),paint);
+                        pointBudget -= vertices;
+                        break;
+                    }
                     int allowed = Math.min(vertices, pointBudget);
                     if (allowed <= 0) break;
                     int step = Math.max(1, vertices / Math.max(2, allowed));
@@ -349,10 +372,10 @@ public final class LibraryThumbnailLoader implements Closeable {
 
     /** Multi-page notes expose pageItems(0); reflection keeps this source compatible with 1.7. */
     @SuppressWarnings("unchecked")
-    private static List<NoteDocument.Item> firstPageItems(NoteDocument document) {
+    private static List<NoteDocument.Item> pageItems(NoteDocument document, int pageIndex) {
         try {
             Method method = document.getClass().getMethod("pageItems", int.class);
-            Object result = method.invoke(document, 0);
+            Object result = method.invoke(document, pageIndex);
             if (result instanceof List<?>) return (List<NoteDocument.Item>) result;
         } catch (ReflectiveOperationException | RuntimeException ignored) { }
         List<NoteDocument.Item> legacy = document.items();
@@ -360,10 +383,10 @@ public final class LibraryThumbnailLoader implements Closeable {
     }
 
     /** Accepts the planned double[4], float[4], or RectF contentBounds(0) API. */
-    private static double[] reflectedContentBounds(NoteDocument document) {
+    private static double[] reflectedContentBounds(NoteDocument document, int pageIndex) {
         try {
             Method method = document.getClass().getMethod("contentBounds", int.class);
-            Object result = method.invoke(document, 0);
+            Object result = method.invoke(document, pageIndex);
             if (result instanceof double[]) {
                 double[] values = (double[]) result;
                 if (values.length >= 4) return new double[]{values[0], values[1], values[2], values[3]};

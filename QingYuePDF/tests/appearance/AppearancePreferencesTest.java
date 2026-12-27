@@ -46,18 +46,28 @@ public final class AppearancePreferencesTest {
         return .2126 * channel[0] + .7152 * channel[1] + .0722 * channel[2];
     }
     private static void readable() {
-        double foreground = luminance(AppColors.ACCENT), surface = luminance(AppColors.SURFACE);
+        double foreground = luminance(AppColors.ACCENT_DARK), surface = luminance(AppColors.SURFACE);
+        double fill = luminance(AppColors.ACCENT);
         double button = luminance(AppColors.ON_ACCENT);
         check((Math.max(foreground, surface) + .05) / (Math.min(foreground, surface) + .05) >= 4.5,
                 "Accent text remains readable on cards");
-        check((Math.max(foreground, button) + .05) / (Math.min(foreground, button) + .05) >= 4.5,
+        check((Math.max(fill, button) + .05) / (Math.min(fill, button) + .05) >= 4.5,
                 "Primary button text remains readable");
     }
     public static void main(String[] args) {
         MemoryContext fresh = new MemoryContext();
         AppColors.apply(fresh);
-        check(!AppColors.isClassic() && !AppColors.isDark(), "Fresh install defaults to the neutral UI and follows daylight");
+        check(AppColors.isStudio() && AppColors.isDark(), "Fresh companion opens the graphite studio");
         check(fresh.values.isEmpty(), "Applying defaults must not write display or document preferences");
+        palette(0xff19222c,0xff202a35,0xffedf1f2,0xffa9b5c1,0xfff5e879,0xff29312c,
+                0xfff5e879,0xff34424e,0xff43505b,0xff303b43);
+        readable();
+        fresh.select("mode",1);
+        check(AppColors.isStudio() && !AppColors.isDark(), "Light studio keeps a distinct panel and paper");
+        readable();
+        fresh.select("mode",0);
+        fresh.select("style",AppColors.STYLE_CREAM);
+        check(!AppColors.isStudio() && !AppColors.isDark(), "Neutral style still follows daylight");
         palette(0xfff8f8f7, 0xffffffff, 0xff20201f, 0xff62625e, 0xffa9490f, 0xffffffff,
                 0xffa9490f, 0xffececeb, 0xffe5e5e3, 0xffeeeeed);
         readable();
@@ -80,6 +90,7 @@ public final class AppearancePreferencesTest {
         equal(revision, AppColors.revision(), "Explicit light ignores system mode changes");
 
         MemoryContext upgraded = new MemoryContext();
+        upgraded.values.put("style", AppColors.STYLE_CREAM);
         upgraded.values.put("mode", 2);
         upgraded.values.put("paper", 1);
         upgraded.values.put("unrelated", 42);

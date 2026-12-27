@@ -9,6 +9,7 @@ public final class AppColors {
 
     public static final int STYLE_CREAM = 0;
     public static final int STYLE_CLASSIC = 1;
+    public static final int STYLE_STUDIO = 2;
     public static int BACKGROUND = 0xfff8f8f7;
     public static int SURFACE = 0xffffffff;
     public static int INK = 0xff20201f;
@@ -28,10 +29,11 @@ public final class AppColors {
 
     public static synchronized void apply(Context context) {
         android.content.SharedPreferences p = context.getSharedPreferences("appearance", Context.MODE_PRIVATE);
-        int mode = p.getInt("mode", 0), paper = p.getInt("paper", 0);
+        int style = p.getInt("style", STYLE_STUDIO);
+        int mode = p.getInt("mode", style == STYLE_STUDIO ? 2 : 0), paper = p.getInt("paper", 0);
         // A separate display-only key makes the new look the default for upgrades too.
         // Existing night-mode and paper selections remain untouched.
-        int style = p.getInt("style", STYLE_CREAM) == STYLE_CLASSIC ? STYLE_CLASSIC : STYLE_CREAM;
+        if (style < STYLE_CREAM || style > STYLE_STUDIO) style = STYLE_STUDIO;
         int nightPages = p.getInt("nightPages", 0);
         boolean nextDark = mode == 2 || (mode == 0 &&
                 (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
@@ -39,7 +41,18 @@ public final class AppColors {
                 && appliedNightPages == nightPages && dark == nextDark) return;
         appliedMode = mode; appliedPaper = paper; appliedStyle = style;
         appliedNightPages = nightPages; dark = nextDark;
-        if (isClassic()) {
+        if (isStudio()) {
+            BACKGROUND = dark ? 0xff19222c : 0xffe9eee9;
+            SURFACE = dark ? 0xff202a35 : 0xfff7f8f3;
+            INK = dark ? 0xffedf1f2 : 0xff25322f;
+            MUTED = dark ? 0xffa9b5c1 : 0xff586960;
+            ACCENT = dark ? 0xfff5e879 : 0xffe9d964;
+            ON_ACCENT = 0xff29312c;
+            ACCENT_DARK = dark ? 0xfff5e879 : 0xff5a5011;
+            SOFT = dark ? 0xff34424e : 0xffdce5dd;
+            BORDER = dark ? 0xff43505b : 0xffbac9be;
+            CANVAS = dark ? 0xff303b43 : 0xffccd6d0;
+        } else if (isClassic()) {
             BACKGROUND = dark ? 0xff211d19 : 0xfffff5e9;
             SURFACE = dark ? 0xff2d2722 : 0xfffffcf6;
             INK = dark ? 0xfff4e9dd : 0xff36291f;
@@ -68,6 +81,7 @@ public final class AppColors {
 
     public static boolean isDark() { return dark; }
     public static boolean isClassic() { return appliedStyle == STYLE_CLASSIC; }
-    public static int style() { return isClassic() ? STYLE_CLASSIC : STYLE_CREAM; }
+    public static boolean isStudio() { return appliedStyle == STYLE_STUDIO; }
+    public static int style() { return appliedStyle; }
     public static int revision() { return revision; }
 }
