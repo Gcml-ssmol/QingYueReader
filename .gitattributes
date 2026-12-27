@@ -1,0 +1,4 @@
+# The iOS snapshot manifest and the web cache version depend on exact bytes.
+QingYueIOS/source-web/** -text
+QingYueWeb/dist/** -text
+QingYueWeb/prepare-offline.mjs -text

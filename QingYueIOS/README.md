@@ -95,7 +95,7 @@ QingYueExports/<每次导出的唯一编号>/<文件名.pdf 或 .qyweb>
 
 ## 工程目录
 
-- `ios/`：Xcode、Swift 入口、隐私清单、图标和内建 public 资源。
+- `ios/` 包含 Xcode 工程、Swift 入口、隐私清单和图标。运行 `pnpm run sync` 后会生成内建的 public 资源。
 - `source-web/`：晴阅网页版 0.2.1 固定快照；`SOURCE.json` 记录来源和逐文件哈希。
 - `src/`：原生桥、文件导出、导出交互和启动检查。
 - `scripts/`：资源构建、原生配置和 Mac 构建检查。

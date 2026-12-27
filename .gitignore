@@ -1,8 +1,36 @@
-晴阅审查/验证/
+# Local work and release artifacts
 work/
 outputs/
-**/build-local/
-**/build-test/
-**/*.keystore
-**/*.apk
-**/*.apk.idsig
+build-local/
+build-test/
+/QingYuePDF/build/
+/QingYuePDF/app/build/
+/QingYuePDF/delivery/*
+!/QingYuePDF/delivery/verify-release.ps1
+.gradle/
+*.apk
+*.apk.idsig
+*.aab
+*.ipa
+/QingYueIOS/www/
+/QingYueWeb/.openai/
+
+# Local configuration and signing material
+/.local/
+local.properties
+keystore.properties
+signing.properties
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.mobileprovision
+.env
+.env.*
+!.env.example
+
+# Local handoff notes and unrelated engineering files
+/delivery/
+/晴阅审查/
+/协作交付约定.md
+/pliers_cae/
