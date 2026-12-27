@@ -947,11 +947,12 @@ public class MainActivity extends ThemedActivity {
     }
     private void showExportOptions(){
         final LibraryItem doc=current;if(doc==null||readerActions==null)return;
-        if(!readerActions.metadataReady()){toast("正在读取书签与高亮，请稍后导出");return;}
-        if(!readerActions.metadataWritable()){toast("书签与高亮读取失败，本次无法完整导出");return;}
         new AlertDialog.Builder(this).setTitle("导出与分享")
-                .setItems(new String[]{"带批注 PDF · 全部页面","带批注 PDF · 指定页码","当前页 PNG 图片"},(dialog,which)->{
+                .setItems(new String[]{"带批注 PDF · 全部页面","带批注 PDF · 指定页码","当前页 PNG 图片","转换为 EPUB 电子书"},(dialog,which)->{
                     if(current!=doc||pdfView==null)return;
+                    if(which==3){Intent intent=new Intent(this,PdfEpubActivity.class);intent.putExtra(PdfEpubActivity.EXTRA_DOC_ID,doc.id);startActivity(intent);return;}
+                    if(!readerActions.metadataReady()){toast("正在读取书签与高亮，请稍后导出");return;}
+                    if(!readerActions.metadataWritable()){toast("书签与高亮读取失败，本次无法完整导出");return;}
                     if(which==0)prepareExport(EXPORT_PDF,0,doc.pages);
                     else if(which==1)showExportRange();
                     else prepareExport(EXPORT_PNG,pdfView.page(),pdfView.page()+1);
