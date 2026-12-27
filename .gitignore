@@ -1,0 +1,17 @@
+work/
+outputs/
+build/
+build-local/
+build-test/
+.gradle/
+*.apk
+*.apk.idsig
+*.aab
+*.keystore
+*.jks
+*.p12
+*.pfx
+local.properties
+signing.properties
+.env
+.local/

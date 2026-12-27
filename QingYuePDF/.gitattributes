@@ -1,0 +1,4 @@
+# Preserve archived source bytes, PDF offsets and dependency checksums.
+* -text
+*.pdf binary
+build-preview.sh text eol=lf
