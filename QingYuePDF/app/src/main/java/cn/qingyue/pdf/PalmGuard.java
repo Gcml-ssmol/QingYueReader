@@ -58,6 +58,15 @@ public final class PalmGuard {
         return contact(time, x, y) != OK;
     }
 
+    /** A fresh two-finger tap may be made where the pen just lifted. Keep the longer exclusion for navigation. */
+    boolean rejectsTapContact(long time, float x, float y) {
+        return tapContact(time, x, y) != OK;
+    }
+
+    private int tapContact(long time, float x, float y) {
+        return inRange && time - lastPen < HOVER_STALE_MS ? contact(time, x, y) : OK;
+    }
+
     private int contact(long time, float x, float y) {
         if (!penSeen || time - lastPen >= PEN_NEAR_MS) return OK;
         if (!finite(penX) || !finite(penY)) return penActive(time) ? PEN_UNKNOWN : OK;
@@ -72,8 +81,8 @@ public final class PalmGuard {
         if (!penSeen || startTime - lastPen >= PEN_NEAR_MS) return OK;
         float spread = dist(ax, ay, bx, by) / pxPerMm;
         if (!(spread >= MIN_SPREAD_MM && spread <= MAX_SPREAD_MM)) return SPREAD;
-        int first = contact(startTime, ax, ay);
-        return first == OK ? contact(startTime, bx, by) : first;
+        int first = tapContact(startTime, ax, ay);
+        return first == OK ? tapContact(startTime, bx, by) : first;
     }
 
     private boolean restsNearPen(float x, float y) {

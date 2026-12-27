@@ -317,24 +317,25 @@ public final class NoteCanvasView extends View {
         if(velocity!=null)velocity.addMovement(event);
         if(action==MotionEvent.ACTION_DOWN&&getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
         PalmEvents.Owner owner = palmEvents.route(event);
-        if (owner != PalmEvents.Owner.FINGERS) {
+        if (!twoFingerEnabled || !palmEvents.canTrackTap()) {
             twoFinger.reject();
-            pinch.reset();
-            if (owner == PalmEvents.Owner.BLOCKED || action == MotionEvent.ACTION_CANCEL
-                    || activePen && changed == active && PalmEvents.palmCanceled(event)) {
-                if (active >= 0 || multi) cancelGesture();
-                recycleVelocity();
-                multi = false;
-                return true;
-            }
-        }
-        if (owner == PalmEvents.Owner.FINGERS && twoFingerEnabled && palmEvents.trackTap(event, twoFinger)) {
+        } else if (palmEvents.trackTap(event, twoFinger)) {
             cancelGesture();
             if (palmEvents.acceptsUndo(twoFinger, event.getEventTime(), twoFingerTwice) && canUndo()) {
                 undo();
                 host.gestureUndone();
             }
             return true;
+        }
+        if (owner != PalmEvents.Owner.FINGERS) {
+            pinch.reset();
+            if (owner != PalmEvents.Owner.PEN || action == MotionEvent.ACTION_CANCEL
+                    || activePen && changed == active && PalmEvents.palmCanceled(event)) {
+                if (active >= 0 || multi) cancelGesture();
+                recycleVelocity();
+                multi = false;
+                return true;
+            }
         }
         if(action==MotionEvent.ACTION_DOWN){multi=false;pinch.reset();pageDrag.reset();gestureStartedAt=event.getEventTime();gestureStartX=event.getX();gestureStartY=event.getY();int i=event.getActionIndex();active=changed;activePen=isPen(event.getToolType(i));hovering=false;sample(event,i);begin(event.getX(i),event.getY(i),event.getToolType(i));startInk(event,i);return true;}
         // A pen owns every event in its sequence. Its palm never becomes a pinch pointer.
@@ -383,7 +384,7 @@ public final class NoteCanvasView extends View {
                 &&("eraser".equals(tool)||event.getToolType(0)==MotionEvent.TOOL_TYPE_ERASER||((event.getButtonState()&MotionEvent.BUTTON_STYLUS_PRIMARY)!=0&&drawingTool()));
         if(eraser){hoverX=event.getX();hoverY=event.getY();}
         if(eraser||hovering){hovering=eraser;invalidate();}
-        if(isPen(event.getToolType(0)) && palmEvents.hover(event)){pinch.reset();twoFinger.reject();if(!activePen){cancelGesture();multi=false;}}
+        if(isPen(event.getToolType(0)) && palmEvents.hover(event)){pinch.reset();if(!palmEvents.canTrackTap())twoFinger.reject();if(!activePen){cancelGesture();multi=false;}}
         return super.onHoverEvent(event);
     }
     @Override public boolean performClick(){super.performClick();return true;}

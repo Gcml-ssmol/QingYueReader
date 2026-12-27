@@ -6,6 +6,8 @@ public final class HorizontalPaging {
     public static float fitWidth(float viewportWidth,float viewportHeight,double ratio,float inset){
         return Math.max(1,(float)Math.min(Math.max(1,viewportWidth-inset*2),Math.max(1,viewportHeight-inset*2)/ratio));
     }
+    /** Keep the chosen overview scale across pages. A magnified page turns to a fitted page. */
+    static float zoomAfterTurn(float zoom){return Math.min(1f,zoom);}
     public static int target(int page,int count,float dx,float dy,float threshold,float initialPan,float maxPan){
         if(dx==0)return page;
         int delta=ReaderNavigation.horizontalPage(dx,dy,threshold,initialPan,maxPan);

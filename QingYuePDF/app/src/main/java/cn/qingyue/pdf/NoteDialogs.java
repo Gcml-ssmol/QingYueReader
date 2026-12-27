@@ -168,7 +168,7 @@ public final class NoteDialogs {
         reset.setOnClickListener(v -> {card.dismiss(); fit.run();});
         card.body.addView(reset, new LinearLayout.LayoutParams(-1, -2));
         gap(card.body, 20);
-        TextView help = label(owner, "图片与文本：点击后选择，拖动移动，拖动四角调整大小。文本按钮可插入或编辑文字；选择后可用垃圾桶删除。\n\n图形：选择直线、圆形、矩形或箭头后，在画布按住拖动，松手完成。长按或再次点击工具可调节粗细与颜色。套索可框选内容；橡皮可选局部擦除或整笔擦除。\n\n无限草稿：上下左右均可平移延伸，最高可缩放至 1000%；分页笔记最高 300%。适应页面可恢复初始视图。笔记修改会自动保存。", 12, AppColors.MUTED);
+        TextView help = label(owner, "图片与文本：点击后选择，拖动移动，拖动四角调整大小。文本按钮可插入或编辑文字；选择后可用垃圾桶删除。\n\n图形：选择直线、圆形、矩形或箭头后，在画布按住拖动，松手完成。长按或再次点击工具可调节粗细与颜色。套索可框选内容；橡皮可选局部擦除或整笔擦除。\n\n画布最低可缩至 "+ZoomLimits.MIN_PERCENT+"%，点「适配视图」恢复到 100%。分页笔记最高 "+ZoomLimits.MAX_PERCENT+"%。无限草稿支持上下左右平移，最高 "+ZoomLimits.INFINITE_MAX_PERCENT+"%。笔记修改会自动保存。", 12, AppColors.MUTED);
         help.setLineSpacing(dp(owner, 4), 1f);
         card.body.addView(help);
         gap(card.body, 20);

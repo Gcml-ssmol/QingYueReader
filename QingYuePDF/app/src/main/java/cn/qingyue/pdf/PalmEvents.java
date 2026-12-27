@@ -6,7 +6,8 @@ import android.view.MotionEvent;
 
 /** One input policy per view. All pen and finger positions used by the policy are screen coordinates. */
 final class PalmEvents {
-    enum Owner { FINGERS, PEN, BLOCKED }
+    // TAP_ONLY can finish a deliberate undo while drawing, dragging and zooming stay blocked.
+    enum Owner { FINGERS, TAP_ONLY, PEN, BLOCKED }
 
     private final TouchNavigation.Guard sequence = new TouchNavigation.Guard();
     private final PalmGuard palm;
@@ -16,6 +17,8 @@ final class PalmEvents {
     private final TapPointers two = new TapPointers(2);
     private final float[] liveX = new float[2], liveY = new float[2];
     private int liveFingers;
+    // Set only by a fresh DOWN. A pen, an oversized/canceled contact or a third pointer poisons the entire stream.
+    private boolean cleanTap;
 
     PalmEvents(DisplayMetrics metrics) {
         density = metrics.density;
@@ -30,31 +33,38 @@ final class PalmEvents {
         int changed = event.getActionIndex();
         float dx = event.getRawX() - event.getX(), dy = event.getRawY() - event.getY();
         boolean hasPen = false;
+        if (action == MotionEvent.ACTION_DOWN) cleanTap = true;
         boolean safe = event.getPointerCount() <= 2 && action != MotionEvent.ACTION_CANCEL && !palmCanceled(event);
+        if (!safe) cleanTap = false;
         for (int i = 0; i < event.getPointerCount(); i++) {
             int tool = event.getToolType(i);
+            float x = event.getX(i) + dx, y = event.getY(i) + dy;
+            if (tool != MotionEvent.TOOL_TYPE_FINGER) cleanTap = false;
             if (InkInput.isPen(tool)) {
                 hasPen = true;
-                palm.pen(penAction(event, i), time, event.getX(i) + dx, event.getY(i) + dy);
+                palm.pen(penAction(event, i), time, x, y);
             } else if (!TouchNavigation.safeContact(tool, event.getTouchMajor(i), event.getSize(i), density)) {
                 safe = false;
+                cleanTap = false;
             } else if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
                     && i == changed && tool == MotionEvent.TOOL_TYPE_FINGER
-                    && palm.rejectsContact(time, event.getX(i) + dx, event.getY(i) + dy)) {
+                    && palm.rejectsContact(time, x, y)) {
                 safe = false;
+                if (palm.rejectsTapContact(time, x, y)) cleanTap = false;
             }
         }
         liveFingers = 0;
-        if (sequence.allow(action, time, hasPen, safe)) {
+        if (!cleanTap) repeat.reset();
+        boolean canNavigate = sequence.allow(action, time, hasPen, safe);
+        if (canNavigate || cleanTap) {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 if (event.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER || action == MotionEvent.ACTION_UP
                         || (action == MotionEvent.ACTION_POINTER_UP && i == changed)) continue;
                 liveX[liveFingers] = event.getX(i) + dx;
                 liveY[liveFingers++] = event.getY(i) + dy;
             }
-            return Owner.FINGERS;
+            return canNavigate ? Owner.FINGERS : Owner.TAP_ONLY;
         }
-        repeat.reset();
         return hasPen ? Owner.PEN : Owner.BLOCKED;
     }
 
@@ -64,8 +74,11 @@ final class PalmEvents {
         for (int i = 0; i < liveFingers; i++) {
             if (palm.rejectsContact(event.getEventTime(), liveX[i], liveY[i])) {
                 sequence.block();
-                repeat.reset();
-                liveFingers = 0;
+                if (palm.rejectsTapContact(event.getEventTime(), liveX[i], liveY[i])) {
+                    cleanTap = false;
+                    repeat.reset();
+                    liveFingers = 0;
+                }
                 return true;
             }
         }
@@ -77,9 +90,11 @@ final class PalmEvents {
         sequence.reset();
         repeat.reset();
         liveFingers = 0;
+        cleanTap = false;
     }
 
     void resetRepeat() { repeat.reset(); }
+    boolean canTrackTap() { return cleanTap; }
 
     /** Replay batched movement too: briefly spreading the fingers and returning is still a pinch. */
     boolean trackTap(MotionEvent event, TwoFingerTap gesture) {

@@ -208,8 +208,9 @@ public final class PdfReaderView extends View {
     public void setTwoFingerUndoEnabled(boolean enabled){twoFingerUndoEnabled=enabled;twoFingerTap.reset();palmEvents.resetRepeat();discardPendingFingerInk();}
     public void setTwoFingerUndoTwice(boolean twice){twoFingerTwice=twice;palmEvents.resetRepeat();}
     public void setHorizontalPaging(boolean enabled){
-        if(horizontalPaging==enabled)return;finishGesture();stopFling();cancelPageAnimation();cancelDetailRequests();horizontalPaging=enabled;zoom=1;panX=panY=0;
-        if(layout!=null){scroll=layout.jumpScroll(selectedPage,viewport());updateViewport();}blockUntilDown=true;
+        if(horizontalPaging==enabled)return;finishGesture();stopFling();cancelPageAnimation();cancelDetailRequests();
+        horizontalPaging=enabled;zoom=HorizontalPaging.zoomAfterTurn(zoom);panX=panY=0;
+        if(layout!=null){scroll=layout.jumpScroll(selectedPage,viewport());updateViewport(zoom>=1);}blockUntilDown=true;
     }
     public boolean isPickingColor(){return picking;}
     public void beginColorPick(){finishGesture();stopFling();cancelPageAnimation();resetVelocity();picking=true;sampleInput.reset();sampleValid=false;notifyHost();invalidate();}
@@ -317,7 +318,10 @@ public final class PdfReaderView extends View {
         if(pendingViewport!=null){applyPendingViewport();return;}
         if(!positionPending||layout==null||getWidth()<=0||getHeight()<=0)return;
         positionPending=false;int page=initialPage;selectedPage=page;
-        if(Float.isNaN(pendingY)){scroll=layout.jumpScroll(page,viewport());panX=panY=0;if(horizontalPaging)zoom=1;}
+        if(Float.isNaN(pendingY)){
+            if(horizontalPaging)zoom=HorizontalPaging.zoomAfterTurn(zoom);
+            panX=panY=0;scroll=layout.jumpScroll(page,viewport());
+        }
         else{float y=Math.max(0,Math.min((float)layout.height(page),pendingY));panX=0;
             if(horizontalPaging){float centered=(getHeight()-(float)layout.height(page)*pageWidth())/2;panY=getHeight()*.35f-centered-y*pageWidth();panY=HorizontalPaging.clampPan(panY,(float)layout.height(page)*pageWidth(),getHeight(),dp(10));}
             else{scroll=layout.clampScroll(layout.top(page)+y-viewport()*.35,viewport());panY=0;}
@@ -344,13 +348,22 @@ public final class PdfReaderView extends View {
         if(pageAnimator!=null){pageAnimator.removeAllListeners();pageAnimator.removeAllUpdateListeners();pageAnimator.cancel();pageAnimator=null;}
         slideOffset=0;slideTarget=-1;invalidate();
     }
+    private void finishPageTurn(int destination){
+        boolean changed=destination!=selectedPage;
+        if(changed){
+            selectedPage=initialPage=destination;zoom=HorizontalPaging.zoomAfterTurn(zoom);panX=panY=0;notifyHost();
+        }
+        updateViewport();
+        // The host may resize this view after the slide completes.
+        if(changed)host.readingScrolled();
+    }
     private void animatePage(int target){
         if(layout==null||disposed)return;finishGesture();stopFling();cancelDetailRequests();resetVelocity();blockUntilDown=true;
         if(pageAnimator!=null){pageAnimator.removeAllListeners();pageAnimator.removeAllUpdateListeners();pageAnimator.cancel();pageAnimator=null;}
         final int destination=Math.max(0,Math.min(count-1,target));
         if(destination!=selectedPage)slideTarget=destination;
         float end=destination==selectedPage?0:(destination>selectedPage?-getWidth():getWidth());
-        if(Math.abs(end-slideOffset)<0.5f){cancelPageAnimation();if(destination!=selectedPage){selectedPage=initialPage=destination;zoom=1;panX=panY=0;notifyHost();updateViewport();host.readingScrolled();}return;}
+        if(Math.abs(end-slideOffset)<0.5f){cancelPageAnimation();finishPageTurn(destination);return;}
         android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(slideOffset,end);pageAnimator=animator;
         animator.setDuration(Math.max(150,Math.min(300,(long)(240*Math.abs(end-slideOffset)/Math.max(1,getWidth())))));
         animator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.4f));
@@ -358,11 +371,7 @@ public final class PdfReaderView extends View {
         animator.addListener(new android.animation.AnimatorListenerAdapter(){
             @Override public void onAnimationEnd(android.animation.Animator a){
                 if(pageAnimator!=a||disposed)return;pageAnimator=null;slideOffset=0;slideTarget=-1;
-                boolean pageChanged=destination!=selectedPage;
-                if(pageChanged){selectedPage=initialPage=destination;zoom=1;panX=panY=0;notifyHost();}
-                updateViewport();
-                // The host may resize this view. Commit and release the animator first.
-                if(pageChanged)host.readingScrolled();
+                finishPageTurn(destination);
             }
         });requestPage();animator.start();
     }
@@ -375,7 +384,7 @@ public final class PdfReaderView extends View {
                 cancelZoomAnimation();
                 float oldBase=horizontalPaging?HorizontalPaging.fitWidth(oldw,oldh,layout.height(selectedPage),dp(10)):Math.max(1,oldw-dp(20));
                 float oldScale=oldBase*zoom,newBase=horizontalPaging?fittedWidth(selectedPage):Math.max(1,w-dp(20));
-                zoom=(float)ZoomLimits.clamp(oldScale/newBase);
+                if(zoom>1)zoom=(float)ZoomLimits.clamp(oldScale/newBase);
                 float ratio=pageWidth()/oldScale;panX*=ratio;
                 if(horizontalPaging)panY*=ratio;
                 else scroll=TouchNavigation.resizedScroll(scroll,oldh,oldScale,h,pageWidth());
@@ -444,7 +453,8 @@ public final class PdfReaderView extends View {
                 :ReaderViewportMath.verticalAnchor(scroll,layout.top(page),layout.height(page),viewport())):0;
         layout=layout.withHeight(page,ratio);
         if(horizontalPaging&&page==selectedPage){
-            zoom=(float)ZoomLimits.clamp(renderedWidth/fittedWidth(selectedPage));
+            // A whole-page view stays at the chosen fraction of the measured page.
+            if(zoom>1)zoom=(float)ZoomLimits.clamp(renderedWidth/fittedWidth(selectedPage));
             panY=ReaderViewportMath.panY(ratio*pageWidth(),(float)anchorY);
         }
         if(!horizontalPaging)scroll=layout.clampScroll(page==selectedPage
@@ -589,7 +599,7 @@ public final class PdfReaderView extends View {
         if(horizontalPaging)c.restore();
         if(textSelection!=null&&pageText!=null&&textAnchorGlyph>=0&&textFocusGlyph>=0)drawTextSelectionHandles(c);
         if(horizontalPaging&&slideTarget>=0&&slideTarget!=selectedPage){
-            float targetWidth=fittedWidth(slideTarget),slot=slideOffset+(slideTarget>selectedPage?getWidth():-getWidth()),targetX=(getWidth()-targetWidth)/2f+slot;
+            float targetWidth=fittedWidth(slideTarget)*HorizontalPaging.zoomAfterTurn(zoom),slot=slideOffset+(slideTarget>selectedPage?getWidth():-getWidth()),targetX=(getWidth()-targetWidth)/2f+slot;
             c.save();c.clipRect(slot,0,slot+getWidth(),getHeight());
             drawPage(c,slideTarget,targetX,(getHeight()-(float)layout.height(slideTarget)*targetWidth)/2,targetWidth);
             c.restore();
@@ -821,12 +831,20 @@ public final class PdfReaderView extends View {
         if(action==MotionEvent.ACTION_DOWN)undoNotice.dismiss();
         PalmEvents.Owner owner = palmEvents.route(e);
         boolean touchAllowed = owner == PalmEvents.Owner.FINGERS;
+        boolean mayRecognize = twoFingerUndoEnabled && palmEvents.canTrackTap() && penRouter.activeId < 0
+                && !placingText && !picking && !textSelecting && pageAnimator == null;
+        if (mayRecognize && palmEvents.trackTap(e, twoFingerTap)) {
+            discardPendingFingerInk();cancelInk();stopFling();resetVelocity();navigationActive=false;blockUntilDown=true;
+            if(palmEvents.acceptsUndo(twoFingerTap,e.getEventTime(),twoFingerTwice))undo(true);
+            return true;
+        }
+        if(!mayRecognize){twoFingerTap.reset();palmEvents.resetRepeat();}
         if (!touchAllowed) {
-            twoFingerTap.reject();pinch.reset();stopFling();resetVelocity();navigationActive=false;horizontalHidePending=false;
+            pinch.reset();stopFling();resetVelocity();navigationActive=false;horizontalHidePending=false;
             int changedId = e.getPointerId(changed);
             boolean canceledPen = PalmEvents.palmCanceled(e) && InkInput.isPen(e.getToolType(changed))
                     && (penRouter.activeId == changedId || penRouter.activeId < 0);
-            if (owner == PalmEvents.Owner.BLOCKED || action == MotionEvent.ACTION_CANCEL || canceledPen) {
+            if (owner != PalmEvents.Owner.PEN || action == MotionEvent.ACTION_CANCEL || canceledPen) {
                 discardPendingFingerInk();cancelInk();cancelPageAnimation();releaseEdges();
                 blockUntilDown=true;penNavigation=false;lastTapTime=0;touchedTextBox=null;
                 textSelectionDragging=false;textDraggingHandle=false;textHandleGlyph=null;
@@ -855,13 +873,6 @@ public final class PdfReaderView extends View {
         if(pageAnimator!=null){twoFingerTap.reset();blockUntilDown=true;return true;}
         if(picking){twoFingerTap.reset();discardPendingFingerInk();return pickingTouch(e);}
         if(textSelecting){twoFingerTap.reset();discardPendingFingerInk();return textSelectionTouch(e);}
-        boolean mayRecognize=touchAllowed&&twoFingerUndoEnabled&&penRouter.activeId<0&&(!blockUntilDown||action==MotionEvent.ACTION_DOWN||twoFingerTap.pairPending());
-        if(mayRecognize&&palmEvents.trackTap(e,twoFingerTap)){
-            discardPendingFingerInk();cancelInk();stopFling();resetVelocity();navigationActive=false;blockUntilDown=true;
-            if(!palmEvents.acceptsUndo(twoFingerTap,e.getEventTime(),twoFingerTwice))return true;
-            undo(true);return true;
-        }
-        if(!mayRecognize){twoFingerTap.reset();palmEvents.resetRepeat();}
         int penIndex=e.findPointerIndex(penRouter.activeId);int route=penRouter.route(action,e.getPointerId(changed),e.getToolType(changed),true,penIndex>=0);
         if(route!=InkInput.TOUCH){
             twoFingerTap.reject();discardPendingFingerInk();navigationActive=false;horizontalHidePending=false;stopFling();resetVelocity();

@@ -394,12 +394,13 @@ public final class NoteActivity extends ThemedActivity {
     }
     private void chooseZoom() {
         if(canvas==null)return;canvas.finishGesture();
-        final int maximum=document.infinite()?1000:300;
+        final int maximum=document.infinite()?ZoomLimits.INFINITE_MAX_PERCENT:ZoomLimits.MAX_PERCENT;
+        final String range=ZoomLimits.MIN_PERCENT+"–"+maximum+"%";
         LinearLayout content=NoteDialogs.column(this);content.setPadding(dp(20),dp(8),dp(20),0);
         EditText value=new EditText(this);value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);value.setSingleLine(true);value.setText(String.valueOf(canvas.zoomPercent()));value.setSelectAllOnFocus(true);
-        content.addView(NoteDialogs.label(this,"缩放比例 100–"+maximum+"%",14,AppColors.MUTED));content.addView(value);
+        content.addView(NoteDialogs.label(this,"缩放比例 "+range,14,AppColors.MUTED));content.addView(value);
         android.app.AlertDialog choice=new android.app.AlertDialog.Builder(this).setTitle("画布缩放").setView(content).setNegativeButton("取消",null).setPositiveButton("应用",null).create();
-        choice.setOnShowListener(v->choice.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{int percent;try{percent=Integer.parseInt(value.getText().toString().trim());}catch(NumberFormatException e){value.setError("请输入有效百分比");return;}if(percent<100||percent>maximum){value.setError("范围为100–"+maximum+"%");return;}canvas.setZoomPercent(percent);choice.dismiss();}));
+        choice.setOnShowListener(v->choice.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{int percent;try{percent=Integer.parseInt(value.getText().toString().trim());}catch(NumberFormatException e){value.setError("请输入有效百分比");return;}if(percent<ZoomLimits.MIN_PERCENT||percent>maximum){value.setError("范围为 "+range);return;}canvas.setZoomPercent(percent);choice.dismiss();}));
         choice.show();showDialog(choice);
     }
 
@@ -460,7 +461,7 @@ public final class NoteActivity extends ThemedActivity {
     private void showCanvasNavigation(){
         if(canvas==null)return;
         ArrayList<NoteActionMenu.Action> actions=new ArrayList<>();
-        actions.add(action("%","缩放比例","当前 "+canvas.zoomPercent()+"%"+(document.infinite()?" · 最高 1000%":" · 最高 300%"),this::chooseZoom));
+        actions.add(action("%","缩放比例","当前 "+canvas.zoomPercent()+"% · 范围 "+ZoomLimits.MIN_PERCENT+"–"+(document.infinite()?ZoomLimits.INFINITE_MAX_PERCENT:ZoomLimits.MAX_PERCENT)+"%",this::chooseZoom));
         actions.add(action("□","适配视图",document.infinite()?"恢复画布默认位置与缩放":"让当前纸张适合窗口",()->canvas.fit()));
         if(document.infinite())actions.add(action("◎","回到原点","保留缩放比例，返回当前画布中心",()->canvas.resetOrigin()));
         if(document.infinite()&&hasPageNavigation())actions.add(action("▤","切换独立画布",pagePosition(),this::showPages));

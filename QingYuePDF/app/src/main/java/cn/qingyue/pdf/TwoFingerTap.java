@@ -2,7 +2,7 @@ package cn.qingyue.pdf;
 
 /** Strict two-finger tap recognizer, independent of Android for gesture-policy tests. */
 public final class TwoFingerTap {
-    public static final long JOIN_MS=120, TOTAL_MS=280, RELEASE_MS=110;
+    public static final long JOIN_MS=180, TOTAL_MS=400, RELEASE_MS=180;
     private static final int IDLE=0,FIRST=1,PAIR=2,LIFTED=3,REJECTED=4;
     private final float slop;
     private int state=IDLE,first=-1,second=-1,lifted=-1;
