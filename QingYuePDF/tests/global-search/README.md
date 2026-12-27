@@ -10,6 +10,9 @@ This exercises the Android-independent persistent index and the real checked-in 
 AAR through lightweight desktop Android shims. It covers PDF/note/OCR/summary source composition,
 page and jump metadata, incremental reuse, changed/deleted invalidation, cancellation without a
 partial commit, bounded/corrupt input, persistence, and English/Chinese PDF text extraction.
+The channel-filter regression includes 230 matching document titles plus PDF, note, and OCR
+matches. It verifies filtering before the 200-result cap, per-channel truncation flags, preserved
+page/anchor metadata, persisted-index queries, and compatibility of the original search overloads.
 
 It does **not** validate `GlobalSearchActivity`, Android lifecycle behavior, touch interaction,
 accessibility rendering, device storage behavior, or OCR recognition quality. Those require an

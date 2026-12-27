@@ -475,6 +475,8 @@ public final class DocumentDialogs {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
         drawable.setCornerRadius(dp(context, radius));
+        if (!AppColors.isClassic() && radius > 0)
+            drawable.setStroke(dp(context, 1), color == AppColors.ACCENT ? AppColors.ACCENT : AppColors.BORDER);
         return drawable;
     }
     private static void gap(LinearLayout parent, int height) {

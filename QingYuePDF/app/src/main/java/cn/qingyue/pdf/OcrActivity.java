@@ -91,6 +91,85 @@ public final class OcrActivity extends ThemedActivity {
         updateButtons();
     }
     private void buildLayout(int page) {
+        if (AppColors.isClassic()) buildClassicLayout(page);
+        else buildPaperLayout(page);
+    }
+    private void buildPaperLayout(int page) {
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(AppColors.BACKGROUND); root.setPadding(dp(16), dp(10), dp(16), dp(24));
+        LinearLayout heading = new LinearLayout(this); heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        IconButton back = new IconButton(this, "back", "返回阅读器"); back.setOnClickListener(v -> finish());
+        heading.addView(back, new LinearLayout.LayoutParams(dp(42), dp(52)));
+        LinearLayout titles = new LinearLayout(this); titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dp(5), 0, 0, 0);
+        TextView title = paperText("PDF 文字识别", 20, AppColors.INK); title.setTypeface(null, 1); titles.addView(title);
+        TextView name = paperText(item.name, 12, AppColors.MUTED);
+        name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setPadding(0, dp(4), 0, 0); titles.addView(name);
+        heading.addView(titles, new LinearLayout.LayoutParams(0, -2, 1)); root.addView(heading); paperGap(root, 16);
+
+        LinearLayout setup = paperCard();
+        LinearLayout intro = new LinearLayout(this); intro.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView setupTitle = paperText("识别范围", 16, AppColors.INK); setupTitle.setTypeface(null, 1);
+        intro.addView(setupTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView local = paperText("本地 · 离线", 10, AppColors.ACCENT_DARK);
+        local.setPadding(dp(10), dp(5), dp(10), dp(5)); local.setBackground(pill(AppColors.SOFT));
+        intro.addView(local); setup.addView(intro); paperGap(setup, 16);
+        LinearLayout range = new LinearLayout(this); range.setGravity(android.view.Gravity.BOTTOM);
+        fromInput = pageField(page + 1, "起始页"); toInput = pageField(page + 1, "结束页");
+        range.addView(labeledField("起始页", fromInput), new LinearLayout.LayoutParams(0, -2, 1));
+        range.addView(labeledField("结束页", toInput), new LinearLayout.LayoutParams(0, -2, 1));
+        currentPage = button(range, "当前页", v -> {
+            fromInput.setText(Integer.toString(initialPage + 1)); toInput.setText(Integer.toString(initialPage + 1));
+        }); setup.addView(range); paperGap(setup, 14);
+        LinearLayout options = new LinearLayout(this);
+        language = selector(new String[]{"中文优先", "中英混合", "英文"});
+        layout = selector(new String[]{"正文 / 常规页", "稀疏 / 封面"});
+        options.addView(labeledField("识别语言", language), new LinearLayout.LayoutParams(0, -2, 1));
+        options.addView(labeledField("页面版式", layout), new LinearLayout.LayoutParams(0, -2, 1));
+        setup.addView(options); paperGap(setup, 12);
+        setup.addView(paperText("可识别第 1–" + item.pages + " 页，每次最多 " + MAX_BATCH + " 页。", 12, AppColors.MUTED));
+        paperGap(setup, 15);
+        LinearLayout primary = new LinearLayout(this);
+        recognize = button(primary, "开始识别", v -> startRecognition());
+        recognize.setBackground(pill(AppColors.ACCENT)); recognize.setTextColor(AppColors.ON_ACCENT);
+        LinearLayout.LayoutParams primarySize = new LinearLayout.LayoutParams(0, dp(48), 1);
+        primarySize.rightMargin = dp(8); recognize.setLayoutParams(primarySize);
+        cancel = button(primary, "取消任务", v -> cancelWork()); setup.addView(primary);
+        root.addView(setup); paperGap(root, 20);
+
+        TextView resultsTitle = paperText("识别结果", 16, AppColors.INK); resultsTitle.setTypeface(null, 1);
+        root.addView(resultsTitle); paperGap(root, 8);
+        status = paperText("选择页码和识别方式，然后开始识别", 12, AppColors.MUTED);
+        root.addView(status); paperGap(root, 10);
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100); progressBar.setVisibility(View.GONE); root.addView(progressBar);
+        HorizontalScrollView actionScroll = new HorizontalScrollView(this); actionScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout actions = new LinearLayout(this);
+        save = button(actions, "保存文字", v -> saveText()); copy = button(actions, "复制", v -> copyText());
+        export = button(actions, "导出可搜索 PDF", v -> chooseExport());
+        actionScroll.addView(actions); root.addView(actionScroll); paperGap(root, 12);
+        resultList = paperCard(); root.addView(resultList, new LinearLayout.LayoutParams(-1, -2));
+        TextView empty = paperText("识别后，可在这里对照原页并修订文字", 13, AppColors.MUTED);
+        empty.setGravity(android.view.Gravity.CENTER); empty.setPadding(dp(8), dp(34), dp(8), dp(34));
+        resultList.addView(empty); paperGap(root, 12);
+        root.addView(paperText("修订文字可保存和复制；PDF 文字层使用原始识别结果。导出副本保留原 PDF 页面，不含晴阅中的手写批注。", 11, AppColors.MUTED));
+        ScrollView screen = new ScrollView(this); screen.setBackgroundColor(AppColors.BACKGROUND);
+        screen.setVerticalScrollBarEnabled(false); screen.setFitsSystemWindows(true);
+        screen.addView(root, new ScrollView.LayoutParams(-1, -2)); setContentView(screen);
+    }
+    private TextView paperText(String value, int size, int color) {
+        TextView view = new TextView(this); view.setText(value); view.setTextSize(size);
+        view.setTextColor(color); view.setLineSpacing(dp(3), 1f); return view;
+    }
+    private LinearLayout paperCard() {
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(16), dp(14), dp(16)); card.setBackground(pill(AppColors.SURFACE)); return card;
+    }
+    private void paperGap(LinearLayout parent, int height) {
+        parent.addView(new View(this), new LinearLayout.LayoutParams(1, dp(height)));
+    }
+    private void buildClassicLayout(int page) {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(AppColors.BACKGROUND);root.setPadding(dp(16),dp(8),dp(16),dp(8));
         LinearLayout heading=new LinearLayout(this);heading.setOrientation(LinearLayout.HORIZONTAL);
@@ -136,10 +215,11 @@ public final class OcrActivity extends ThemedActivity {
     private LinearLayout labeledField(String label,View field){
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(0,0,dp(8),0);
         TextView caption=new TextView(this);caption.setText(label);caption.setTextSize(12);caption.setTextColor(AppColors.MUTED);box.addView(caption);
+        if (!AppColors.isClassic()) caption.setPadding(0, 0, 0, dp(6));
         box.addView(field,new LinearLayout.LayoutParams(-1,dp(44)));return box;
     }
     private Spinner selector(String[] values){Spinner spinner=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);spinner.setBackground(pill(AppColors.SURFACE));return spinner;}
-    private GradientDrawable pill(int color){GradientDrawable shape=new GradientDrawable();shape.setColor(color);shape.setCornerRadius(dp(12));shape.setStroke(dp(1),AppColors.BORDER);return shape;}
+    private GradientDrawable pill(int color){GradientDrawable shape=new GradientDrawable();shape.setColor(color);shape.setCornerRadius(dp(AppColors.isClassic()?12:16));shape.setStroke(dp(1),!AppColors.isClassic()&&color==AppColors.ACCENT?AppColors.ACCENT:AppColors.BORDER);return shape;}
     private EditText pageField(int initial,String hint) {
         EditText field=new EditText(this);field.setSingleLine(true);field.setInputType(2);field.setText(Integer.toString(initial));
         field.setHint(hint);field.setTextColor(AppColors.INK);field.setTextSize(16);field.setSelectAllOnFocus(true);field.setBackground(pill(AppColors.SURFACE));field.setPadding(dp(12),0,dp(12),0);return field;
@@ -147,6 +227,7 @@ public final class OcrActivity extends ThemedActivity {
     private Button button(LinearLayout row,String title,View.OnClickListener action) {
         Button button=new Button(this);button.setText(title);button.setTextColor(AppColors.ACCENT_DARK);
         button.setAllCaps(false);button.setTextSize(14);button.setPadding(dp(12),0,dp(12),0);button.setOnClickListener(action);button.setBackground(pill(AppColors.SOFT));
+        if (!AppColors.isClassic()) { button.setBackground(pill(AppColors.SURFACE)); button.setMinWidth(0); button.setMinimumWidth(0); button.setStateListAnimator(null); button.setElevation(0); }
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,dp(44));params.setMargins(0,0,dp(6),0);row.addView(button,params);return button;
     }
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
@@ -198,16 +279,21 @@ public final class OcrActivity extends ThemedActivity {
             int page=entry.getKey();PageResult info=results.get(page);TextView label=new TextView(this);
             label.setText("第 "+(page+1)+" 页"+(info==null?"":" · 引擎置信度 "+info.confidence+"/100"+(info.confidence<70?" · 建议重点核对":"")));
             label.setTextColor(AppColors.ACCENT_DARK);label.setTextSize(17);resultList.addView(label);
+            if (!AppColors.isClassic()) { label.setTextSize(13); label.setTypeface(null, 1); label.setPadding(0, dp(4), 0, dp(10)); }
             addPreview(page);
             EditText edit=new EditText(this);edit.setText(entry.getValue());
             edit.setTextColor(AppColors.INK);edit.setTextSize(15);edit.setGravity(3);edit.setMinLines(4);
+            if (!AppColors.isClassic()) { edit.setBackground(pill(AppColors.BACKGROUND)); edit.setPadding(dp(12), dp(12), dp(12), dp(12)); edit.setLineSpacing(dp(4), 1f); }
             resultList.addView(edit,new LinearLayout.LayoutParams(-1,-2));editors.put(page,edit);
+            if (!AppColors.isClassic()) paperGap(resultList, 18);
         }
     }
     private void addPreview(int page){
         Button open=new Button(this);open.setText("查看第 "+(page+1)+" 页原页");open.setAllCaps(false);
         open.setTextColor(AppColors.ACCENT_DARK);open.setBackground(pill(AppColors.SOFT));
+        if (!AppColors.isClassic()) { open.setTextSize(12); open.setStateListAnimator(null); open.setElevation(0); }
         resultList.addView(open,new LinearLayout.LayoutParams(-1,dp(40)));
+        if (!AppColors.isClassic()) paperGap(resultList, 8);
         open.setOnClickListener(v->showPreview(page));
     }
     private void showPreview(int page){

@@ -18,6 +18,7 @@ public final class IconButton extends View {
     private boolean active;
     private int tint = AppColors.INK;
     private boolean customTint;
+    private String visualLabel;
 
     public IconButton(Context context, String kind, String label) {
         super(context);
@@ -42,6 +43,12 @@ public final class IconButton extends View {
     public void setTint(int color) {
         tint = color;
         customTint = true;
+        invalidate();
+    }
+
+    /** Optional short caption for the spacious paper-style tool strip. */
+    public void setVisualLabel(String label) {
+        visualLabel = label;
         invalidate();
     }
 
@@ -86,15 +93,29 @@ public final class IconButton extends View {
         paint.setColor(customTint ? tint : active ? AppColors.ACCENT_DARK : AppColors.INK);
         paint.setAlpha(Math.round(((paint.getColor() >>> 24) & 255) * opacity));
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1.8f);
+        paint.setStrokeWidth(AppColors.isClassic() ? 1.8f : 1.55f);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         canvas.save();
-        float size = dp(24);
-        canvas.translate((getWidth() - size) / 2f, (getHeight() - size) / 2f);
+        boolean labeled = !AppColors.isClassic() && visualLabel != null && !visualLabel.isEmpty()
+                && getHeight() >= dp(48);
+        float size = dp(labeled ? 22 : 24);
+        canvas.translate((getWidth() - size) / 2f,
+                labeled ? Math.max(dp(6), (getHeight() - dp(46)) / 2f) : (getHeight() - size) / 2f);
         canvas.scale(size / 24f, size / 24f);
         drawIcon(canvas);
         canvas.restore();
+        if (labeled) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(active ? AppColors.ACCENT_DARK : AppColors.MUTED);
+            paint.setAlpha(Math.round(255 * opacity));
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(10f * getResources().getDisplayMetrics().scaledDensity);
+            float available = getWidth() - dp(5);
+            if (paint.measureText(visualLabel) > available)
+                paint.setTextSize(paint.getTextSize() * available / paint.measureText(visualLabel));
+            canvas.drawText(visualLabel, getWidth() / 2f, getHeight() - dp(9), paint);
+        }
     }
 
     private void line(Canvas c, float x1, float y1, float x2, float y2) {
@@ -192,6 +213,12 @@ public final class IconButton extends View {
                 poly(c, false, 14, 3, 14, 8, 19, 8);
                 line(c, 9, 12, 16, 12);
                 line(c, 9, 16, 14, 16);
+                break;
+            case "grid":
+                for (int row = 0; row < 2; row++) for (int col = 0; col < 2; col++) {
+                    rect.set(3 + col * 10, 3 + row * 10, 10 + col * 10, 10 + row * 10);
+                    c.drawRoundRect(rect, 1.2f, 1.2f, paint);
+                }
                 break;
             case "vertical":
                 rect.set(5, 8, 19, 16);

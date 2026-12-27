@@ -39,6 +39,8 @@ public final class GlobalSearchActivity extends ThemedActivity {
     private boolean destroyed;
     /** Persisted cache is never displayed until live sources have been checked this launch. */
     private boolean indexVerified;
+    private String channelFilter = "";
+    private final LinkedHashMap<String, Button> filterButtons = new LinkedHashMap<>();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -63,27 +65,37 @@ public final class GlobalSearchActivity extends ThemedActivity {
 
         LinearLayout header = row();
         Button back = smallButton("‹", false); back.setContentDescription("返回文档库");
+        if (!AppColors.isClassic()) { back.setBackgroundColor(Color.TRANSPARENT); back.setTextSize(28); }
         back.setOnClickListener(view -> finish());
         header.addView(back, new LinearLayout.LayoutParams(dp(46), dp(46)));
         LinearLayout titles = column(); titles.setPadding(dp(10), 0, 0, 0);
-        TextView title = label("全库搜索", 23, AppColors.INK); title.setTypeface(null, Typeface.BOLD);
+        TextView title = label("全库搜索", AppColors.isClassic() ? 23 : 20, AppColors.INK); title.setTypeface(null, Typeface.BOLD);
         titles.addView(title); titles.addView(label("PDF 正文与文本框 · 笔记文本 · OCR", 11,
                 AppColors.MUTED));
         header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         rebuild = smallButton("更新索引", false); rebuild.setOnClickListener(view -> startRefresh());
+        if (!AppColors.isClassic()) { rebuild.setText("更新"); rebuild.setContentDescription("更新本地搜索索引"); }
         header.addView(rebuild, new LinearLayout.LayoutParams(-2, dp(46)));
         root.addView(header); gap(root, 14);
 
         LinearLayout searchBox = row(); searchBox.setPadding(dp(12), 0, dp(12), 0);
-        searchBox.setBackground(shape(AppColors.SURFACE, 17));
-        TextView glass = label("⌕", 22, AppColors.ACCENT_DARK); glass.setGravity(Gravity.CENTER);
-        searchBox.addView(glass, new LinearLayout.LayoutParams(dp(34), dp(52)));
+        searchBox.setBackground(shape(AppColors.SURFACE, AppColors.isClassic() ? 17 : 26));
+        if (AppColors.isClassic()) {
+            TextView glass = label("⌕", 22, AppColors.ACCENT_DARK); glass.setGravity(Gravity.CENTER);
+            searchBox.addView(glass, new LinearLayout.LayoutParams(dp(34), dp(52)));
+        } else {
+            IconButton glass = new IconButton(this, "search", ""); glass.setTint(AppColors.MUTED);
+            glass.setClickable(false); glass.setFocusable(false); glass.setOnLongClickListener(null);
+            glass.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            searchBox.addView(glass, new LinearLayout.LayoutParams(dp(30), dp(52)));
+        }
         query = new EditText(this); query.setSingleLine(true); query.setTextSize(15);
         query.setTextColor(AppColors.INK); query.setHintTextColor(AppColors.MUTED);
         query.setHint("搜索所有本地内容"); query.setBackgroundColor(Color.TRANSPARENT);
         query.setPadding(dp(4), 0, 0, 0); query.setText(restoredQuery);
         searchBox.addView(query, new LinearLayout.LayoutParams(0, dp(52), 1));
         root.addView(searchBox); gap(root, 10);
+        if (!AppColors.isClassic()) addFilters(root);
 
         LinearLayout stateRow = row();
         status = label("准备本地索引…", 12, AppColors.MUTED);
@@ -198,10 +210,11 @@ public final class GlobalSearchActivity extends ThemedActivity {
 
     private void scheduleSearch(final String text) {
         final int generation = ++searchGeneration;
+        final String channel = channelFilter;
         main.postDelayed(() -> {
             if (destroyed || generation != searchGeneration) return;
             searchWorker.submit(() -> {
-                GlobalSearchEngine.SearchResponse response = engine.search(text);
+                GlobalSearchEngine.SearchResponse response = engine.search(text, channel);
                 runOnUiThread(() -> {
                     if (!destroyed && generation == searchGeneration) showResults(response);
                 });
@@ -221,13 +234,20 @@ public final class GlobalSearchActivity extends ThemedActivity {
             return;
         }
         if (response.results.isEmpty()) {
-            empty("没有找到“" + response.normalizedQuery + "”", "索引更新中时可稍后再试。");
+            if (channelFilter.isEmpty())
+                empty("没有找到“" + response.normalizedQuery + "”", "索引更新中时可稍后再试。");
+            else empty("此分类暂无匹配内容", "可以切换到“全部”查看其他来源的结果。");
             return;
+        }
+        if (!AppColors.isClassic()) {
+            TextView heading = label("搜索结果", 16, AppColors.INK);
+            heading.setTypeface(null, Typeface.BOLD); results.addView(heading); gap(results, 3);
         }
         TextView count = label("找到 " + response.results.size() + " 项"
                 + (response.limited ? "（仅显示前 200 项）" : ""), 13, AppColors.MUTED);
         results.addView(count); gap(results, 9);
         for (GlobalSearchEngine.Result result : response.results) {
+            if (!AppColors.isClassic()) { addPaperResult(result); continue; }
             LinearLayout card = column(); card.setPadding(dp(15), dp(13), dp(15), dp(13));
             GradientDrawable background = shape(AppColors.SURFACE, 17);
             background.setStroke(dp(1), AppColors.BORDER); card.setBackground(background);
@@ -247,9 +267,84 @@ public final class GlobalSearchActivity extends ThemedActivity {
         }
     }
 
+    private void addFilters(LinearLayout root) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout filters = row();
+        String[] keys = {"", GlobalSearchSource.CHANNEL_PDF_TEXT,
+                GlobalSearchSource.CHANNEL_NOTE_TEXT, GlobalSearchSource.CHANNEL_OCR_TEXT};
+        String[] names = {"全部", "PDF 正文", "笔记文本", "OCR"};
+        for (int i = 0; i < keys.length; i++) {
+            final String key = keys[i];
+            Button chip = smallButton(names[i], key.equals(channelFilter));
+            chip.setMinWidth(0); chip.setMinimumWidth(0);
+            chip.setOnClickListener(view -> {
+                if (key.equals(channelFilter)) return;
+                channelFilter = key; updateFilters();
+                // Invalidate both queued and running searches before the next channel renders.
+                scheduleSearch(query.getText().toString());
+                results.removeAllViews();
+                empty("正在搜索…", "");
+            });
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, dp(38));
+            size.rightMargin = dp(7); filters.addView(chip, size); filterButtons.put(key, chip);
+        }
+        scroll.addView(filters); root.addView(scroll); gap(root, 4); updateFilters();
+    }
+
+    private void updateFilters() {
+        for (Map.Entry<String, Button> entry : filterButtons.entrySet()) {
+            boolean active = entry.getKey().equals(channelFilter);
+            entry.getValue().setSelected(active);
+            entry.getValue().setTextColor(active ? AppColors.ON_ACCENT : AppColors.INK);
+            entry.getValue().setBackground(shape(active ? AppColors.ACCENT : AppColors.SURFACE, 19));
+        }
+    }
+
+    private void addPaperResult(GlobalSearchEngine.Result result) {
+        LinearLayout card = row(); card.setPadding(dp(13), dp(14), dp(13), dp(14));
+        card.setBackground(shape(AppColors.SURFACE, 15));
+        boolean note = "note".equals(result.documentKind);
+        LinearLayout badge = column(); badge.setGravity(Gravity.CENTER);
+        badge.setBackground(shape(note ? AppColors.BACKGROUND : AppColors.SOFT, 10));
+        TextView type = label(note ? "笔记" : GlobalSearchSource.CHANNEL_OCR_TEXT.equals(result.channel) ? "OCR" : "PDF",
+                11, AppColors.ACCENT_DARK); type.setTypeface(null, Typeface.BOLD); badge.addView(type);
+        IconButton symbol = new IconButton(this, note ? "note" : "page", "");
+        symbol.setTint(AppColors.ACCENT); symbol.setClickable(false); symbol.setFocusable(false);
+        symbol.setOnLongClickListener(null); symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        badge.addView(symbol, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        card.addView(badge, new LinearLayout.LayoutParams(dp(44), dp(74)));
+        LinearLayout text = column(); text.setPadding(dp(12), 0, 0, 0);
+        TextView name = label(result.documentName, 14, AppColors.INK);
+        name.setTypeface(null, Typeface.BOLD); name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END); text.addView(name); gap(text, 5);
+        TextView snippet = label(result.snippet, 12, AppColors.MUTED);
+        snippet.setMaxLines(2); snippet.setEllipsize(TextUtils.TruncateAt.END);
+        snippet.setLineSpacing(dp(2), 1f); text.addView(snippet); gap(text, 7);
+        String meta = channelName(result.channel)
+                + (result.page >= 0 ? " · 第 " + (result.page + 1) + " 页" : "")
+                + (result.section.length() > 0 ? " · " + result.section : "")
+                + (result.matches > 0 ? " · " + result.matches + " 处匹配" : "");
+        TextView detail = label(meta, 10, AppColors.MUTED);
+        detail.setMaxLines(2); detail.setEllipsize(TextUtils.TruncateAt.END); text.addView(detail);
+        card.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        card.setContentDescription(result.documentName + "，" + meta);
+        card.setFocusable(true); card.setOnClickListener(view -> open(result));
+        results.addView(card); gap(results, 10);
+    }
+
     private void empty(String title, String detail) {
         LinearLayout panel = column(); panel.setGravity(Gravity.CENTER);
         panel.setPadding(dp(22), dp(58), dp(22), dp(36));
+        if (!AppColors.isClassic()) {
+            panel.setBackground(shape(AppColors.SURFACE, 20));
+            IconButton illustration = new IconButton(this, "search", "");
+            illustration.setTint(AppColors.ACCENT); illustration.setClickable(false);
+            illustration.setFocusable(false); illustration.setOnLongClickListener(null);
+            illustration.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            illustration.setBackground(shape(AppColors.SOFT, 20));
+            panel.addView(illustration, new LinearLayout.LayoutParams(dp(60), dp(60))); gap(panel, 18);
+        }
         TextView heading = label(title, 16, AppColors.INK); heading.setGravity(Gravity.CENTER);
         panel.addView(heading); gap(panel, 8);
         TextView body = label(detail, 12, AppColors.MUTED); body.setGravity(Gravity.CENTER);
@@ -293,11 +388,15 @@ public final class GlobalSearchActivity extends ThemedActivity {
         view.setText(text); view.setTextSize(size); view.setTextColor(color); return view; }
     private Button smallButton(String text, boolean primary) { Button view = new Button(this);
         view.setText(text); view.setTextSize(13); view.setAllCaps(false);
-        view.setTextColor(primary ? AppColors.SURFACE : AppColors.ACCENT_DARK);
-        view.setBackground(shape(primary ? AppColors.ACCENT : AppColors.SOFT, 13));
+        view.setTextColor(primary ? (AppColors.isClassic() ? AppColors.SURFACE : AppColors.ON_ACCENT) : AppColors.ACCENT_DARK);
+        view.setBackground(shape(primary ? AppColors.ACCENT : AppColors.isClassic() ? AppColors.SOFT : AppColors.SURFACE,
+                AppColors.isClassic() ? 13 : 19));
+        if (!AppColors.isClassic()) { view.setStateListAnimator(null); view.setElevation(0); }
         view.setPadding(dp(12), 0, dp(12), 0); return view; }
     private GradientDrawable shape(int color, int radius) { GradientDrawable shape =
-        new GradientDrawable(); shape.setColor(color); shape.setCornerRadius(dp(radius)); return shape; }
+        new GradientDrawable(); shape.setColor(color); shape.setCornerRadius(dp(radius));
+        if (!AppColors.isClassic()) shape.setStroke(dp(1), color == AppColors.ACCENT ? AppColors.ACCENT : AppColors.BORDER);
+        return shape; }
     private void gap(LinearLayout parent, int height) { parent.addView(new View(this),
         new LinearLayout.LayoutParams(1, dp(height))); }
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }

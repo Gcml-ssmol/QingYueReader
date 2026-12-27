@@ -423,7 +423,7 @@ public final class ReaderDialogs {
     }
 
     private static void choice(LinearLayout view, boolean selected, String description) {
-        GradientDrawable background = shape(view.getContext(), selected ? 0xffffedde : AppColors.BACKGROUND, 15);
+        GradientDrawable background = shape(view.getContext(), selected ? (AppColors.isClassic() ? 0xffffedde : AppColors.SOFT) : AppColors.BACKGROUND, 15);
         background.setStroke(dp(view.getContext(), 1), selected ? AppColors.ACCENT : AppColors.BORDER);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22ad4a14), background, null));
         view.setSelected(selected);
@@ -530,6 +530,8 @@ public final class ReaderDialogs {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
         drawable.setCornerRadius(dp(context, radius));
+        if (!AppColors.isClassic() && radius > 0)
+            drawable.setStroke(dp(context, 1), color == AppColors.ACCENT ? AppColors.ACCENT : AppColors.BORDER);
         return drawable;
     }
     private static RippleDrawable ripple(Context context, int color, int radius) {

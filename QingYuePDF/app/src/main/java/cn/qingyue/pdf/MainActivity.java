@@ -144,14 +144,16 @@ public class MainActivity extends ThemedActivity {
     }
     private int dp(float n) {return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     private GradientDrawable shape(int color,int radius) {
-        GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;
+        GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));
+        if(!AppColors.isClassic()&&radius>0&&color==AppColors.SURFACE)g.setStroke(dp(1),AppColors.BORDER);
+        return g;
     }
     private TextView text(String s,int sp,int color) {
         TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);return t;
     }
     private Button button(String s, boolean primary) {
         Button b=new Button(this);b.setText(s);b.setTextSize(14);b.setAllCaps(false);
-        b.setTextColor(primary?AppColors.ON_ACCENT:ACCENT);b.setBackground(shape(primary?AppColors.ACCENT:AppColors.SOFT,14));
+        b.setTextColor(primary?AppColors.ON_ACCENT:ACCENT);b.setBackground(shape(primary?AppColors.ACCENT:AppColors.isClassic()?AppColors.SOFT:AppColors.SURFACE,14));
         b.setMinHeight(dp(48));b.setMinimumHeight(dp(48)); b.setPadding(dp(16),0,dp(16),0);return b;
     }
     private LinearLayout column() {LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -179,9 +181,9 @@ public class MainActivity extends ThemedActivity {
         LinearLayout content=column();content.setPadding(0,dp(6),0,dp(12));
         boolean stackedHeader=getResources().getConfiguration().screenWidthDp-(wideLibrary?278:0)<360||getResources().getConfiguration().fontScale>1.3f;
         LinearLayout header=stackedHeader?column():row();LinearLayout titles=column();LinearLayout brand=row();
-        TextView name=text("晴阅",31,INK);name.setTypeface(null,1);brand.addView(name);
-        TextView pdfTag=text("阅读 · 笔记",12,ACCENT);pdfTag.setTypeface(null,1);pdfTag.setPadding(dp(9),dp(4),dp(9),dp(4));pdfTag.setBackground(shape(AppColors.SOFT,8));LinearLayout.LayoutParams tag=new LinearLayout.LayoutParams(-2,-2);tag.leftMargin=dp(10);brand.addView(pdfTag,tag);
-        titles.addView(brand);if(!wideLibrary){space(titles,4);titles.addView(text("把阅读，留给自己",13,MUTED));}header.addView(titles,stackedHeader?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1));
+        TextView name=text("晴阅",31,AppColors.isClassic()?INK:ACCENT);name.setTypeface(AppColors.isClassic()?Typeface.DEFAULT:Typeface.SERIF,Typeface.BOLD);brand.addView(name);
+        if(AppColors.isClassic()){TextView pdfTag=text("阅读 · 笔记",12,ACCENT);pdfTag.setTypeface(null,1);pdfTag.setPadding(dp(9),dp(4),dp(9),dp(4));pdfTag.setBackground(shape(AppColors.SOFT,8));LinearLayout.LayoutParams tag=new LinearLayout.LayoutParams(-2,-2);tag.leftMargin=dp(10);brand.addView(pdfTag,tag);}
+        titles.addView(brand);if(!wideLibrary||!AppColors.isClassic()){space(titles,4);titles.addView(text("把阅读，留给自己",13,MUTED));}header.addView(titles,stackedHeader?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1));
         TextView local=text("本地 · 离线",11,ACCENT);local.setPadding(dp(13),dp(8),dp(13),dp(8));local.setBackground(shape(AppColors.SOFT,18));LinearLayout.LayoutParams localParams=new LinearLayout.LayoutParams(-2,-2);if(stackedHeader)localParams.topMargin=dp(10);header.addView(local,localParams);content.addView(header);space(content,wideLibrary?10:trashMode?12:18);
         if(!libraryWarning.isEmpty()){
             LinearLayout warning=row();warning.setPadding(dp(13),dp(10),dp(9),dp(10));warning.setBackground(shape(0xffffeadf,14));TextView message=text(libraryWarning,12,0xff9b463c);message.setMaxLines(3);warning.addView(message,new LinearLayout.LayoutParams(0,-2,1));
@@ -189,7 +191,9 @@ public class MainActivity extends ThemedActivity {
         }
         int activeCount=0;LibraryItem recent=null;for(LibraryItem d:docs)if(!d.isTrashed()){activeCount++;if(recent==null||d.opened>recent.opened)recent=d;}
         if(trashMode){TextView title=text("最近删除",18,INK);title.setTypeface(null,1);content.addView(title);space(content,12);}
-        else if(activeCount==0){
+        else if(!AppColors.isClassic()){
+            content.addView(readingHero(recent,wideLibrary));space(content,14);
+        }else if(activeCount==0){
             LinearLayout hero=column();hero.setPadding(dp(18),dp(15),dp(18),dp(17));hero.setBackground(new WarmBackdrop(true));LinearLayout heroRow=row();FolderArtView art=new FolderArtView(this);heroRow.addView(art,new LinearLayout.LayoutParams(dp(76),dp(82)));
             LinearLayout copy=column();copy.setPadding(dp(14),0,0,0);TextView welcome=text("你的随身文档库",21,INK);welcome.setTypeface(null,1);copy.addView(welcome);space(copy,7);copy.addView(text("读一份文档，记下一点灵感。",13,MUTED));heroRow.addView(copy,new LinearLayout.LayoutParams(0,-2,1));hero.addView(heroRow);space(hero,8);hero.addView(text("文档、笔记与批注默认只保存在本机",11,MUTED));content.addView(hero);space(content,12);
         } else if(recent!=null&&!wideLibrary){
@@ -197,13 +201,14 @@ public class MainActivity extends ThemedActivity {
             LinearLayout copy=column();TextView caption=text("继续上次",11,ACCENT);caption.setTypeface(null,1);copy.addView(caption);TextView resumeName=text(resume.name,15,INK);resumeName.setTypeface(null,1);resumeName.setSingleLine(true);resumeName.setEllipsize(TextUtils.TruncateAt.END);copy.addView(resumeName);continueCard.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
             IconButton go=icon("right","打开 "+resume.name,v->open(resume));continueCard.addView(go,new LinearLayout.LayoutParams(dp(42),dp(44)));continueCard.setOnClickListener(v->open(resume));content.addView(continueCard);space(content,11);
         }
-        if(!trashMode){LinearLayout createRow=row();Button note=button("＋ 新建笔记",true);note.setOnClickListener(v->createNote());createRow.addView(note,new LinearLayout.LayoutParams(0,-2,1));
+        if(!trashMode&&AppColors.isClassic()){LinearLayout createRow=row();Button note=button("＋ 新建笔记",true);note.setOnClickListener(v->createNote());createRow.addView(note,new LinearLayout.LayoutParams(0,-2,1));
             Button add=button("导入",false);add.setBackground(shape(AppColors.SURFACE,15));add.setOnClickListener(v->pick());LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(0,-2,1);ap.leftMargin=dp(8);createRow.addView(add,ap);
             content.addView(createRow);space(content,11);}
         folderRows=column();
         LinearLayout searchBox=row();searchBox.setPadding(dp(9),0,dp(14),0);searchBox.setBackground(shape(AppColors.SURFACE,17));IconButton searchIcon=new IconButton(this,"search","搜索文档");searchIcon.setClickable(false);searchIcon.setFocusable(false);searchBox.addView(searchIcon,new LinearLayout.LayoutParams(dp(38),dp(46)));
         EditText search=new EditText(this);search.setSingleLine(true);search.setTextSize(14);search.setTextColor(INK);search.setHint(trashMode?"搜索最近删除":"搜索名称、文件夹或标签");search.setHintTextColor(MUTED);search.setBackgroundColor(Color.TRANSPARENT);search.setPadding(dp(3),0,0,0);search.setText(filter);search.setSelection(search.length());searchBox.addView(search,new LinearLayout.LayoutParams(0,dp(50),1));content.addView(searchBox);space(content,10);
         if(!trashMode){HorizontalScrollView chips=new HorizontalScrollView(this);chips.setHorizontalScrollBarEnabled(false);LinearLayout chipRow=row();chipRow.setPadding(0,0,dp(8),0);
+            if(!AppColors.isClassic()){Button all=chip("全部资料",selectedFolder.isEmpty()&&!favoritesOnly&&selectedTag.isEmpty()&&filter.isEmpty(),v->{favoritesOnly=false;filter="";selectedTag="";selectedFolder="";showLibrary();});LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-2,dp(40));ap.rightMargin=dp(7);chipRow.addView(all,ap);}
             chipRow.addView(chip(favoritesOnly?"★ 已收藏":"☆ 收藏",favoritesOnly,v->{favoritesOnly=!favoritesOnly;showLibrary();}));
             LinearLayout.LayoutParams tg=new LinearLayout.LayoutParams(-2,dp(40));tg.leftMargin=dp(7);Button tagChip=chip(selectedTag.isEmpty()?"标签":"标签 · "+selectedTag,!selectedTag.isEmpty(),v->chooseTag());chipRow.addView(tagChip,tg);
             LinearLayout.LayoutParams searchp=new LinearLayout.LayoutParams(-2,dp(40));searchp.leftMargin=dp(7);chipRow.addView(chip("搜索正文",false,v->openGlobalSearch()),searchp);
@@ -218,6 +223,7 @@ public class MainActivity extends ThemedActivity {
         folderHost=column();folderStamp="";View folders=folderHost;
         if(wideLibrary){LinearLayout body=row();body.setGravity(Gravity.TOP);LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(dp(220),-1);side.rightMargin=dp(18);body.addView(folders,side);body.addView(list,new LinearLayout.LayoutParams(0,-1,1));root.addView(body,new LinearLayout.LayoutParams(-1,0,1));}
         else{root.addView(folders,new LinearLayout.LayoutParams(-1,dp(47)));root.addView(list,new LinearLayout.LayoutParams(-1,0,1));}
+        if(AppColors.isClassic()){
         LinearLayout settingsDock=row();
         settingsDock.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
         settingsDock.setPadding(0,dp(5),0,dp(5));
@@ -226,7 +232,38 @@ public class MainActivity extends ThemedActivity {
         settings.setElevation(dp(3));
         settingsDock.addView(settings,new LinearLayout.LayoutParams(dp(54),dp(54)));
         root.addView(settingsDock,new LinearLayout.LayoutParams(-1,dp(64)));
+        }else root.addView(libraryDock(),new LinearLayout.LayoutParams(-1,dp(70)));
         populate();root.requestFocus();attachImport(importSession);
+    }
+
+    private View readingHero(LibraryItem recent,boolean wide){
+        LinearLayout hero=column();hero.setPadding(dp(16),dp(16),dp(16),dp(13));hero.setBackground(new WarmBackdrop(true));
+        LinearLayout top=row(),copy=column();TextView title=text("你的随身文档库",wide?24:21,INK);title.setTypeface(Typeface.SERIF,Typeface.BOLD);copy.addView(title);space(copy,6);
+        copy.addView(text("读一份文档，记下一点灵感。",13,INK));space(copy,10);
+        TextView detail=text("文档、笔记与批注保存在本机\n随时阅读，安心记录。",11,MUTED);detail.setLineSpacing(dp(3),1f);copy.addView(detail);
+        top.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+        int width=getResources().getConfiguration().screenWidthDp;boolean largeText=getResources().getConfiguration().fontScale>1.3f;
+        if(width>=350&&!largeText){ReadingArtView art=new ReadingArtView(this);top.addView(art,new LinearLayout.LayoutParams(dp(wide?122:90),dp(wide?135:119)));}
+        hero.addView(top);space(hero,12);LinearLayout actions=largeText?column():row();
+        Button resume=button(recent==null?"导入第一份文档":"继续阅读  ›",true);resume.setTextSize(13);resume.setPadding(dp(8),0,dp(8),0);resume.setOnClickListener(v->{if(recent==null)pick();else open(recent);});
+        if(recent!=null)resume.setContentDescription("继续打开 "+recent.name);
+        actions.addView(resume,largeText?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1.3f));
+        Button note=button("＋ 新建笔记",false);note.setTextSize(12);note.setPadding(dp(4),0,dp(4),0);note.setOnClickListener(v->createNote());LinearLayout.LayoutParams np=largeText?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1.1f);if(largeText)np.topMargin=dp(7);else np.leftMargin=dp(7);actions.addView(note,np);
+        if(recent!=null){Button add=button("导入",false);add.setTextSize(12);add.setPadding(dp(4),0,dp(4),0);add.setOnClickListener(v->pick());LinearLayout.LayoutParams ap=largeText?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,.8f);if(largeText)ap.topMargin=dp(7);else ap.leftMargin=dp(7);actions.addView(add,ap);}
+        hero.addView(actions);return hero;
+    }
+    private View libraryDock(){
+        LinearLayout dock=row();dock.setPadding(dp(3),dp(5),dp(3),dp(3));dock.setBackground(shape(AppColors.SURFACE,22));
+        dockItem(dock,"book","资料库",!trashMode,()->{trashMode=false;batchMode=false;selectedFolder="";selectedTag="";filter="";favoritesOnly=false;selectedIds.clear();showLibrary();});
+        dockItem(dock,"search","全库搜索",false,this::openGlobalSearch);
+        dockItem(dock,"trash","最近删除",trashMode,()->{trashMode=true;batchMode=false;favoritesOnly=false;filter="";selectedFolder="";selectedTag="";selectedIds.clear();showLibrary();});
+        dockItem(dock,"gear","设置",false,this::showLibraryTools);return dock;
+    }
+    private void dockItem(LinearLayout parent,String kind,String label,boolean selected,Runnable action){
+        LinearLayout cell=column();cell.setGravity(Gravity.CENTER);cell.setClickable(true);cell.setFocusable(true);cell.setContentDescription(label);cell.setSelected(selected);cell.setOnClickListener(v->action.run());
+        IconButton glyph=new IconButton(this,kind,label);glyph.setTint(selected?AppColors.ACCENT:AppColors.MUTED);glyph.setClickable(false);glyph.setFocusable(false);glyph.setLongClickable(false);glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);cell.addView(glyph,new LinearLayout.LayoutParams(dp(36),dp(36)));
+        TextView text=text(label,10,selected?AppColors.ACCENT_DARK:MUTED);text.setTypeface(null,selected?Typeface.BOLD:Typeface.NORMAL);text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);cell.addView(text);
+        parent.addView(cell,new LinearLayout.LayoutParams(0,-1,1));
     }
     private void populate() {
         if(current!=null||list==null)return;ArrayList<LibraryItem> source=new ArrayList<>();for(LibraryItem item:docs)if(item.isTrashed()==trashMode)source.add(item);
@@ -575,14 +612,15 @@ public class MainActivity extends ThemedActivity {
         }
         private View emptyRow(){LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(16),dp(28),dp(16),dp(34));FolderArtView art=new FolderArtView(MainActivity.this);empty.addView(art,new LinearLayout.LayoutParams(dp(82),dp(82)));space(empty,9);TextView title=text(showingTrash?"最近删除是空的":!hasLibraryItems?"从一份文档或一本笔记开始":"没有匹配的资料",17,INK);title.setGravity(Gravity.CENTER);empty.addView(title);space(empty,6);TextView hint=text(showingTrash?"移入最近删除的资料会显示在这里":!hasLibraryItems?"点击上方“新建笔记”或“导入”":"试试清除筛选或更换关键词",12,MUTED);hint.setGravity(Gravity.CENTER);empty.addView(hint);return empty;}
         private RowHolder createRow(){RowHolder h=new RowHolder();rows.add(h);h.card=row();h.card.setPadding(dp(11),dp(11),dp(7),dp(11));
-            h.coverFrame=new FrameLayout(MainActivity.this);h.image=new ImageView(MainActivity.this);h.image.setScaleType(ImageView.ScaleType.CENTER_CROP);h.image.setVisibility(View.GONE);h.coverFrame.addView(h.image,new FrameLayout.LayoutParams(-1,-1));h.fallback=text("PDF",13,ACCENT);h.fallback.setGravity(Gravity.CENTER);h.fallback.setTypeface(null,1);h.fallback.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xffffeddd,0xffffd0aa}));h.coverFrame.addView(h.fallback,new FrameLayout.LayoutParams(-1,-1));h.card.addView(h.coverFrame,new LinearLayout.LayoutParams(dp(64),dp(84)));
+            h.coverFrame=new FrameLayout(MainActivity.this);h.image=new ImageView(MainActivity.this);h.image.setScaleType(ImageView.ScaleType.CENTER_CROP);h.image.setVisibility(View.GONE);h.coverFrame.addView(h.image,new FrameLayout.LayoutParams(-1,-1));h.fallback=text("PDF",13,ACCENT);h.fallback.setGravity(Gravity.CENTER);h.fallback.setTypeface(null,1);h.fallback.setBackground(AppColors.isClassic()?new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xffffeddd,0xffffd0aa}):shape(AppColors.SOFT,10));h.coverFrame.addView(h.fallback,new FrameLayout.LayoutParams(-1,-1));h.card.addView(h.coverFrame,new LinearLayout.LayoutParams(dp(AppColors.isClassic()?64:48),dp(AppColors.isClassic()?84:66)));
             LinearLayout copy=column();copy.setPadding(dp(13),dp(1),dp(8),0);h.title=text("",16,INK);h.title.setTypeface(null,1);h.title.setMaxLines(2);h.title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(h.title);space(copy,4);h.meta=text("",11,MUTED);h.meta.setSingleLine(true);h.meta.setEllipsize(TextUtils.TruncateAt.END);copy.addView(h.meta);space(copy,5);h.detail=text("",12,ACCENT);h.detail.setSingleLine(true);h.detail.setEllipsize(TextUtils.TruncateAt.END);copy.addView(h.detail);space(copy,5);h.tags=text("",11,MUTED);h.tags.setSingleLine(true);h.tags.setEllipsize(TextUtils.TruncateAt.END);copy.addView(h.tags);h.card.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
-            h.more=icon("more","管理文档",v->{});h.more.setBackground(shape(AppColors.SOFT,12));h.card.addView(h.more,new LinearLayout.LayoutParams(dp(40),dp(44)));return h;}
+            h.more=icon("more","管理文档",v->{});h.more.setBackground(shape(AppColors.isClassic()?AppColors.SOFT:Color.TRANSPARENT,12));h.card.addView(h.more,new LinearLayout.LayoutParams(dp(40),dp(44)));return h;}
         private void bindRow(RowHolder h,LibraryItem item){if(h.token!=null)h.token.cancel();h.boundId=item.id;h.image.setImageDrawable(null);h.image.setVisibility(View.GONE);h.fallback.setVisibility(View.VISIBLE);h.fallback.setText(item.isNote()?"笔记":item.format);
-            boolean selected=selectedIds.contains(item.id);GradientDrawable background=shape(selected?0xffffead8:AppColors.SURFACE,19);background.setStroke(dp(selected?2:1),selected?AppColors.ACCENT:0x60efdcc9);h.card.setBackground(background);h.card.setContentDescription((selected?"已选择，":"")+item.name+"，"+metadata(item));
+            boolean selected=selectedIds.contains(item.id);GradientDrawable background=shape(selected?(AppColors.isClassic()?0xffffead8:AppColors.SOFT):AppColors.SURFACE,AppColors.isClassic()?19:15);background.setStroke(dp(selected?2:1),selected?AppColors.ACCENT:AppColors.isClassic()?0x60efdcc9:AppColors.BORDER);h.card.setBackground(background);h.card.setContentDescription((selected?"已选择，":"")+item.name+"，"+metadata(item));
             h.title.setText((item.favorite?"★ ":"")+item.name);h.meta.setText(metadata(item));
             if(item.isTrashed())h.detail.setText("删除于 "+formatTime(item.trashedAt));else h.detail.setText(item.isNote()?"继续记录 · 修改于 "+formatTime(item.modified):"继续阅读 · 第 "+(item.page+1)+" 页");
             StringBuilder labels=new StringBuilder();for(int i=0;i<Math.min(2,item.tags.size());i++){if(labels.length()>0)labels.append("  ·  ");labels.append('#').append(item.tags.get(i));}if(item.tags.size()>2)labels.append("  +").append(item.tags.size()-2);h.tags.setText(labels.length()==0?(item.attachment.isEmpty()?"本机资料":"已保留原文件附件"):labels.toString());
+            h.tags.setVisibility(!AppColors.isClassic()&&labels.length()==0&&item.attachment.isEmpty()?View.GONE:View.VISIBLE);
             h.more.setContentDescription(item.isTrashed()?"管理最近删除的 "+item.name:"管理 "+item.name);h.more.setOnClickListener(v->manage(item));h.card.setOnClickListener(v->{if(batchMode&&!trashMode){toggleSelected(item);}else if(item.isTrashed())manage(item);else open(item);});h.card.setOnLongClickListener(v->{if(trashMode)return false;batchMode=true;selectedIds.add(item.id);populate();return true;});
             h.token=thumbnails.request(item,dp(64),dp(84),(token,bitmap)->{if(libraryAdapter!=this||h.token!=token||token.isCancelled()||!item.id.equals(h.boundId))return;if(bitmap!=null){h.image.setImageBitmap(bitmap);h.image.setVisibility(View.VISIBLE);h.fallback.setVisibility(View.GONE);}});
         }
@@ -612,7 +650,7 @@ public class MainActivity extends ThemedActivity {
         if(d.isNote()){d.opened=System.currentTimeMillis();if(!save())return;lastOpenedNoteId=d.id;startActivity(new Intent(this,NoteActivity.class).putExtra("id",d.id).putExtra("name",d.name));return;}
         CrashDiagnostics.markStage("阅读器");
         d.opened=System.currentTimeMillis();if(!save())return;generation++;releaseView();current=d;readerQuery="";headerCollapsed=false;requestedPage=d.page;setupRoot();final String openId=d.id;
-        LinearLayout header=row();header.setPadding(dp(8),dp(3),dp(8),dp(3));header.setBackgroundColor(AppColors.SURFACE);
+        LinearLayout header=row();header.setPadding(dp(8),dp(AppColors.isClassic()?3:9),dp(8),dp(AppColors.isClassic()?3:9));header.setBackgroundColor(AppColors.isClassic()?AppColors.SURFACE:AppColors.BACKGROUND);
         addIcon(header,icon("back","返回文档库",v->showLibrary()));
         LinearLayout titles=column();titles.setPadding(dp(6),0,0,0);
         TextView title=text(d.name,15,INK);title.setTypeface(null,1);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);titles.addView(title);
@@ -634,11 +672,19 @@ public class MainActivity extends ThemedActivity {
         pdfView.setTwoFingerUndoEnabled(twoFingerUndo);
         pdfView.setHorizontalPaging(horizontalPaging);
         canvas.addView(pdfView,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout pager=row();pager.setPadding(dp(4),0,dp(4),0);pager.setBackground(shape(AppColors.SURFACE,24));pager.setElevation(dp(4));
+        LinearLayout pager=row();pager.setPadding(dp(4),dp(AppColors.isClassic()?0:5),dp(4),dp(AppColors.isClassic()?0:5));pager.setBackground(shape(AppColors.SURFACE,AppColors.isClassic()?24:16));pager.setElevation(dp(AppColors.isClassic()?4:1));
         prev=icon("up","上一页，也可向右滑动",v->render(requestedPage-1));next=icon("down","下一页，也可向左滑动",v->render(requestedPage+1));addIcon(pager,prev);
         pageLabel=text((d.page+1)+" / "+d.pages,12,INK);pageLabel.setGravity(Gravity.CENTER);pageLabel.setMinWidth(dp(60));pageLabel.setPadding(dp(8),0,dp(8),0);pageLabel.setContentDescription("当前页码，点击跳页");pageLabel.setOnClickListener(v->jump());pager.addView(pageLabel,new LinearLayout.LayoutParams(-2,dp(44)));addIcon(pager,next);
-        FrameLayout.LayoutParams overlay=new FrameLayout.LayoutParams(-2,dp(44),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);overlay.bottomMargin=dp(12);canvas.addView(pager,overlay);
-        root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));applyTool();updatePagingControls();updateInkTools();
+        if(AppColors.isClassic()){FrameLayout.LayoutParams overlay=new FrameLayout.LayoutParams(-2,dp(44),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);overlay.bottomMargin=dp(12);canvas.addView(pager,overlay);}
+        else{pageLabel.setTextColor(ACCENT);pageLabel.setTextSize(14);pageLabel.setMinWidth(dp(112));pageLabel.setBackground(shape(AppColors.SOFT,12));prev.setRotation(-90);next.setRotation(-90);pager.setGravity(Gravity.CENTER);}
+        root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));
+        if(!AppColors.isClassic()){
+            LinearLayout footerRow=row();footerRow.addView(pager,new LinearLayout.LayoutParams(0,-1,1));
+            IconButton navigation=icon("grid","目录、缩略图与书签",v->{if(readerActions!=null)readerActions.showNavigator();});navigation.setBackground(shape(AppColors.SURFACE,16));
+            LinearLayout.LayoutParams navSize=new LinearLayout.LayoutParams(dp(52),-1);navSize.leftMargin=dp(8);footerRow.addView(navigation,navSize);
+            LinearLayout.LayoutParams footer=new LinearLayout.LayoutParams(-1,dp(60));footer.setMargins(dp(12),dp(5),dp(12),dp(8));root.addView(footerRow,footer);
+        }
+        applyTool();updatePagingControls();updateInkTools();
     }
     private void annotationTools(){
         LinearLayout strip=row();strip.setPadding(dp(4),0,dp(4),0);strip.setBackgroundColor(AppColors.SURFACE);
@@ -647,13 +693,15 @@ public class MainActivity extends ThemedActivity {
         inkButtons.clear();String[] kinds={"hand","pen","ballpoint","pencil","marker","eraser"},labels={"浏览 / 手指滚动","钢笔；长按或再次点击调节","圆珠笔；长按或再次点击调节","铅笔；长按或再次点击调节","荧光笔；长按或再次点击调节","局部橡皮；长按或再次点击调节"};int[] quickModes={0,1,10,11,2,4};
         for(int i=0;i<kinds.length;i++){final int mode=quickModes[i];IconButton b=icon(kinds[i],labels[i],v->{
             if(inkMode==mode&&mode!=0){penSettings(mode,v);return;}selectInkMode(mode);
-        });if(mode!=0)b.setOnLongClickListener(v->{selectInkMode(mode);penSettings(mode,v);return true;});inkButtons.add(b);addIcon(toolbar,b);}
+        });if(mode!=0)b.setOnLongClickListener(v->{selectInkMode(mode);penSettings(mode,v);return true;});inkButtons.add(b);
+        if(AppColors.isClassic())addIcon(toolbar,b);else{b.setVisualLabel(new String[]{"手指","钢笔","圆珠笔","铅笔","荧光笔","橡皮"}[i]);toolbar.addView(b,new LinearLayout.LayoutParams(dp(50),dp(62)));}}
         View divider=new View(this);divider.setBackgroundColor(AppColors.BORDER);LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(dp(1),dp(22));gap.setMargins(dp(5),0,dp(5),0);toolbar.addView(divider,gap);
         addIcon(toolbar,icon("text","添加或管理 PDF 文字框",v->showPdfTextTools()));
         undoButton=icon("undo",twoFingerUndo?"撤销本页笔迹；也可双指轻点页面":"撤销本页笔迹",v->{if(pdfView!=null)pdfView.undo();});redoButton=icon("redo","重做本页笔迹",v->{if(pdfView!=null)pdfView.redo();});addIcon(toolbar,undoButton);addIcon(toolbar,redoButton);
         colorButton=new ColorSwatch(this,inkColor,"笔迹颜色与调色盘");colorButton.setOnClickListener(v->{if(ToolPreferences.pdfToolName(inkMode)==null)selectInkMode(1);penSettings(inkMode,v);});colorButton.setOnLongClickListener(v->{if(ToolPreferences.pdfToolName(inkMode)==null)selectInkMode(1);penSettings(inkMode,v);return true;});toolbar.addView(colorButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         stylusButton=icon("stylus","切换仅手写笔绘制",v->{stylusOnly=!stylusOnly;getPreferences(0).edit().putBoolean("stylusOnly",stylusOnly).apply();applyTool();toast(stylusOnly?"仅手写笔绘制；手指滚动与翻页":"已允许手指绘制；双指可以移动页面");});addIcon(toolbar,stylusButton);
-        scroll.addView(toolbar);strip.addView(scroll,new LinearLayout.LayoutParams(0,dp(48),1));
+        scroll.addView(toolbar);strip.addView(scroll,new LinearLayout.LayoutParams(0,dp(AppColors.isClassic()?48:66),1));
+        if(!AppColors.isClassic()){LinearLayout.LayoutParams toolsParams=new LinearLayout.LayoutParams(-1,dp(68));toolsParams.setMargins(dp(10),0,dp(10),dp(3));strip.setBackground(shape(AppColors.SURFACE,16));root.addView(strip,toolsParams);strip=row();strip.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);strip.setPadding(dp(12),0,dp(12),0);TextView toolHint=text("批注工具",11,MUTED);strip.addView(toolHint,new LinearLayout.LayoutParams(0,-2,1));}
         View edge=new View(this);edge.setBackgroundColor(AppColors.BORDER);strip.addView(edge,new LinearLayout.LayoutParams(dp(1),dp(22)));
         addIcon(strip,icon("fit","设置 PDF 缩放比例",v->showZoomControls()));
         addIcon(strip,icon("search","搜索 PDF 内容",v->searchPdf()));
@@ -668,7 +716,7 @@ public class MainActivity extends ThemedActivity {
     }
     private void updatePagingControls(){
         if(prev==null||next==null)return;
-        prev.setRotation(horizontalPaging?-90:0);next.setRotation(horizontalPaging?-90:0);
+        prev.setRotation(!AppColors.isClassic()||horizontalPaging?-90:0);next.setRotation(!AppColors.isClassic()||horizontalPaging?-90:0);
         prev.setContentDescription(horizontalPaging?"上一页，也可向右滑动":"上一页");next.setContentDescription(horizontalPaging?"下一页，也可向左滑动":"下一页");
     }
     private void closeSearch(){if(searchDialog!=null){readerQuery=searchDialog.getQuery();searchDialog.dismiss();searchDialog=null;}}

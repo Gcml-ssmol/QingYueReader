@@ -58,6 +58,7 @@ public final class GlobalSearchTest {
 
     public static void main(String[] args)throws Exception{
         File root=new File(System.getProperty("global.search.root"));check(root.isDirectory(),"test root");
+        checkChannelSearch(root);
         File index=new File(root,"fake/global-search-v1.bin");
         GlobalSearchEngine engine=new GlobalSearchEngine(index);
         FakeSource pdf=new FakeSource("pdf-text-v1").add(new FakeDocument("pdf-1","微积分讲义","pdf","p1",4)
@@ -189,7 +190,63 @@ public final class GlobalSearchTest {
                 new GlobalSearchEngine.CancellationToken(),null);
         check(actualChanged.reusedDocuments==1,"mtime alone does not invalidate unchanged PDF bytes");
 
-        System.out.println("GlobalSearchTest passed: cross-source PDF/note/OCR/summary results, 0-based jumps, persistence, incremental reuse, changed/deleted invalidation, cancellation atomicity, size bounds, corrupt-cache rejection, and actual PDFBox English/Chinese extraction (desktop Android shims; not device UI validation).");
+        System.out.println("GlobalSearchTest passed: channel filtering before result limits, cross-source PDF/note/OCR/summary results, 0-based jumps, persistence, incremental reuse, changed/deleted invalidation, cancellation atomicity, size bounds, corrupt-cache rejection, and actual PDFBox English/Chinese extraction (desktop Android shims; not device UI validation).");
+    }
+
+    private static void checkChannelSearch(File root)throws Exception{
+        File index=new File(root,"channel-filter/global-search-v1.bin");
+        GlobalSearchEngine engine=new GlobalSearchEngine(index);
+        FakeSource source=new FakeSource("channel-limit-regression");
+        // High-ranked title hits fill the entire unfiltered result limit.
+        for(int i=0;i<230;i++)source.add(new FakeDocument("title-"+i,"needle title "+i,
+                "pdf","t1",1));
+        FakeDocument pdf=new FakeDocument("body-pdf","正文资料","pdf","p1",230);
+        for(int i=0;i<230;i++)pdf.text(i,GlobalSearchSource.CHANNEL_PDF_TEXT,"needle body",
+                GlobalSearchSource.JUMP_PDF_PAGE,"pdf-"+i);
+        source.add(pdf);
+        FakeDocument note=new FakeDocument("body-note","笔记资料","note","n1",3);
+        for(int i=0;i<3;i++)note.text(i,GlobalSearchSource.CHANNEL_NOTE_TEXT,"needle note",
+                GlobalSearchSource.JUMP_NOTE_PAGE,"note-"+i);
+        source.add(note);
+        FakeDocument ocr=new FakeDocument("body-ocr","识别资料","pdf","o1",2);
+        for(int i=0;i<2;i++)ocr.text(i,GlobalSearchSource.CHANNEL_OCR_TEXT,"needle ocr",
+                GlobalSearchSource.JUMP_PDF_PAGE,"ocr-"+i);
+        source.add(ocr);
+        engine.refresh(Collections.singletonList(source),new GlobalSearchEngine.CancellationToken(),null);
+
+        GlobalSearchEngine.SearchResponse all=engine.search("needle");
+        check(all.results.size()==200&&all.limited,"legacy search retains default result cap");
+        for(GlobalSearchEngine.Result result:all.results)
+            check("document_title".equals(result.channel),"fixture fills cap with higher-ranked titles");
+        check(engine.search("needle",7).results.size()==7,"legacy explicit result limit preserved");
+        check(engine.search("needle",(String)null).results.size()==200,"null channel searches all");
+        check(engine.search("needle","").results.size()==200,"empty channel searches all");
+
+        GlobalSearchEngine.SearchResponse pdfHits=engine.search("needle",GlobalSearchSource.CHANNEL_PDF_TEXT);
+        check(pdfHits.results.size()==200&&pdfHits.limited,"PDF cap counts only PDF hits");
+        for(int i=0;i<pdfHits.results.size();i++){
+            GlobalSearchEngine.Result hit=pdfHits.results.get(i);
+            check(GlobalSearchSource.CHANNEL_PDF_TEXT.equals(hit.channel)&&hit.page==i,
+                    "PDF channel survives title pressure and preserves ranking/page");
+        }
+        GlobalSearchEngine.SearchResponse notes=engine.search("needle",GlobalSearchSource.CHANNEL_NOTE_TEXT);
+        check(notes.results.size()==3&&!notes.limited,"note hits are not displaced or falsely limited");
+        for(int i=0;i<notes.results.size();i++){
+            GlobalSearchEngine.Result hit=notes.results.get(i);
+            check(GlobalSearchSource.CHANNEL_NOTE_TEXT.equals(hit.channel)&&hit.page==i
+                    &&hit.anchor.equals("note-"+i)&&GlobalSearchSource.JUMP_NOTE_PAGE.equals(hit.jumpType),
+                    "filtered note jump metadata retained");
+        }
+        GlobalSearchEngine.SearchResponse ocrHits=engine.search("needle",GlobalSearchSource.CHANNEL_OCR_TEXT);
+        check(ocrHits.results.size()==2&&!ocrHits.limited,"OCR hits are not displaced or falsely limited");
+        check(ocrHits.results.get(1).page==1&&ocrHits.results.get(1).anchor.equals("ocr-1"),
+                "filtered OCR page and anchor retained");
+        GlobalSearchEngine.SearchResponse oneNote=engine.search("needle",GlobalSearchSource.CHANNEL_NOTE_TEXT,1);
+        check(oneNote.results.size()==1&&oneNote.limited,"requested limit applies inside selected channel");
+        check(engine.search("needle","missing-channel").results.isEmpty(),"unknown channel cannot leak title hits");
+        GlobalSearchEngine.SearchResponse reloaded=new GlobalSearchEngine(index)
+                .search("needle",GlobalSearchSource.CHANNEL_NOTE_TEXT);
+        check(reloaded.results.size()==3&&!reloaded.limited,"channel filtering also works on persisted index");
     }
 
     private static String repeat(char value,int count){char[] chars=new char[count];Arrays.fill(chars,value);return new String(chars);}

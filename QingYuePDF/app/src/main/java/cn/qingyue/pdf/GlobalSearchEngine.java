@@ -248,13 +248,25 @@ public final class GlobalSearchEngine {
         return new RefreshReport(next.size(), fragments, rebuilt, reused, failures);
     }
 
-    public SearchResponse search(String query) { return search(query, DEFAULT_RESULT_LIMIT); }
+    public SearchResponse search(String query) { return search(query, "", DEFAULT_RESULT_LIMIT); }
+
+    /** A null or empty channel searches all sources, including document titles. */
+    public SearchResponse search(String query, String channel) {
+        return search(query, channel, DEFAULT_RESULT_LIMIT);
+    }
 
     /** Literal phrase matches rank first; space-separated terms fall back to AND matching. */
     public SearchResponse search(String query, int requestedLimit) {
+        return search(query, "", requestedLimit);
+    }
+
+    /** Filter candidates before ranking and truncation so other channels cannot hide matches. */
+    public SearchResponse search(String query, String channel, int requestedLimit) {
         String displayQuery = normalize(query);
         if (displayQuery.length() == 0)
             return new SearchResponse(displayQuery, Collections.<Result>emptyList(), false);
+        String selectedChannel = channel == null ? "" : channel;
+        boolean allChannels = selectedChannel.isEmpty();
         int limit = Math.max(1, Math.min(MAX_RESULT_LIMIT, requestedLimit));
         Query matcher = new Query(query, displayQuery);
         Snapshot current = snapshot;
@@ -262,7 +274,8 @@ public final class GlobalSearchEngine {
         HashSet<String> titleDocuments = new HashSet<String>();
 
         for (Record record : current.records) {
-            Match title = matcher.find(record.document.name);
+            Match title = allChannels || "document_title".equals(selectedChannel)
+                    ? matcher.find(record.document.name) : null;
             String titleKey = record.document.kind + "\u0000" + record.document.id;
             if (title != null && titleDocuments.add(titleKey)) {
                 found.add(new Scored(new Result(record.document.id, record.document.name,
@@ -271,6 +284,7 @@ public final class GlobalSearchEngine {
                         2000 + title.score));
             }
             for (GlobalSearchSource.Fragment fragment : record.fragments) {
+                if (!allChannels && !selectedChannel.equals(fragment.channel)) continue;
                 Match match = matcher.find(fragment.text);
                 if (match == null) continue;
                 int channelScore = GlobalSearchSource.CHANNEL_NOTE_TEXT.equals(fragment.channel) ? 80

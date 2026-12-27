@@ -204,11 +204,15 @@ public final class NoteDialogs {
     static LinearLayout column(Context context) { LinearLayout view = new LinearLayout(context); view.setOrientation(LinearLayout.VERTICAL); return view; }
     static LinearLayout row(Context context) { LinearLayout view = new LinearLayout(context); view.setGravity(Gravity.CENTER_VERTICAL); return view; }
     static TextView label(Context context, String value, int size, int color) { TextView text = new TextView(context); text.setText(value); text.setTextSize(size); text.setTextColor(color); return text; }
-    static GradientDrawable shape(Context context, int color, int radius) { GradientDrawable background = new GradientDrawable(); background.setColor(color); background.setCornerRadius(dp(context, radius)); return background; }
+    static GradientDrawable shape(Context context, int color, int radius) {
+        GradientDrawable background = new GradientDrawable(); background.setColor(color); background.setCornerRadius(dp(context, radius));
+        if (!AppColors.isClassic() && radius > 0) background.setStroke(dp(context, 1), color == AppColors.ACCENT ? AppColors.ACCENT : AppColors.BORDER);
+        return background;
+    }
     static void gap(LinearLayout parent, int size) { parent.addView(new View(parent.getContext()), new LinearLayout.LayoutParams(1, dp(parent.getContext(), size))); }
     private static void selected(View view, boolean selected) {
         if (view == null) return;
-        GradientDrawable background = shape(view.getContext(), selected ? 0xffffedde : AppColors.BACKGROUND, 13);
+        GradientDrawable background = shape(view.getContext(), selected ? (AppColors.isClassic() ? 0xffffedde : AppColors.SOFT) : AppColors.BACKGROUND, 13);
         background.setStroke(dp(view.getContext(), 1), selected ? AppColors.ACCENT : AppColors.BORDER);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22ad4a14), background, null));
         view.setSelected(selected); view.setFocusable(true);
