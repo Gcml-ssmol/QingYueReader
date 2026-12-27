@@ -445,6 +445,84 @@ public final class NoteViewQaTest {
         check(pages.doc.pageCount()==2&&pages.doc.currentPage()==1&&pages.host.added==0,
                 "a long swipe to an existing next page cannot also append");
     }
+    static List<Double> paperEdges(Fixture f,boolean horizontal){
+        Canvas canvas=new Canvas();
+        f.view.draw(canvas);
+        List<Double> edges=new ArrayList<>();
+        for(Canvas.Command command:canvas.commands){
+            if(command.kind.equals("rect")&&command.color==AppColors.PAPER){
+                edges.add(horizontal?command.x:command.y);
+            }
+        }
+        Collections.sort(edges);
+        check(!edges.isEmpty(),"paper is drawn on every frame");
+        return edges;
+    }
+    static double incomingEdge(Fixture f,boolean horizontal){
+        List<Double> edges=paperEdges(f,horizontal);
+        return edges.get(edges.size()-1);
+    }
+    static double focusedEdge(Fixture f,boolean horizontal)throws Exception{
+        return horizontal?400-field(f.view,"cx")*field(f.view,"zoom"):screenY(f,f.doc.currentPage(),0);
+    }
+    static void appendAnimation()throws Exception{
+        for(boolean horizontal:new boolean[]{false,true}){
+            String axis=horizontal?"left":"up";
+            for(int percent:new int[]{50,100,250}){
+                Fixture f=atLastEdge(horizontal,percent);
+                pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+                double rest=incomingEdge(f,horizontal);
+                pull(f,horizontal,MotionEvent.ACTION_MOVE,130);
+                List<Double> first=paperEdges(f,horizontal);
+                check(first.size()==2&&first.get(0)<rest-20&&first.get(1)<(horizontal?800:600),
+                        axis+" pull visibly reveals the blank page before release at "+percent+"%");
+                pull(f,horizontal,MotionEvent.ACTION_MOVE,180);
+                List<Double> second=paperEdges(f,horizontal);
+                check(second.size()==2&&second.get(0)<first.get(0)-10&&second.get(1)<first.get(1)-10,
+                        axis+" both sheets advance with the finger");
+                check(f.doc.pageCount()==1&&f.host.added==0,"preview does not allocate a document page");
+                pull(f,horizontal,MotionEvent.ACTION_UP,180);
+                android.os.SystemClock.now+=45;
+                List<Double> released=paperEdges(f,horizontal);
+                check(released.size()==2,"first release frame keeps both sheets");
+                close(released.get(0),second.get(0),1,axis+" outgoing page stays put across release");
+                close(released.get(1),second.get(1),1,axis+" preview becomes the real page without a jump");
+                double target=focusedEdge(f,horizontal);
+                android.os.SystemClock.now+=60;
+                double middle=incomingEdge(f,horizontal);
+                check(middle<released.get(1)&&middle>target,axis+" settling frame lies between pull and target");
+                android.os.SystemClock.now+=300;
+                close(incomingEdge(f,horizontal),target,1,axis+" settled page reaches its saved viewport");
+                check(f.doc.pageCount()==2&&f.doc.currentPage()==1&&f.host.added==1,"settling adds exactly once");
+            }
+            Fixture f=atLastEdge(horizontal,100);
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            double rest=incomingEdge(f,horizontal);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,85);
+            double pulled=paperEdges(f,horizontal).get(0);
+            pull(f,horizontal,MotionEvent.ACTION_UP,85);
+            close(paperEdges(f,horizontal).get(0),pulled,1,axis+" short pull starts returning from its release point");
+            android.os.SystemClock.now+=50;
+            double returning=paperEdges(f,horizontal).get(0);
+            check(pulled<returning&&returning<rest,axis+" short pull eases back");
+            android.os.SystemClock.now+=300;
+            close(incomingEdge(f,horizontal),rest,1,"short pull restores the original paper");
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            pull(f,horizontal,MotionEvent.ACTION_CANCEL,150);
+            paperEdges(f,horizontal);
+            android.os.SystemClock.now+=350;
+            close(incomingEdge(f,horizontal),rest,1,"cancel removes the preview");
+            check(f.doc.pageCount()==1&&f.host.added==0,"return and cancellation preserve the page count");
+            f.view.setMotionEnabled(false);
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            check(paperEdges(f,horizontal).size()==2,"direct dragging still tracks the finger without animations");
+            pull(f,horizontal,MotionEvent.ACTION_UP,150);
+            close(incomingEdge(f,horizontal),focusedEdge(f,horizontal),1,"disabled animation lands immediately");
+            check(f.doc.pageCount()==2&&f.host.added==1,"disabled animation still adds one page");
+        }
+    }
     static void shapeInteriorSelection()throws Exception{
         Fixture f=new Fixture("infinite",1);f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.CIRCLE,0xff333333,2,new double[]{-100,-100,100,100},""));
         f.view.setTool("lasso",0,2,true);f.view.setLassoFreeform(false);worldStroke(f,-10,-10,10,10);check(f.view.selectionCount()==0,"rectangle lasso does not select empty circle interior");
@@ -530,6 +608,7 @@ public final class NoteViewQaTest {
         try {
             PalmInputDispatchTest.run();
             swipeToAppend();
+            appendAnimation();
             palmTwoFingerUndo();shapeInteriorSelection();readOnlyAndLegacy();insertionChoiceThroughCanvas();editOperations();eraserPagesAndInfinite();presetsAndDisabledMenus();pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();textDraftAndPageTarget();delayedImageTarget();delayedTextDismiss();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
         catch(Throwable error){error.printStackTrace();System.exit(1);}
     }
