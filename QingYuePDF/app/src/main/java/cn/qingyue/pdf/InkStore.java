@@ -38,9 +38,11 @@ final class InkStore {
         List<InkPage.Stroke> snapshot=pending.get(key);if(snapshot==null)return false;
         List<InkPage.Stroke> recovery=pendingClear.get(key);
         if(recovery!=null&&!recovery.isEmpty())saveAtomic(clearFile(directory,key),recovery);
-        AtomicFile atomic=new AtomicFile(file(directory,key));FileOutputStream out=null;
-        try{out=atomic.startWrite();InkPage.write(out,snapshot);atomic.finishWrite(out);pending.remove(key,snapshot);if(recovery!=null)pendingClear.remove(key,recovery);return true;}
-        catch(IOException|RuntimeException e){if(out!=null)atomic.failWrite(out);throw e;}
+        saveAtomic(file(directory,key),snapshot);
+        pending.remove(key);
+        revisions.remove(key);
+        if(recovery!=null)pendingClear.remove(key);
+        return true;
     }
     static synchronized void prepareClear(String key,List<InkPage.Stroke> snapshot){
         int separator=key.lastIndexOf('-');
@@ -64,7 +66,7 @@ final class InkStore {
     static boolean hasClearRecovery(File directory,String key){
         return pendingClear.containsKey(key)||clearFile(directory,key).isFile()||new File(clearFile(directory,key)+".bak").isFile();
     }
-    static List<InkPage.Stroke> loadClearRecovery(File directory,String key)throws IOException {
+    static synchronized List<InkPage.Stroke> loadClearRecovery(File directory,String key)throws IOException {
         List<InkPage.Stroke> queued=pendingClear.get(key);if(queued!=null)return queued;
         AtomicFile atomic=new AtomicFile(clearFile(directory,key));
         try(FileInputStream input=atomic.openRead()){return InkPage.read(input);}
@@ -88,11 +90,12 @@ final class InkStore {
         AtomicFile atomic=new AtomicFile(target);FileOutputStream out=null;
         try{out=atomic.startWrite();InkPage.write(out,snapshot);atomic.finishWrite(out);}
         catch(IOException|RuntimeException e){if(out!=null)atomic.failWrite(out);throw e;}
+        AtomicCommit.require(target);
     }
     static synchronized void invalidateDocument(String id){
         deletedDocuments.add(id);
         InkHistoryRegistry.removeDocument(id);
-        for(String key:new ArrayList<>(pending.keySet()))if(key.startsWith(id+"-")){pending.remove(key);revisions.put(key,++nextRevision);}
+        for(String key:new ArrayList<>(pending.keySet()))if(key.startsWith(id+"-")){pending.remove(key);revisions.remove(key);}
         for(String key:new ArrayList<>(pendingClear.keySet()))if(key.startsWith(id+"-"))pendingClear.remove(key);
     }
     static synchronized void reviveDocument(String id){deletedDocuments.remove(id);}

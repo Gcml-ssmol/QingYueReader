@@ -106,8 +106,6 @@ public final class LibraryStore {
 
     /** Loads v2 when present; otherwise performs a non-destructive one-time 1.7 migration. */
     public static State load(Context context) {
-        String blocked=recoveryWarning();
-        if(!blocked.isEmpty())return new State(new ArrayList<>(),new ArrayList<>(),false,false,blocked);
         // AtomicFile.openRead() may restore its .bak file before opening the stream.  That is a
         // filesystem mutation, so readers must share the same lock as startWrite()/finishWrite()
         // or a foreground reload can race a background import/restore and roll the index back.
@@ -117,9 +115,13 @@ public final class LibraryStore {
     }
 
     private static State loadLocked(Context context) {
-        File file=indexFile(context);if(cache!=null&&cache.matches(file))return new State(cache.state);
+        String blocked=recoveryWarning();
+        if(!blocked.isEmpty())return new State(new ArrayList<>(),new ArrayList<>(),false,false,blocked);
+        File file=indexFile(context);
+        CacheEntry previous=cache;
+        if(previous!=null&&previous.matches(file))return new State(previous.state);
         State loaded=readLocked(context);
-        if(file.isFile()&&!new File(file.getPath()+".bak").exists())cache=new CacheEntry(file,loaded);else cache=null;
+        if(loaded.allowSave&&file.isFile()&&!new File(file.getPath()+".bak").exists())cache=new CacheEntry(file,loaded);else cache=null;
         return loaded;
     }
 
@@ -183,7 +185,6 @@ public final class LibraryStore {
 
     public static void save(Context context, Collection<LibraryItem> items,
                             Collection<LibraryFolder> folders) throws IOException {
-        if(!recoveryWarning().isEmpty())throw new IOException(recoveryWarning());
         String json;
         try {
             json = LibraryIndex.encodeV2(items, folders, System.currentTimeMillis());
@@ -193,6 +194,8 @@ public final class LibraryStore {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > LibraryIndex.MAX_JSON_CHARS) throw new IOException("资料库索引超过大小限制");
         synchronized (WRITE_LOCK) {
+            String blocked=recoveryWarning();
+            if(!blocked.isEmpty())throw new IOException(blocked);
             File directory = directory(context);
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法创建资料库目录");
             AtomicFile atomic = new AtomicFile(indexFile(context));
@@ -208,6 +211,7 @@ public final class LibraryStore {
                 if (failure instanceof IOException) throw (IOException) failure;
                 throw new IOException("无法保存资料库索引", failure);
             }
+            AtomicCommit.require(indexFile(context));
         }
     }
 
@@ -635,7 +639,7 @@ public final class LibraryStore {
             File recovery = new File(new File(directory(context), "damaged"), "recovery");
             if (!recovery.isDirectory() && !recovery.mkdirs()) return;
             File target = new File(recovery, "index-raw-" + name + ".bin");
-            if (target.exists()) return;
+            if (AtomicCommit.complete(target)) return;
             if (!withinRecoveryBudget(recovery, bytes.length)) return;
             AtomicFile atomic = new AtomicFile(target);
             FileOutputStream output = null;
@@ -656,7 +660,7 @@ public final class LibraryStore {
             File recovery = new File(new File(directory(context), "damaged"), "recovery");
             if (!recovery.isDirectory() && !recovery.mkdirs()) throw new IOException("无法创建索引恢复目录");
             File target = new File(recovery, prefix + "-" + digestName(bytes) + ".json");
-            if (target.exists()) return;
+            if (AtomicCommit.complete(target)) return;
             if (!withinRecoveryBudget(recovery, bytes.length)) throw new IOException("索引恢复区已达到安全上限");
             AtomicFile atomic = new AtomicFile(target);
             FileOutputStream output = null;
@@ -670,6 +674,7 @@ public final class LibraryStore {
                 if (failure instanceof IOException) throw (IOException) failure;
                 throw new IOException("无法保存恢复记录", failure);
             }
+            AtomicCommit.require(target);
         }
     }
 

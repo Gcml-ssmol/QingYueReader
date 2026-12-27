@@ -50,6 +50,8 @@ public final class ExportCenterActivity extends ThemedActivity {
                     s.state==EpubConversionCoordinator.State.COMPLETED?2:3;
             if(filter!=0&&filter!=bucket)continue;visibleSessions.add(session);
             key.append('|').append(session.id()).append(':').append(s.state.name());
+            if(s.state==EpubConversionCoordinator.State.COMPLETED&&s.kind==EpubConversionCoordinator.Kind.FULL)
+                key.append(':').append(!session.savedUri().isEmpty());
         }
         if(!key.toString().equals(layoutKey)){
             int oldY=scroll.getScrollY();list.removeAllViews();rows.clear();layoutKey=key.toString();
@@ -88,13 +90,15 @@ public final class ExportCenterActivity extends ThemedActivity {
                     .setNegativeButton("返回",null).setPositiveButton("取消任务",(d,w)->{
                         try{session.cancel();}catch(RuntimeException bad){showError(bad.getMessage());}render();}).show());
         }
-        Button more=button("更多",false,()->{});more.setTextSize(12);actions.addView(more,new LinearLayout.LayoutParams(0,dp(39),.8f));
+        card.setOnClickListener(v->open(session,false));
+        if(!s.terminal())return;
+        Button more=new Button(this);more.setText("更多");style(more,false);more.setTextSize(12);
+        actions.addView(more,new LinearLayout.LayoutParams(0,dp(39),.8f));
         more.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,more);
             if(s.state==EpubConversionCoordinator.State.COMPLETED&&s.kind==EpubConversionCoordinator.Kind.FULL)
                 menu.getMenu().add("保存另一份").setOnMenuItemClickListener(i->{open(session,true);return true;});
-            if(s.terminal())menu.getMenu().add("删除任务与私有文件").setOnMenuItemClickListener(i->{delete(session);return true;});
+            menu.getMenu().add("删除任务与私有文件").setOnMenuItemClickListener(i->{delete(session);return true;});
             menu.show();});
-        card.setOnClickListener(v->open(session,false));
     }
     private void delete(EpubConversionCoordinator.Session session){new AlertDialog.Builder(this)
         .setMessage("删除此任务的源快照和私有 EPUB？已保存到外部的文件不受影响。")

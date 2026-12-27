@@ -78,7 +78,6 @@ public class MainActivity extends ThemedActivity {
     private boolean exportSigned;
     private Uri pendingPickerDestination;
     private int pendingPickerKind;
-    private ReaderSourceLink pendingSource;
     private Dialog documentDialog,readerDialog;
     private DocumentDialogs.TaskDialog importDialog;
     private String readerQuery="";
@@ -717,7 +716,28 @@ public class MainActivity extends ThemedActivity {
     }
     private String safeMessage(Throwable failure){String message=failure==null?null:failure.getMessage();return message==null||message.trim().isEmpty()?"操作未完成，请检查本机存储后重试。":message;}
 
-    private boolean handleInternalJump(Intent intent){if(intent==null||!intent.hasExtra("docId"))return false;String id=intent.getStringExtra("docId");int page=(int)Math.max(0,Math.min(Integer.MAX_VALUE,longExtra(intent,"page",0)));long notePageId=longExtra(intent,"notePageId",0);LibraryItem target=null;for(LibraryItem item:docs)if(item.id.equals(id)){target=item;break;}setIntent(new Intent(this,MainActivity.class));if(target==null||target.isTrashed()){toast(target==null?"来源文档已不存在":"来源文档位于最近删除，请先恢复");return true;}if(target.isNote()){target.opened=System.currentTimeMillis();if(!save())return true;lastOpenedNoteId=target.id;Intent note=new Intent(this,NoteActivity.class).putExtra("id",target.id).putExtra("name",target.name).putExtra("page",Math.max(0,page));if(notePageId>0)note.putExtra("notePageId",notePageId);startActivity(note);NoteMotion.applyActivityTransition(this,true);}else{target.page=Math.max(0,Math.min(page,target.pages-1));open(target);if(pdfView!=null)pdfView.jumpTo(target.page);}return true;}
+    private LibraryItem findDocument(String id){
+        for(LibraryItem item:docs)if(item.id.equals(id))return item;
+        return null;
+    }
+    private boolean handleInternalJump(Intent intent){
+        if(intent==null||!intent.hasExtra("docId"))return false;
+        LibraryItem target=findDocument(intent.getStringExtra("docId"));
+        int page=(int)Math.max(0,Math.min(Integer.MAX_VALUE,longExtra(intent,"page",0)));
+        long notePageId=longExtra(intent,"notePageId",0);
+        setIntent(new Intent(this,MainActivity.class));
+        if(target==null||target.isTrashed()){
+            toast(target==null?"来源文档已不存在":"来源文档位于最近删除，请先恢复");return true;
+        }
+        if(target.isNote()){
+            target.opened=System.currentTimeMillis();if(!save())return true;
+            lastOpenedNoteId=target.id;
+            Intent note=new Intent(this,NoteActivity.class).putExtra("id",target.id).putExtra("name",target.name).putExtra("page",page);
+            if(notePageId>0)note.putExtra("notePageId",notePageId);
+            startActivity(note);NoteMotion.applyActivityTransition(this,true);
+        }else open(target,page,Float.NaN);
+        return true;
+    }
     private long longExtra(Intent intent,String key,long fallback){if(intent==null||intent.getExtras()==null)return fallback;Object value=intent.getExtras().get(key);if(value instanceof Number)return ((Number)value).longValue();if(value instanceof String)try{return Long.parseLong(((String)value).trim());}catch(NumberFormatException ignored){}return fallback;}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(!initialized||inserting!=null&&!inserting.finished)return;
         final int viewGeneration=generation;final Context app=getApplicationContext();worker.execute(()->{LibraryStore.State ready=LibraryStore.loadFresh(app);runOnUiThread(()->{
@@ -730,8 +750,7 @@ public class MainActivity extends ThemedActivity {
         try{ReaderSourceLink source=ReaderSourceLink.parse(intent.getDataString());for(LibraryItem doc:docs)if(!doc.isNote()&&doc.id.equals(source.documentId)){
             if(doc.isTrashed()){toast("来源文档位于最近删除，请先恢复");return true;}
             if(source.page>=doc.pages){toast("来源页面已不存在");return true;}
-            if(current!=null&&current.id.equals(doc.id)&&pdfView!=null){pendingSource=source;pdfView.jumpTo(source.page);}
-            else{pendingSource=source;doc.page=source.page;open(doc);}return true;
+            open(doc,source.page,source.y);return true;
         }toast("来源文档已不在本机文档库");}catch(IllegalArgumentException invalid){toast("来源链接无效");}return true;
     }
     private void handleIncomingIntent(Intent intent){if(intent==null)return;Uri uri=null;CharSequence shared=null;if(Intent.ACTION_VIEW.equals(intent.getAction()))uri=intent.getData();else if(Intent.ACTION_SEND.equals(intent.getAction())){uri=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(uri==null)shared=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);}if(uri!=null)offerImport(uri);else if(shared!=null&&canStartImport()){String name="分享文字-"+new java.text.SimpleDateFormat("yyyyMMdd-HHmm",Locale.CHINA).format(new Date())+".txt";beginImportOffer(new PendingImportOffer(null,shared.toString(),name,true));}setIntent(new Intent(this,MainActivity.class));}
@@ -822,13 +841,23 @@ public class MainActivity extends ThemedActivity {
         IconButton b=new IconButton(this,kind,label);b.setOnClickListener(action);return b;
     }
     private void addIcon(LinearLayout row,IconButton button){row.addView(button,new LinearLayout.LayoutParams(UiMetrics.touch(this),UiMetrics.touch(this)));}
-    private void open(LibraryItem d) {
-        if(d==null||d.isTrashed())return;
+    private void open(LibraryItem item){open(item,-1,Float.NaN);}
+    private void open(LibraryItem item,int page,float anchorY) {
+        if(item==null||item.isTrashed())return;
         captureLibraryAnchor();
+        if(inserting!=null&&!inserting.finished&&!item.isNote()){toast("正在插入页面，请稍候");return;}
+        if(page>=0&&current!=null&&current.id.equals(item.id)&&pdfView!=null){
+            int target=Math.max(0,Math.min(page,current.pages-1));
+            if(Float.isNaN(anchorY))pdfView.jumpTo(target);else pdfView.jumpTo(target,anchorY);
+            return;
+        }
         if(current!=null&&!flushPageSave())return;
+        // Flushing a previous document can replace every LibraryItem in docs.
+        final LibraryItem d=findDocument(item.id);
+        if(d==null||d.isTrashed())return;
         if(d.isNote()){d.opened=System.currentTimeMillis();if(!save())return;lastOpenedNoteId=d.id;startActivity(new Intent(this,NoteActivity.class).putExtra("id",d.id).putExtra("name",d.name));NoteMotion.applyActivityTransition(this,true);return;}
-        if(inserting!=null&&!inserting.finished){toast("正在插入页面，请稍候");return;}
-        generation++;releaseView();current=d;readerQuery="";headerCollapsed=false;requestedPage=d.page;
+        generation++;releaseView();current=d;readerQuery="";headerCollapsed=false;
+        requestedPage=page<0?d.page:Math.max(0,Math.min(page,d.pages-1));
         PdfInsertJob retained=INSERTIONS.get(d.id);
         if(retained!=null){attachInsertion(retained);return;}
         pdfOpening=true;showReaderWait("正在打开文档…","正在准备页面与批注");
@@ -838,16 +867,17 @@ public class MainActivity extends ThemedActivity {
             try{acquired=DocumentEditLease.acquire(app,d.id);}catch(IOException|RuntimeException problem){failure=problem;}
             final DocumentEditLease ready=acquired;final Throwable problem=failure;
             runOnUiThread(()->{
-                if(dead||generation!=openingGeneration||current!=d){if(ready!=null)ready.close();return;}
+                if(dead||generation!=openingGeneration||current==null||!current.id.equals(d.id)){if(ready!=null)ready.close();return;}
                 pdfOpening=false;
                 if(problem!=null){showReaderOpenFailure(safeMessage(problem));return;}
-                editLease=ready;d.opened=System.currentTimeMillis();
+                editLease=ready;current.opened=System.currentTimeMillis();
+                if(page>=0)current.page=Math.max(0,Math.min(page,current.pages-1));
                 if(!save()){releaseView();showReaderOpenFailure("资料库暂时不可写，请返回后重试");return;}
-                buildReader(d);
+                buildReader(current,page>=0,anchorY);
             });
         });
     }
-    private void buildReader(LibraryItem d){
+    private void buildReader(LibraryItem d,boolean explicitPage,float anchorY){
         CrashDiagnostics.markStage("阅读器");setupRoot();final String openId=d.id;final int openGeneration=generation;
         LinearLayout header=row();header.setPadding(dp(8),dp(AppColors.isClassic()?3:9),dp(8),dp(AppColors.isClassic()?3:9));header.setBackgroundColor(AppColors.isClassic()?AppColors.SURFACE:AppColors.BACKGROUND);
         addIcon(header,icon("back","返回文档库",v->showLibrary()));
@@ -874,7 +904,7 @@ public class MainActivity extends ThemedActivity {
         annotationTools();
         FrameLayout canvas=new FrameLayout(this);
         pdfView=new PdfReaderView(this,file(d),getFilesDir(),d.id,d.pages,d.page,worker,new PdfReaderView.Host(){
-            @Override public void changed(int page){if(dead||generation!=openGeneration||current==null||!openId.equals(current.id))return;requestedPage=page;if(pdfPageSidebar!=null)pdfPageSidebar.setCurrentPage(page);if(current.page!=page){current.page=page;schedulePageSave();}updateInkTools();if(pendingSource!=null&&pendingSource.documentId.equals(openId)&&pendingSource.page==page){ReaderSourceLink source=pendingSource;pendingSource=null;pdfView.jumpTo(source.page,source.y);}}
+            @Override public void changed(int page){if(dead||generation!=openGeneration||current==null||!openId.equals(current.id))return;requestedPage=page;if(pdfPageSidebar!=null)pdfPageSidebar.setCurrentPage(page);if(current.page!=page){current.page=page;schedulePageSave();}updateInkTools();}
             @Override public void error(String message){if(!dead)toast(message);}
             @Override public void colorPicked(int picked){if(dead||current==null||!openId.equals(current.id))return;if(ToolPreferences.pdfToolName(inkMode)==null)selectInkMode(1);inkColor=picked;rememberColor();applyTool();toast("已提取 "+hex(inkColor));}
             @Override public void readingScrolled(){if(!dead&&current!=null&&openId.equals(current.id))setHeaderCollapsed(true);}
@@ -887,7 +917,8 @@ public class MainActivity extends ThemedActivity {
         readerActions.setAdvancedToolSelection(tool->{if(pdfView!=null&&current!=null&&current.id.equals(openId)){selectInkMode(tool);if(tool==4)penSettings(tool,colorButton);}});
         applyReaderUndoGesture();
         pdfView.setHorizontalPaging(horizontalPaging);
-        if(pendingReaderViewport!=null&&d.id.equals(pendingReaderViewportId)){pdfView.restoreViewport(pendingReaderViewport);pendingReaderViewport=null;pendingReaderViewportId="";}
+        if(pendingReaderViewport!=null&&d.id.equals(pendingReaderViewportId)){if(!explicitPage)pdfView.restoreViewport(pendingReaderViewport);pendingReaderViewport=null;pendingReaderViewportId="";}
+        if(!Float.isNaN(anchorY))pdfView.jumpTo(d.page,anchorY);
         canvas.addView(pdfView,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout pager=row();pager.setPadding(dp(4),dp(AppColors.isClassic()?0:5),dp(4),dp(AppColors.isClassic()?0:5));pager.setBackground(shape(AppColors.SURFACE,AppColors.isClassic()?24:16));pager.setElevation(dp(AppColors.isClassic()?4:1));
         prev=icon("up","上一页，也可向右滑动",v->render(requestedPage-1));next=icon("down","下一页，也可向左滑动",v->render(requestedPage+1));addIcon(pager,prev);

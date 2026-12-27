@@ -186,10 +186,33 @@ public final class NoteCanvasView extends View {
     /** Moves selected objects to the bottom of the page's drawing order. */
     public void sendSelectionBackward(){reorderSelection(false);}
     private void reorderSelection(boolean top){if(readOnly)return;finishGesture();Set<Long> ids=selectedIds();if(ids.isEmpty())return;ArrayList<NoteDocument.Item> chosen=new ArrayList<>(),other=new ArrayList<>();for(NoteDocument.Item item:document.items())(ids.contains(item.id)?chosen:other).add(item);ArrayList<NoteDocument.Item> next=new ArrayList<>(document.items().size());next.addAll(top?other:chosen);next.addAll(top?chosen:other);if(!next.equals(document.items())){document.applyItems(next);changed();}}
-    public void scaleSelection(float factor){if(readOnly)return;finishGesture();Set<Long> ids=selectedIds();if(ids.isEmpty()||Float.isNaN(factor)||Float.isInfinite(factor)||factor<=0)return;double[] bounds=NoteEditorOps.bounds(document.items(),ids);if(bounds==null)return;double x=(bounds[0]+bounds[2])/2,y=(bounds[1]+bounds[3])/2;applySelectionScale(ids,x,y,Math.max(.25,Math.min(4,factor)));}
-    private void applySelectionScale(Set<Long> ids,double x,double y,double factor){
-        if(!document.infinite()){double[] box=NoteEditorOps.bounds(document.items(),ids);if(box==null)return;double max=Double.POSITIVE_INFINITY;for(double v:new double[]{box[0],document.width-box[2],box[1],document.height-box[3]})if(v<0)max=Math.min(max,1);if(factor>1){double halfW=Math.max(x-box[0],box[2]-x),halfH=Math.max(y-box[1],box[3]-y);max=Math.min((Math.min(x,document.width-x))/Math.max(.001,halfW),(Math.min(y,document.height-y))/Math.max(.001,halfH));factor=Math.min(factor,max);} }
-        if(factor<=0||Math.abs(factor-1)<.000001)return;ArrayList<NoteDocument.Item> next=new ArrayList<>();try{for(NoteDocument.Item item:document.items()){NoteDocument.Item candidate=ids.contains(item.id)?scaledItem(item,x,y,factor):item;if(ids.contains(item.id)&&!fitsFiniteText(candidate)){host.error("缩放后文本超出当前纸张");return;}next.add(candidate);}document.applyItems(next);changed();}catch(IllegalArgumentException error){host.error(error.getMessage());}
+    public void scaleSelection(float requested){
+        if(readOnly)return;
+        finishGesture();
+        Set<Long> ids=selectedIds();
+        if(ids.isEmpty()||Float.isNaN(requested)||Float.isInfinite(requested)||requested<=0)return;
+        double[] bounds=NoteEditorOps.bounds(document.items(),ids);
+        if(bounds==null)return;
+        double x=(bounds[0]+bounds[2])/2,y=(bounds[1]+bounds[3])/2;
+        double factor=clamp(requested,.25,4);
+        if(!document.infinite()&&factor>1){
+            double horizontalLimit=Math.min(x,document.width-x)/Math.max(.001,(bounds[2]-bounds[0])/2);
+            double verticalLimit=Math.min(y,document.height-y)/Math.max(.001,(bounds[3]-bounds[1])/2);
+            factor=Math.min(factor,Math.max(1,Math.min(horizontalLimit,verticalLimit)));
+        }
+        if(Math.abs(factor-1)<.000001)return;
+        ArrayList<NoteDocument.Item> next=new ArrayList<>(document.items().size());
+        try{
+            for(NoteDocument.Item item:document.items()){
+                if(ids.contains(item.id)){
+                    item=scaledItem(item,x,y,factor);
+                    if(!fitsFiniteText(item)){host.error("缩放后文本超出当前纸张");return;}
+                }
+                next.add(item);
+            }
+            document.applyItems(next);
+            changed();
+        }catch(IllegalArgumentException error){host.error(error.getMessage());}
     }
     private Set<Long> selectedIds(){if(!selection.isEmpty())return new LinkedHashSet<>(selection);if(selected!=0&&document.find(selected)!=null)return Collections.singleton(selected);return Collections.emptySet();}
     public void duplicatePage(){if(readOnly)return;finishGesture();syncViewport();try{document.duplicatePage();selected=0;selection.clear();focusNewPage();persistPageChange();host.pageAdded();}catch(IllegalStateException|IllegalArgumentException error){host.error(error.getMessage());}}
@@ -515,7 +538,7 @@ public final class NoteCanvasView extends View {
         else{
             double ax=groupBounds[0],ay=groupBounds[1];double original=Math.hypot(groupBounds[2]-ax,groupBounds[3]-ay);
             factor=original<.001?1:clamp(Math.hypot(x-ax,y-ay)/original,.25,4);
-            if(!document.infinite()){factor=Math.min(factor,Math.min((document.width-ax)/Math.max(.001,groupBounds[2]-ax),(document.height-ay)/Math.max(.001,groupBounds[3]-ay)));}
+            if(!document.infinite()&&factor>1){factor=Math.min(factor,Math.max(1,Math.min((document.width-ax)/Math.max(.001,groupBounds[2]-ax),(document.height-ay)/Math.max(.001,groupBounds[3]-ay))));}
         }
         LinkedHashMap<Long,NoteDocument.Item> next=new LinkedHashMap<>();
         try{for(NoteDocument.Item item:groupOriginal.values()){NoteDocument.Item candidate=actionMode==7?NoteEditorOps.translated(item,dx,dy):scaledItem(item,groupBounds[0],groupBounds[1],factor);if(!fitsFiniteText(candidate))return;next.put(item.id,candidate);}groupPreview.clear();groupPreview.putAll(next);}catch(IllegalArgumentException ignored){}

@@ -1,7 +1,6 @@
 package cn.qingyue.pdf;
 
 import android.content.Context;
-import android.util.AtomicFile;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import java.io.*;
 import java.nio.charset.StandardCharsets;

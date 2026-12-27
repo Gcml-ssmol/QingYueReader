@@ -54,6 +54,17 @@ public final class NoteActivity extends ThemedActivity {
     private static final ExecutorService LOADS = Executors.newSingleThreadExecutor();
     private static final ConcurrentHashMap<String, ExportJob> EXPORT_JOBS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, ImageJob> IMAGE_JOBS = new ConcurrentHashMap<>();
+    /** Keep the in-memory undo history and page identities under the same exclusive edit lease. */
+    private static final class RetainedEditor {
+        final String noteId;
+        final NoteDocument document;
+        final DocumentEditLease lease;
+        RetainedEditor(String noteId,NoteDocument document,DocumentEditLease lease){
+            this.noteId=noteId;
+            this.document=document;
+            this.lease=lease;
+        }
+    }
     private String noteId, name, tool = "pen";
     private NoteDocument document;
     private DocumentEditLease editLease;
@@ -117,6 +128,16 @@ public final class NoteActivity extends ThemedActivity {
         if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); pendingExport = state.getString("pendingExport"); sourceConsumed=state.getBoolean("sourceConsumed",false); readOnly=state.getBoolean("readOnly",false);pendingImagePageToken=state.getString("pendingImagePageToken");textDraft=readTextDraft(state); }
         if (colorTool(tool)) color = ToolPreferences.color(preferences, tool, "color", common.getInt("inkColor", ToolPreferences.BLACK));
         root = NoteDialogs.column(this); root.setBackgroundColor(AppColors.BACKGROUND); root.setFitsSystemWindows(true); setContentView(root);
+        RetainedEditor retained=(RetainedEditor)getLastNonConfigurationInstance();
+        if(retained!=null){
+            if(retained.noteId.equals(noteId)){
+                document=retained.document;
+                editLease=retained.lease;
+                finishNoteLoading(state);
+                return;
+            }
+            retained.lease.close();
+        }
         try { editLease=DocumentEditLease.acquireExclusive(this,noteId); }
         catch (Exception failure) {
             if(editLease!=null){editLease.close();editLease=null;}
@@ -743,7 +764,8 @@ public final class NoteActivity extends ThemedActivity {
 
     private void pickImage() {
         if (canvas == null || readOnly || IMAGE_JOBS.containsKey(noteId)) return;
-        dismissPopup(); canvas.finishGesture(); canvas.save();
+        dismissPopup();
+        if(!canvas.save())return;
         pendingImagePageToken=document.pageToken(document.currentPage());
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         try {startActivityForResult(intent, PICK_IMAGE);} catch (android.content.ActivityNotFoundException exception) {pendingImagePageToken=null;showDialog(ReaderDialogs.message(this, "无法选择图片", "设备没有可用的文件选择器。", true));}
@@ -769,8 +791,8 @@ public final class NoteActivity extends ThemedActivity {
         }
         if(request!=PICK_IMAGE)return;
         String targetPage=pendingImagePageToken;pendingImagePageToken=null;
-        if(result!=RESULT_OK||data==null||data.getData()==null||canvas==null)return;
-        if(targetPage==null||document.pageIndex(targetPage)<0){toast("原页面已变化，图片导入已取消，请重新选择图片");return;}
+        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(canvas==null||targetPage==null||document.pageIndex(targetPage)<0){toast("未能恢复原页面，请在目标页重新选择图片");return;}
         final Uri uri = data.getData(); final Context app = getApplicationContext();
         ImageJob job = new ImageJob(noteId,targetPage); job.owner = new WeakReference<>(this);
         if (IMAGE_JOBS.putIfAbsent(noteId, job) != null) return;
@@ -874,11 +896,23 @@ public final class NoteActivity extends ThemedActivity {
         }
         discardClosedTextEditor();if(textDraft!=null&&draftContent==null)showTextDraft();consumeImage();
     }
-    @Override protected void onPause() {resumed = false; undoNotice.dismiss();pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup();discardClosedTextEditor();captureTextDraft();if(textDialogSession!=null){textDialogLifecycle.pause(textDialogSession);textDialogSession=null;clearTextUi();}if (dialog != null) {Dialog closing=dialog;dialog=null;closing.dismiss();}if (canvas != null) {canvas.finishGesture(); if(canvas.save())syncLibraryPages();} super.onPause();}
+    @Override protected void onPause() {resumed = false; undoNotice.dismiss();pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup();discardClosedTextEditor();captureTextDraft();if(textDialogSession!=null){textDialogLifecycle.pause(textDialogSession);textDialogSession=null;clearTextUi();}if (dialog != null) {Dialog closing=dialog;dialog=null;closing.dismiss();}if(canvas!=null&&canvas.save())syncLibraryPages();super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state) {writeTextDraft(state);super.onSaveInstanceState(state); state.putString("tool", tool);state.putBoolean("readOnly",readOnly); state.putBoolean("collapsed", headerCollapsed); state.putBoolean("pagesExpanded",pagesExpanded); state.putString("pendingExport", pendingExport);state.putBoolean("sourceConsumed",sourceConsumed);state.putLong("pendingSourceItemId",pendingSourceItemId);state.putString("pendingImagePageToken",pendingImagePageToken);if(document!=null)state.putInt("currentPage",document.currentPage());}
     /** Saves before the return transition starts, so onPause finds nothing left to write while it animates. */
-    @Override public void finish(){if(!destroyed&&canvas!=null){canvas.finishGesture();if(canvas.save())syncLibraryPages();}super.finish();}
+    @Override public void finish(){
+        if(!destroyed&&canvas!=null){
+            if(!canvas.save())return;
+            syncLibraryPages();
+        }
+        super.finish();
+    }
     @Override protected void onNewIntent(Intent incoming){super.onNewIntent(incoming);setIntent(incoming);if(canvas!=null&&noteId.equals(incoming.getStringExtra("id"))&&incoming.hasExtra("page")){int page=incoming.getIntExtra("page",-1);if(page>=0&&page<document.pageCount())canvas.selectPage(page);}}
+    @Override public Object onRetainNonConfigurationInstance(){
+        if(document==null||editLease==null||isFinishing())return null;
+        RetainedEditor retained=new RetainedEditor(noteId,document,editLease);
+        editLease=null;
+        return retained;
+    }
     @Override protected void onDestroy() {
         destroyed = true; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.dispose(); canvas = null;}
         if(editLease!=null){editLease.close();editLease=null;}

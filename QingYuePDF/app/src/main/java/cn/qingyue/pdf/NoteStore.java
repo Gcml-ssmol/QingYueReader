@@ -78,19 +78,17 @@ public final class NoteStore {
         AtomicFile atomic=new AtomicFile(file);FileOutputStream out=atomic.startWrite();
         try{NoteInkFile.write(out,doc,count);atomic.finishWrite(out);}
         catch(IOException|RuntimeException failure){atomic.failWrite(out);throw failure;}
-        requireCommitted(file);
-    }
-    private static void requireCommitted(File file)throws IOException{
-        // Framework AtomicFile can log a failed rename instead of throwing. Never advance the
-        // pair or mark the revision durable while the staging or legacy rollback file remains.
-        if(!file.isFile()||new File(file+".new").exists()||new File(file+".bak").exists())
-            throw new IOException("笔记文件尚未提交："+file.getName());
+        AtomicCommit.require(file);
     }
     private static void promoteInk(File dir,File prepared){
         if(!prepared.isFile())return;
         // Same-directory rename replaces atomically on Android. On filesystems that disallow
         // replacement the exact-hash file continues to work across an interrupted promotion.
         File canonical=new File(dir,NoteInkFile.NAME);
+        // AtomicFile.openRead restores a legacy rollback ahead of its base. Keep the
+        // hash-matched staging file authoritative until that rollback is superseded.
+        File rollback=new File(canonical+".bak");
+        if(rollback.exists()&&!rollback.delete())return;
         if(!prepared.renameTo(canonical)){
             if(!canonical.isFile()||!canonical.delete()||!prepared.renameTo(canonical))return;
         }
@@ -128,7 +126,8 @@ public final class NoteStore {
         File dir=directory(c,id);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("无法创建笔记目录");
         int count=NoteInkFile.count(snapshot);
         File[] staged=count==0?stagedInk(dir):null;
-        boolean needsInk=count!=0||new File(dir,NoteInkFile.NAME).exists()||(staged!=null&&staged.length!=0);
+        File ink=new File(dir,NoteInkFile.NAME);
+        boolean needsInk=count!=0||ink.exists()||new File(ink+".bak").exists()||(staged!=null&&staged.length!=0);
         MessageDigest hash=needsInk?NoteInkFile.digest():null;
         File primary=file(c,id);
         AtomicFile atomic=new AtomicFile(primary);FileOutputStream out=atomic.startWrite();
@@ -141,7 +140,7 @@ public final class NoteStore {
             }
             atomic.finishWrite(out);
         }catch(IOException|RuntimeException failure){atomic.failWrite(out);throw failure;}
-        requireCommitted(primary);
+        AtomicCommit.require(primary);
         if(prepared!=null)promoteInk(dir,prepared);
         markSaved(k,snapshot);
         if(pending.get(k)==snapshot)pending.remove(k);

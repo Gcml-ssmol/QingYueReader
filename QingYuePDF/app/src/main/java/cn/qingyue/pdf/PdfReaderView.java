@@ -67,10 +67,10 @@ public final class PdfReaderView extends View {
     private float sampleX,sampleY,cursorX,cursorY;
     private boolean penOnly=true;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG),pen=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path path=new Path();
     private final InkStrokeRenderer.Cache strokeCache=new InkStrokeRenderer.Cache();
     private final UndoNotice undoNotice = new UndoNotice();
     private final RectF bitmapDestination=new RectF();
+    private final RectF selectionBounds=new RectF();
     private final InkInput.Router penRouter=new InkInput.Router();
     private final PalmEvents palmEvents;
     private boolean twoFingerTwice;
@@ -84,7 +84,8 @@ public final class PdfReaderView extends View {
     private InkPage localEraseDraft;
     private boolean wholeErasing;
     private List<Integer> selectedInk=Collections.emptyList();private PageState selectedInkPage;
-    private List<InkPage.Stroke> moveOriginal;private boolean movingSelection;private float moveStartX,moveStartY;
+    private List<InkPage.Stroke> selectionSnapshot, editSnapshot;
+    private boolean movingSelection;private float moveStartX,moveStartY;
     private float eraseX,eraseY,draftWidth;
     private int draftColor;
     private float downX,downY,lastX,lastY,initialPan,initialMaxPan;
@@ -94,7 +95,6 @@ public final class PdfReaderView extends View {
     private boolean twoFingerUndoEnabled=true,navigationActive,scrollReported,horizontalHidePending;
     private float gestureViewY,scrolledPixels;
     private final ArrayList<MotionEvent> pendingFingerInk=new ArrayList<>();
-    private float focusX,focusY,distance;
     private VelocityTracker velocity;
     private float flingVelocity;
     private long lastFrame;
@@ -200,9 +200,14 @@ public final class PdfReaderView extends View {
     public void beginTextPlacement(){finishGesture();stopFling();cancelTextSelection();placingText=true;invalidate();}
     public void cancelTextPlacement(){placingText=false;touchedTextBox=null;invalidate();}
     public boolean isPlacingText(){return placingText;}
-    public boolean hasInkSelection(){return selectedInkPage!=null&&!selectedInk.isEmpty();}
-    public void clearInkSelection(){selectedInk=Collections.emptyList();selectedInkPage=null;moveOriginal=null;movingSelection=false;invalidate();}
-    public boolean copyInkSelection(){if(!hasInkSelection())return false;List<Integer> copied=selectedInkPage.ink.copy(selectedInk,.018f,.018f);selectedInk=copied;persist(selectedInkPage);invalidate();return !copied.isEmpty();}
+    public boolean hasInkSelection(){return selectedInkPage!=null&&selectedInkPage==cache.get(selectedPage)&&selectedInkPage.ink.strokes()==selectionSnapshot;}
+    public void clearInkSelection(){selectedInk=Collections.emptyList();selectedInkPage=null;selectionSnapshot=null;invalidate();}
+    public boolean copyInkSelection(){
+        if(!hasInkSelection())return false;
+        try{selectedInk=selectedInkPage.ink.copy(selectedInk,.018f,.018f);}
+        catch(IllegalArgumentException limit){host.error("复制后将超过本页批注容量");return false;}
+        selectionSnapshot=selectedInkPage.ink.strokes();persist(selectedInkPage);return true;
+    }
     public boolean deleteInkSelection(){if(!hasInkSelection())return false;PageState page=selectedInkPage;boolean changed=page.ink.delete(selectedInk);clearInkSelection();if(changed)persist(page);return changed;}
     public float previewDiameter(float normalizedWidth){return normalizedWidth*pageWidth();}
     public void setTwoFingerUndoEnabled(boolean enabled){twoFingerUndoEnabled=enabled;twoFingerTap.reset();palmEvents.resetRepeat();discardPendingFingerInk();}
@@ -230,7 +235,6 @@ public final class PdfReaderView extends View {
             if (fromGesture) host.error("当前页面没有可撤销的笔画");
             return;
         }
-        InkHistoryRegistry.touch(page.key);
         persist(page);
         if (fromGesture) {
             long revision = page.revision;
@@ -241,15 +245,14 @@ public final class PdfReaderView extends View {
                     && history.nextRedoSnapshot() == target, this::redo);
         }
     }
-    public void redo(){finishGesture();cancelPageAnimation();if(canRedo()&&cache.get(selectedPage).ink.redo()){InkHistoryRegistry.touch(cache.get(selectedPage).key);persist(cache.get(selectedPage));}}
+    public void redo(){finishGesture();cancelPageAnimation();PageState page=cache.get(selectedPage);if(page!=null&&page.readable&&page.ink.redo())persist(page);}
     public void clearPage(int page){finishGesture();PageState p=cache.get(page);if(p!=null&&p.readable&&!p.ink.strokes().isEmpty()){InkStore.prepareClear(p.key,p.ink.strokes());p.ink.clear();persist(p);}}
-    public boolean canRestoreLastClear(int page){PageState p=cache.get(page);String key=p==null?docId+"-"+page:p.key;return page>=0&&page<count&&InkStore.hasClearRecovery(directory,key);}
+    public boolean canRestoreLastClear(int page){PageState p=cache.get(page);return p!=null&&p.readable&&InkStore.hasClearRecovery(directory,p.key);}
     public void restoreLastClear(int page){
-        if(page<0||page>=count||disposed)return;finishGesture();final PageState state=session(page);state.status="正在恢复清空前批注";notifyHost();
+        if(disposed)return;finishGesture();final PageState state=cache.get(page);if(state==null||!state.readable)return;state.status="正在恢复清空前批注";notifyHost();
         worker.execute(()->{try{final List<InkPage.Stroke> restored=InkStore.loadClearRecovery(directory,state.key);main.post(()->{
-                    if(disposed)return;List<InkPage.Stroke> current=state.ink.strokes();ArrayList<InkPage.Stroke> merged=new ArrayList<>(InkPage.sameContent(restored,current)?current:restored);
-                    // Never discard strokes written after clear while the recovery read was in flight.
-                    if(!InkPage.sameContent(restored,current))merged.addAll(current);try{state.ink.replace(merged);}catch(IllegalArgumentException tooLarge){state.status="恢复失败：合并后批注过多";notifyHost();host.error("清空前后的批注总量过大，未覆盖当前内容");return;}
+                    if(disposed)return;
+                    try{state.ink.restoreCleared(restored);}catch(IllegalArgumentException tooLarge){state.status="恢复失败：合并后批注过多";notifyHost();host.error("清空前后的批注总量过大，未覆盖当前内容");return;}
                     state.readable=true;InkHistoryRegistry.put(state.key,state.ink);List<InkPage.Stroke> snapshot=state.ink.strokes();long version=++state.revision;long storageRevision=InkStore.stage(state.key,snapshot);state.status="正在保存恢复结果";notifyHost();invalidate();
                     worker.execute(()->{boolean ok=true;try{ok=InkStore.consumeClearRecovery(directory,state.key,storageRevision);if(ok)notifyInkSaved();}catch(IOException|RuntimeException problem){ok=false;}final boolean saved=ok;main.post(()->{if(disposed)return;if(state.revision==version)state.status=saved?"已恢复清空前批注":"恢复内容尚未保存，点此重试";notifyHost();if(!saved)host.error("恢复内容未能保存，请保留页面并重试");});});
                 });}
@@ -303,15 +306,17 @@ public final class PdfReaderView extends View {
         applyFocusedZoom((float)ZoomLimits.clamp(percent/100.0),focusX,focusY,anchorX,anchorY);
     }
     public void jumpTo(int page){
-        if(page<0||page>=count||disposed)return;
-        finishGesture();stopFling();cancelPageAnimation();cancelDetailRequests();initialPage=page;selectedPage=page;pendingY=Float.NaN;positionPending=true;
-        applyPendingPosition();
+        requestJump(page,Float.NaN);
     }
     /** Immediately positions a page-coordinate y near the upper third of the viewport. */
     public void jumpTo(int page,float normalizedY){
-        if(page<0||page>=count||disposed||Float.isNaN(normalizedY)||Float.isInfinite(normalizedY))return;
+        if(!Float.isNaN(normalizedY)&&!Float.isInfinite(normalizedY))requestJump(page,normalizedY);
+    }
+    private void requestJump(int page,float normalizedY){
+        if(page<0||page>=count||disposed)return;
         if(page!=selectedPage)cancelTextPlacement();
-        finishGesture();stopFling();cancelPageAnimation();cancelDetailRequests();initialPage=page;selectedPage=page;pendingY=normalizedY;positionPending=true;
+        finishGesture();stopFling();cancelPageAnimation();cancelDetailRequests();
+        pendingViewport=null;initialPage=page;selectedPage=page;pendingY=normalizedY;positionPending=true;
         applyPendingPosition();
     }
     private void applyPendingPosition(){
@@ -409,7 +414,7 @@ public final class PdfReaderView extends View {
         if(updateSelection&&writing==null){int next=layout.pageAt(scroll+ReaderViewportMath.selectionProbe(viewport()));if(next!=selectedPage){cancelDetailRequests();selectedPage=next;notifyHost();}}
         invalidate();requestPage();
     }
-    private void notifyHost(){undoNotice.refresh();if(!disposed)host.changed(selectedPage);}
+    private void notifyHost(){if(selectedInkPage!=null&&!hasInkSelection())clearInkSelection();undoNotice.refresh();if(!disposed)host.changed(selectedPage);}
     private int[] visible(){return horizontalPaging?new int[]{selectedPage,selectedPage}:layout.visibleRange(scroll,viewport());}
     private PageState session(int page){PageState state=cache.get(page);if(state==null){state=new PageState(page,docId+"-"+page);InkPage retained=InkHistoryRegistry.get(state.key);if(retained!=null){state.ink=retained;state.readable=true;state.status=InkStore.pending.containsKey(state.key)?"未保存，点此重试":"已保存";}cache.put(page,state);}return state;}
     private boolean needsPreview(int page){PageState state=cache.get(page);return state==null||state.bitmap==null&&!state.previewLoading&&!state.failed;}
@@ -440,7 +445,10 @@ public final class PdfReaderView extends View {
                 loading=false;state.previewLoading=false;if(disposed){if(readyBitmap!=null)readyBitmap.recycle();return;}
                 if(readyRatio>0)recalibratePage(page,readyRatio);
                 if(readyBitmap!=null){state.bitmap=readyBitmap;state.failed=false;}else if(state.bitmap==null)state.failed=renderFailed;
-                if(loadInk&&!state.readable){if(readyReadable){state.ink=new InkPage(readyInk==null?Collections.emptyList():readyInk);InkHistoryRegistry.put(state.key,state.ink);state.readable=true;state.status=InkStore.pending.containsKey(state.key)?"未保存，点此重试":"已保存";}else state.readable=false;}
+                if(loadInk&&!state.readable){
+                    InkPage shared=readyReadable?InkHistoryRegistry.open(state.key,readyInk):InkHistoryRegistry.get(state.key);
+                    if(shared!=null){state.ink=shared;state.readable=true;state.status=InkStore.pending.containsKey(state.key)?"未保存，点此重试":"已保存";}
+                }
                 trimCache();notifyHost();invalidate();requestPage();requestDetailSoon();
             });
         });
@@ -529,16 +537,20 @@ public final class PdfReaderView extends View {
     private void persist(PageState p){
         if(disposed)return;
         InkHistoryRegistry.put(p.key,p.ink);List<InkPage.Stroke> snapshot=p.ink.strokes();long version=++p.revision;long storageRevision=InkStore.stage(p.key,snapshot);p.status="保存中";notifyHost();invalidate();
-        worker.execute(()->{boolean ok=true;try{ok=InkStore.saveStaged(directory,p.key,storageRevision);if(ok)notifyInkSaved();}catch(IOException|RuntimeException e){ok=false;}final boolean saved=ok;
-            main.post(()->{if(p.revision==version){p.status=saved?"已保存":"未保存，点此重试";notifyHost();}if(!saved)host.error("批注保存失败，请检查空间并返回对应页点击状态重试");});
+        worker.execute(()->{
+            try{
+                // A newer staged revision or a backup flush can retire this write before the worker starts.
+                if(InkStore.saveStaged(directory,p.key,storageRevision))notifyInkSaved();
+                main.post(()->{if(!disposed&&p.revision==version){p.status=InkStore.pending.containsKey(p.key)?"保存中":"已保存";notifyHost();}});
+            }catch(IOException|RuntimeException problem){
+                main.post(()->{if(!disposed&&p.revision==version&&p.ink.strokes()==snapshot&&InkStore.pending.containsKey(p.key)){
+                    p.status="未保存，点此重试";notifyHost();host.error("批注保存失败，请检查空间并返回对应页点击状态重试");
+                }});
+            }
         });
     }
     private void notifyInkSaved(){
         try{host.inkSaved(docId,System.currentTimeMillis());}catch(RuntimeException ignored){}
-    }
-    private void drawStroke(Canvas c,int color,float width,float[] points){
-        pen.setColor(color);pen.setStrokeWidth(width);if(points.length==2){pen.setStyle(Paint.Style.FILL);c.drawCircle(points[0],points[1],width/2,pen);return;}
-        pen.setStyle(Paint.Style.STROKE);path.reset();path.moveTo(points[0],points[1]);for(int i=2;i<points.length;i+=2)path.lineTo(points[i],points[i+1]);c.drawPath(path,pen);
     }
     private void drawStroke(Canvas canvas,InkPage.Stroke stroke){
         InkStrokeRenderer.draw(canvas,pen,stroke);
@@ -560,14 +572,19 @@ public final class PdfReaderView extends View {
         if(textSelection!=null&&textSelection.page==page)drawBoxes(c,textSelection.boxes,0x663b82f6,true);
         p.inkDrawing.draw(c,pen,strokeCache,p==writing&&erased!=null?erased:p.ink.strokes(),-x/w,-y/w,(getWidth()-x)/w,(getHeight()-y)/w,nightPageDisplay,NightPageDisplay.PAPER);
         if(p==writing&&draft!=null&&!draft.isEmpty()){
-            float[] points=array(draft);if(isShapeMode()&&points.length>=4){int kind=mode==TOOL_LINE?InkPage.KIND_LINE:mode==TOOL_RECTANGLE?InkPage.KIND_RECTANGLE:mode==TOOL_ELLIPSE?InkPage.KIND_ELLIPSE:InkPage.KIND_ARROW;drawDisplayStroke(c,InkPage.shape(kind,draftColor,draftWidth,points[0],points[1],points[2],points[3]));}
-            else if(!isShapeMode())drawDisplayStroke(c,draftStroke());
+            if(isShapeMode()){if(draft.size()>=4)drawDisplayStroke(c,draftShape());}
+            else drawDisplayStroke(c,draftStroke());
         }
-        if(selectedInkPage==p&&!selectedInk.isEmpty())drawInkSelection(c,p==writing&&erased!=null?erased:p.ink.strokes());c.restore();
+        if(selectedInkPage==p&&hasInkSelection())drawInkSelection(c,p==writing&&erased!=null?erased:p.ink.strokes());c.restore();
+    }
+    private boolean measureInkSelection(List<InkPage.Stroke> strokes){
+        float left=Float.MAX_VALUE,top=Float.MAX_VALUE,right=-Float.MAX_VALUE,bottom=-Float.MAX_VALUE;for(int index:selectedInk)if(index>=0&&index<strokes.size())for(int i=0;i<strokes.get(index).points.length;i+=2){float x=strokes.get(index).points[i],y=strokes.get(index).points[i+1];left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);}
+        if(left==Float.MAX_VALUE)return false;
+        selectionBounds.set(left-.008f,top-.008f,right+.008f,bottom+.008f);return true;
     }
     private void drawInkSelection(Canvas canvas,List<InkPage.Stroke> strokes){
-        float left=Float.MAX_VALUE,top=Float.MAX_VALUE,right=-Float.MAX_VALUE,bottom=-Float.MAX_VALUE;for(int index:selectedInk)if(index>=0&&index<strokes.size())for(int i=0;i<strokes.get(index).points.length;i+=2){float x=strokes.get(index).points[i],y=strokes.get(index).points[i+1];left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);}
-        if(left==Float.MAX_VALUE)return;paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(.002f);paint.setColor(0xffd97718);paint.setPathEffect(new DashPathEffect(new float[]{.012f,.008f},0));canvas.drawRoundRect(left-.008f,top-.008f,right+.008f,bottom+.008f,.008f,.008f,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);
+        if(!measureInkSelection(strokes))return;
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(.002f);paint.setColor(0xffd97718);paint.setPathEffect(new DashPathEffect(new float[]{.012f,.008f},0));canvas.drawRoundRect(selectionBounds,.008f,.008f,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);
     }
     private void drawPdfLayer(Canvas c,PageState state,float x,float y,float w,float h,boolean night){
         // Base raster and detail tiles must share the same transform; annotations are drawn later.
@@ -667,10 +684,13 @@ public final class PdfReaderView extends View {
         if(p==null||!p.readable||p.bitmap==null||p.failed)return false;
         double localY=(y-top(page))/pageWidth();float localX=inkX(x);if(localX<0||localX>1||localY<0||localY>layout.height(page))return false;
         writing=p;pressureSamples.begin(pressure);selectedPage=page;cursorX=x;cursorY=y;cursorVisible=eraser||mode==3;notifyHost();
-        if(eraser||mode==TOOL_LOCAL_ERASER){localEraseDraft=new InkPage(p.ink.strokes());erased=new ArrayList<>(p.ink.strokes());eraseX=localX;eraseY=(float)localY;cursorVisible=true;localErase(localX,(float)localY);}
-        else if(mode==TOOL_ERASER){wholeErasing=true;erased=new ArrayList<>(p.ink.strokes());eraseX=localX;eraseY=(float)localY;erase(localX,(float)localY);}
+        editSnapshot=p.ink.strokes();
+        if(eraser||mode==TOOL_LOCAL_ERASER){localEraseDraft=new InkPage(editSnapshot);erased=new ArrayList<>(editSnapshot);eraseX=localX;eraseY=(float)localY;cursorVisible=true;localErase(localX,(float)localY);}
+        else if(mode==TOOL_ERASER){wholeErasing=true;erased=new ArrayList<>(editSnapshot);eraseX=localX;eraseY=(float)localY;erase(localX,(float)localY);}
         else if(mode==TOOL_LASSO){
-            if(selectedInkPage==p&&!selectedInk.isEmpty()){movingSelection=true;moveStartX=localX;moveStartY=(float)localY;moveOriginal=p.ink.strokes();erased=new ArrayList<>(moveOriginal);}
+            if(hasInkSelection()&&measureInkSelection(editSnapshot)&&selectionBounds.contains(localX,(float)localY)){
+                movingSelection=true;moveStartX=localX;moveStartY=(float)localY;erased=new ArrayList<>(editSnapshot);
+            }
             else{clearInkSelection();writing=p;draft=new ArrayList<>();draftColor=0xffd97718;draftWidth=Math.max(.0015f,width);point(localX,(float)localY,1);}
         }else{draft=new ArrayList<>();draftPressure=new ArrayList<>();draftColor=mode==TOOL_MARKER?InkInput.markerColor(color):(color&0xffffff)|(mode==TOOL_PENCIL?0xb0000000:0xff000000);draftWidth=width;point(localX,(float)localY,pressure);}invalidate();return true;
     }
@@ -686,7 +706,10 @@ public final class PdfReaderView extends View {
         catch(IllegalArgumentException limit){host.error("本页笔迹较多，请缩小擦除范围或分次擦除");}
         eraseX=x;eraseY=y;
     }}
-    private void moveSelection(float x,float y){if(!movingSelection||moveOriginal==null||writing==null)return;InkPage preview=new InkPage(moveOriginal);preview.transform(selectedInk,0,0,1,x-moveStartX,y-moveStartY);erased=new ArrayList<>(preview.strokes());}
+    private void moveSelection(float x,float y){
+        if(x==moveStartX&&y==moveStartY){erased=new ArrayList<>(editSnapshot);return;}
+        InkPage preview=new InkPage(editSnapshot);preview.transform(selectedInk,0,0,1,x-moveStartX,y-moveStartY);erased=new ArrayList<>(preview.strokes());
+    }
     private void inkPoint(float x,float y,float pressure){
         if(localEraseDraft!=null)localErase(x,y);
         else if(wholeErasing)erase(x,y);
@@ -700,19 +723,34 @@ public final class PdfReaderView extends View {
         palmEvents.resetRepeat();
         discardPendingFingerInk();twoFingerTap.reset();navigationActive=false;horizontalHidePending=false;
         if(writing!=null)try{
-            if(mode==TOOL_LASSO&&!movingSelection&&draft!=null&&draft.size()>=6){float[] polygon=array(draft);selectedInk=writing.ink.select(polygon);selectedInkPage=selectedInk.isEmpty()?null:writing;}
-            else if(isShapeMode()&&draft!=null&&draft.size()>=4){int kind=mode==TOOL_LINE?InkPage.KIND_LINE:mode==TOOL_RECTANGLE?InkPage.KIND_RECTANGLE:mode==TOOL_ELLIPSE?InkPage.KIND_ELLIPSE:InkPage.KIND_ARROW;writing.ink.add(InkPage.shape(kind,draftColor,draftWidth,draft.get(0),draft.get(1),draft.get(2),draft.get(3)));persist(writing);}
+            if(erased!=null){
+                if(writing.ink.strokes()!=editSnapshot){clearInkSelection();host.error("本页批注已更改，请重新操作");}
+                else if(!erased.equals(editSnapshot)){
+                    writing.ink.replace(erased);
+                    if(movingSelection)selectionSnapshot=writing.ink.strokes();
+                    persist(writing);
+                }
+            }
+            else if(mode==TOOL_LASSO){
+                if(draft!=null&&draft.size()>=6){
+                    selectedInk=writing.ink.select(array(draft));
+                    if(!selectedInk.isEmpty()){selectedInkPage=writing;selectionSnapshot=writing.ink.strokes();}
+                }
+            }
+            else if(isShapeMode()&&draft!=null&&draft.size()>=4){writing.ink.add(draftShape());persist(writing);}
             else if(!isShapeMode()&&draft!=null&&!draft.isEmpty()){writing.ink.add(draftStroke());persist(writing);}
-            else if(erased!=null&&!sameStrokeObjects(erased,writing.ink.strokes())){writing.ink.replace(erased);persist(writing);}
         }
         catch(IllegalArgumentException e){host.error("本页批注已达到容量上限");}
         cancelInk();
     }
     private static float[] array(List<Float> values){float[] result=new float[values.size()];for(int i=0;i<result.length;i++)result[i]=values.get(i);return result;}
     private boolean isShapeMode(){return mode>=TOOL_LINE&&mode<=TOOL_ARROW;}
+    private InkPage.Stroke draftShape(){
+        int kind=mode==TOOL_LINE?InkPage.KIND_LINE:mode==TOOL_RECTANGLE?InkPage.KIND_RECTANGLE:mode==TOOL_ELLIPSE?InkPage.KIND_ELLIPSE:InkPage.KIND_ARROW;
+        return InkPage.shape(kind,draftColor,draftWidth,draft.get(0),draft.get(1),draft.get(2),draft.get(3));
+    }
     private InkPage.Stroke draftStroke(){float[] points=array(draft);float[] pressures=draftPressure!=null&&draftPressure.size()==points.length/2?array(draftPressure):null;return new InkPage.Stroke(draftColor,draftWidth,points,InkPage.KIND_FREEHAND,pressures);}
-    private static boolean sameStrokeObjects(List<InkPage.Stroke> a,List<InkPage.Stroke> b){if(a.size()!=b.size())return false;for(int i=0;i<a.size();i++)if(a.get(i)!=b.get(i))return false;return true;}
-    private void cancelInk(){writing=null;draft=null;draftPressure=null;erased=null;localEraseDraft=null;wholeErasing=false;moveOriginal=null;movingSelection=false;touchWriting=false;cursorVisible=false;penRouter.reset();invalidate();}
+    private void cancelInk(){cancelTouchDraft();cursorVisible=false;penRouter.reset();invalidate();}
     private void stopFling(){
         flingVelocity=0;removeCallbacks(flingFrame);cancelZoomAnimation();
         // A new tool or navigation command can interrupt the elastic return.
@@ -979,7 +1017,7 @@ public final class PdfReaderView extends View {
             if(penRouter.activeId<0){discardPendingFingerInk();cancelTouchDraft();cancelPageAnimation();blockUntilDown=true;navigationActive=false;horizontalHidePending=false;}}
         return super.onHoverEvent(event);
     }
-    private void cancelTouchDraft(){writing=null;draft=null;draftPressure=null;erased=null;localEraseDraft=null;wholeErasing=false;moveOriginal=null;movingSelection=false;touchWriting=false;}
+    private void cancelTouchDraft(){writing=null;draft=null;draftPressure=null;erased=null;localEraseDraft=null;wholeErasing=false;editSnapshot=null;movingSelection=false;touchWriting=false;}
     @Override public boolean performClick(){super.performClick();return true;}
     public void pause(){undoNotice.dismiss();finishGesture();palmEvents.reset();stopFling();cancelPageAnimation();cancelColorPick();}
     public void dispose(){pause();disposed=true;cancelZoomAnimation();cancelDetailRequests();renderWorker.shutdownNow();resetVelocity();cache.clear();clearDetailCache();strokeCache.clear();}

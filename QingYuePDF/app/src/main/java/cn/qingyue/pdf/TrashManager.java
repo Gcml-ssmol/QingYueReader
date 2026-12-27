@@ -43,6 +43,7 @@ public final class TrashManager {
 
     private static Deletion stagePermanentDeleteLocked(Context context,LibraryItem item)throws IOException {
         if(context==null||item==null)throw new IOException("删除参数无效");item.validate();
+        if(STAGED_IDS.contains(item.id))throw new IOException("此资料正在删除");
         if(item.isNote())NoteStore.flushPending(context,item.id);
         else{
             ReaderStore.flushPending(context.getFilesDir(),item.id);

@@ -3,6 +3,8 @@ package cn.qingyue.pdf;
 import android.content.Context;
 import android.util.AtomicFile;
 import java.io.File;
+import java.io.DataInputStream;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,7 +47,8 @@ public final class OcrSidecar {
             throw new IOException("PDF 已更新，请重新识别此页后保存 OCR");
         File dir=directory(context,docId);
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法保存 OCR 结果");
-        AtomicFile file=new AtomicFile(new File(dir,"page-"+page+".txt"));
+        File target=new File(dir,"page-"+page+".txt");
+        AtomicFile file=new AtomicFile(target);
         FileOutputStream out=null;
         try {
             out=file.startWrite();
@@ -56,7 +59,8 @@ public final class OcrSidecar {
             if(payload.length>8_000_000)throw new IOException("OCR 文字超过存储上限");
             out.write(payload);
             file.finishWrite(out);
-        } catch(IOException failure) { if (out!=null) file.failWrite(out); throw failure; }
+        } catch(IOException|RuntimeException failure) { if (out!=null) file.failWrite(out); throw failure; }
+        AtomicCommit.require(target);
         }
     }
     public static String load(Context context,String docId,int page,String sourceHash) throws IOException {
@@ -86,25 +90,31 @@ public final class OcrSidecar {
     }
     private static String read(Context context,String docId,int page)throws IOException {
         File target=new File(directory(context,docId),"page-"+page+".txt");
-        if (!target.isFile() && !new File(target.getPath()+".bak").isFile()) return "";
-        AtomicFile atomic=new AtomicFile(target);
-        try(InputStream in=atomic.openRead()) {
-            byte[] bytes=new byte[8_000_001]; int count=0,n;
-            while((n=in.read(bytes,count,bytes.length-count))!=-1) {
-                count+=n; if(count==bytes.length) throw new IOException("OCR 侧车过大");
-            }
+        FileInputStream opened;
+        synchronized(TrashManager.class) {
+            if (!target.isFile() && !new File(target.getPath()+".bak").isFile()) return "";
+            opened=new AtomicFile(target).openRead();
+        }
+        try(DataInputStream in=new DataInputStream(opened)) {
+            long length=opened.getChannel().size();
+            if(length>8_000_000)throw new IOException("OCR 侧车过大");
+            byte[] bytes=new byte[(int)length];
+            in.readFully(bytes);
+            if(in.read()!=-1)throw new IOException("OCR 侧车读取时发生变化");
             try{return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes,0,count)).toString();}
+                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();}
             catch(CharacterCodingException malformed){throw new IOException("OCR 侧车编码损坏",malformed);}
         }
     }
     /** Library deletion/backup integration: treat this entire directory as user data. */
     public static void delete(Context context,String docId) throws IOException {
+        synchronized(TrashManager.class) {
         File dir=directory(context,docId); File[] files=dir.listFiles();
         if (files!=null) for (File file:files) {
-            if (!file.getName().matches("page-[0-9]+\\.txt(\\.bak)?") || !file.delete())
+            if (!file.getName().matches("page-[0-9]+\\.txt(?:\\.(?:bak|new))?") || !file.delete())
                 throw new IOException("OCR 侧车删除失败");
         }
         if (dir.isDirectory() && !dir.delete()) throw new IOException("OCR 目录删除失败");
+        }
     }
 }

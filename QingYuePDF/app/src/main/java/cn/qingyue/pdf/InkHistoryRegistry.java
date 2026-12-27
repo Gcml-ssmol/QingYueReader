@@ -1,6 +1,7 @@
 package cn.qingyue.pdf;
 
 import java.util.*;
+import java.lang.ref.WeakReference;
 
 /**
  * Process-session ink history independent from PdfRenderer bitmaps and Activity instances.
@@ -9,15 +10,35 @@ import java.util.*;
 final class InkHistoryRegistry {
     private static final int MAX_PAGES=80;
     private static final LinkedHashMap<String,InkPage> pages=new LinkedHashMap<String,InkPage>(32,.75f,true);
+    // A window can still own an evicted history. Reuse it without retaining its ink in memory.
+    private static final Map<String,WeakReference<InkPage>> evicted=new HashMap<>();
     private InkHistoryRegistry(){}
-    static synchronized InkPage get(String key){return pages.get(key);}
-    static synchronized void put(String key,InkPage page){pages.put(key,page);trim();}
-    static synchronized void touch(String key){pages.get(key);}
-    static synchronized void removeDocument(String id){Iterator<String> iterator=pages.keySet().iterator();while(iterator.hasNext())if(iterator.next().startsWith(id+"-"))iterator.remove();}
+    static synchronized InkPage get(String key){
+        InkPage page=pages.get(key);
+        if(page==null){
+            WeakReference<InkPage> reference=evicted.remove(key);
+            if(reference!=null&&(page=reference.get())!=null)put(key,page);
+        }
+        return page;
+    }
+    static synchronized InkPage open(String key,List<InkPage.Stroke> loaded){
+        InkPage page=get(key);
+        if(page==null){page=new InkPage(loaded);put(key,page);}
+        return page;
+    }
+    static synchronized void put(String key,InkPage page){evicted.remove(key);pages.put(key,page);trim();}
+    static synchronized void removeDocument(String id){
+        String prefix=id+"-";
+        pages.keySet().removeIf(key->key.startsWith(prefix));
+        evicted.keySet().removeIf(key->key.startsWith(prefix));
+    }
     private static void trim(){
-        while(pages.size()>MAX_PAGES){String fallback=null;Iterator<Map.Entry<String,InkPage>> iterator=pages.entrySet().iterator();while(iterator.hasNext()){
-            Map.Entry<String,InkPage> entry=iterator.next();if(fallback==null)fallback=entry.getKey();
-            if(!entry.getValue().canUndo()&&!entry.getValue().canRedo()){iterator.remove();fallback=null;break;}
-        }if(fallback!=null)pages.remove(fallback);}
+        if(pages.size()<=MAX_PAGES)return;
+        String key=pages.keySet().iterator().next();
+        for(Map.Entry<String,InkPage> entry:pages.entrySet()){
+            if(!entry.getValue().canUndo()&&!entry.getValue().canRedo()){key=entry.getKey();break;}
+        }
+        evicted.values().removeIf(reference->reference.get()==null);
+        evicted.put(key,new WeakReference<>(pages.remove(key)));
     }
 }
