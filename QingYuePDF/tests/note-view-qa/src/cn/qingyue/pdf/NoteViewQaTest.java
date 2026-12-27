@@ -15,6 +15,8 @@ public final class NoteViewQaTest {
     static void check(boolean condition,String message){assertions++;if(!condition)throw new AssertionError(message);}
     static void close(double actual,double expected,double tolerance,String message){check(Math.abs(actual-expected)<=tolerance,message+" actual="+actual+" expected="+expected);}
     static final class Host implements NoteCanvasView.Host {
+        int added;
+        public void pageAdded(){added++;}
         int changes,pages,settles,gestureUndos;public void gestureUndone(){gestureUndos++;}public void changed(){changes++;}public void error(String s){throw new AssertionError(s);}
         public void viewportPageChanged(int page){pages++;}public void viewportSettled(){settles++;}
     }
@@ -342,6 +344,107 @@ public final class NoteViewQaTest {
         time+=400;f.view.onTouchEvent(single(0,1,700,300));f.view.onTouchEvent(single(2,1,650,300));time+=500;
         f.view.onTouchEvent(single(2,1,100,300));f.view.onTouchEvent(single(1,1,100,300));
     }
+    static Fixture atLastEdge(boolean horizontal,int percent)throws Exception{
+        Fixture f=new Fixture(1);
+        f.view.setHorizontalPages(horizontal);
+        f.view.setZoomPercent(percent);
+        f.view.setTool("pen",0xff000000,2,true);
+        double remaining=horizontal
+                ? (f.doc.width-field(f.view,"cx"))*field(f.view,"zoom")-400
+                : (f.doc.height-field(f.view,"cy"))*field(f.view,"zoom")-300;
+        // Leave only a few pixels of overscroll after each ordinary pan.
+        while(remaining>0){
+            float distance=(float)Math.min(400,remaining)+8;
+            if(horizontal)drag(f,600,300,600-distance,300);
+            else drag(f,400,500,400,500-distance);
+            remaining-=400;
+        }
+        check(f.doc.pageCount()==1,"moving through paper does not count towards the append threshold");
+        return f;
+    }
+    static void pull(Fixture f,boolean horizontal,int action,float distance){
+        float x=horizontal?600-distance:400;
+        float y=horizontal?300:500-distance;
+        f.view.onTouchEvent(single(action,MotionEvent.TOOL_TYPE_FINGER,x,y));
+    }
+    static boolean showsHint(Fixture f,String text){
+        Canvas canvas=new Canvas();
+        f.view.draw(canvas);
+        for(Canvas.Command command:canvas.commands){
+            if(command.text.contains(text))return true;
+        }
+        return false;
+    }
+    static void swipeToAppend()throws Exception{
+        for(boolean horizontal:new boolean[]{false,true}){
+            String direction=horizontal?"左滑添加页面":"上滑添加页面";
+            for(int percent:new int[]{50,100,250}){
+                Fixture f=atLastEdge(horizontal,percent);
+                pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+                pull(f,horizontal,MotionEvent.ACTION_MOVE,36);
+                check(showsHint(f,direction),"short edge pull displays "+direction);
+                pull(f,horizontal,MotionEvent.ACTION_MOVE,130);
+                check(showsHint(f,"松手添加页面"),"crossing the threshold shows the release hint");
+                check(f.doc.pageCount()==1,"crossing the threshold waits for release");
+                pull(f,horizontal,MotionEvent.ACTION_UP,130);
+                check(f.doc.pageCount()==2&&f.doc.currentPage()==1&&f.host.added==1,
+                        "finger with pen selected appends and focuses exactly one page at "+percent+"%");
+                check(f.doc.pageItems(0).isEmpty()&&f.doc.items().isEmpty(),"navigation leaves no stroke on either page");
+                check(!showsHint(f,"松手添加页面"),"release clears the armed hint");
+            }
+            Fixture f=atLastEdge(horizontal,100);
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,36);
+            pull(f,horizontal,MotionEvent.ACTION_UP,36);
+            check(f.doc.pageCount()==1,"short pull does not append");
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,20);
+            check(!showsHint(f,"松手添加页面"),"reversing a pull disarms the hint");
+            pull(f,horizontal,MotionEvent.ACTION_UP,20);
+            check(f.doc.pageCount()==1,"retracting a pull cancels the append");
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            pull(f,horizontal,MotionEvent.ACTION_CANCEL,150);
+            check(f.doc.pageCount()==1&&!showsHint(f,"松手添加页面"),"system cancellation clears a pending append");
+            f.view.setReadOnly(true);
+            pull(f,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(f,horizontal,MotionEvent.ACTION_MOVE,150);
+            check(!showsHint(f,"添加页面"),"read-only mode has no append prompt");
+            pull(f,horizontal,MotionEvent.ACTION_UP,150);
+            check(f.doc.pageCount()==1,"read-only pull leaves the document intact");
+            f.view.setReadOnly(false);
+            f.view.setTool("hand",0,2,true);
+            stroke(f,550,450,horizontal?350:550,horizontal?450:250);
+            check(f.doc.pageCount()==1,"stylus panning cannot append");
+
+            Fixture pinch=atLastEdge(horizontal,100);
+            pull(pinch,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(pinch,horizontal,MotionEvent.ACTION_MOVE,150);
+            float x=horizontal?450:400,y=horizontal?300:350;
+            for(int action:new int[]{MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_POINTER_UP}){
+                pinch.view.onTouchEvent(new MotionEvent(action,action==MotionEvent.ACTION_MOVE?0:1,time+=40,
+                        new int[]{3,4},new int[]{1,1},new float[]{x,action==MotionEvent.ACTION_POINTER_DOWN?260:180},new float[]{y,y}));
+            }
+            pull(pinch,horizontal,MotionEvent.ACTION_UP,150);
+            check(pinch.doc.pageCount()==1&&!showsHint(pinch,"松手添加页面"),"a second finger cancels the pending append");
+            Fixture infinite=new Fixture("infinite",1);
+            infinite.view.setHorizontalPages(horizontal);
+            infinite.view.setTool("hand",0,2,true);
+            pull(infinite,horizontal,MotionEvent.ACTION_DOWN,0);
+            pull(infinite,horizontal,MotionEvent.ACTION_MOVE,300);
+            check(!showsHint(infinite,"添加页面"),"infinite canvas never suggests an edge");
+            pull(infinite,horizontal,MotionEvent.ACTION_UP,300);
+            check(infinite.doc.pageCount()==1,"infinite canvas only pans");
+        }
+        Fixture pages=new Fixture(2);
+        pages.view.setHorizontalPages(true);
+        pages.view.fit();
+        pages.view.setTool("hand",0,2,true);
+        longEdgePull(pages);
+        check(pages.doc.pageCount()==2&&pages.doc.currentPage()==1&&pages.host.added==0,
+                "a long swipe to an existing next page cannot also append");
+    }
     static void shapeInteriorSelection()throws Exception{
         Fixture f=new Fixture("infinite",1);f.doc.add(new NoteDocument.Item(f.doc.newId(),NoteDocument.CIRCLE,0xff333333,2,new double[]{-100,-100,100,100},""));
         f.view.setTool("lasso",0,2,true);f.view.setLassoFreeform(false);worldStroke(f,-10,-10,10,10);check(f.view.selectionCount()==0,"rectangle lasso does not select empty circle interior");
@@ -426,6 +529,7 @@ public final class NoteViewQaTest {
     public static void main(String[] args)throws Exception {
         try {
             PalmInputDispatchTest.run();
+            swipeToAppend();
             palmTwoFingerUndo();shapeInteriorSelection();readOnlyAndLegacy();insertionChoiceThroughCanvas();editOperations();eraserPagesAndInfinite();presetsAndDisabledMenus();pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();textDraftAndPageTarget();delayedImageTarget();delayedTextDismiss();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
         catch(Throwable error){error.printStackTrace();System.exit(1);}
     }

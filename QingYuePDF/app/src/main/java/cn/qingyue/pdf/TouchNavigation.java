@@ -76,10 +76,16 @@ public final class TouchNavigation {
             return Math.abs(outward) >= threshold && Math.abs(totalMain) > Math.abs(totalCross) * 1.4f
                     ? (outward < 0 ? 1 : -1) : 0;
         }
-        public boolean canAddPage(boolean handTool,boolean pen,double relativeZoom,long duration,
-                float totalMain,float totalCross,float threshold){
-            return handTool&&!pen&&Math.abs(relativeZoom-1)<=.02&&duration>=250
-                    &&turn(totalMain,totalCross,threshold*2)>0;
+        /** Unwind a forward pull before moving the page back into the document. */
+        public float retract(float delta) {
+            if (delta <= 0 || outward >= 0) return delta;
+            float used = Math.min(delta, -outward);
+            outward += used;
+            return delta - used;
+        }
+        public float forwardPull(float main, float cross) {
+            if (-main <= Math.abs(cross) * 1.4f) return 0;
+            return Math.max(0, -outward);
         }
     }
 }
