@@ -27,9 +27,9 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
         super(context); this.file=file; this.pageCount=pageCount; this.currentPage=currentPage; this.selection=selection;this.insertion=insert;
         setOrientation(VERTICAL); setBackgroundColor(AppColors.SURFACE); setPadding(dp(6),0,dp(6),0);
         LinearLayout title=new LinearLayout(context);title.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label=text("页面",12);title.addView(label,new LayoutParams(0,dp(44),1));
-        IconButton close=new IconButton(context,"close","收起页面栏");close.setOnClickListener(v->collapse.run());title.addView(close,new LayoutParams(dp(44),dp(44)));addView(title);
-        TextView index=text("目录 / 书签",12);index.setTextColor(AppColors.ACCENT_DARK);index.setOnClickListener(v->navigate.run());addView(index,new LayoutParams(-1,dp(44)));
+        TextView label=text("页面",12);label.setMinHeight(dp(48));title.addView(label,new LayoutParams(0,-2,1));
+        IconButton close=new IconButton(context,"close","收起页面栏");close.setOnClickListener(v->collapse.run());title.addView(close,new LayoutParams(dp(48),dp(48)));addView(title);
+        TextView index=text("目录 / 书签",12);index.setMinHeight(dp(48));index.setTextColor(AppColors.ACCENT_DARK);index.setOnClickListener(v->navigate.run());addView(index,new LayoutParams(-1,-2));
         list=new ListView(context);list.setDivider(null);list.setDividerHeight(dp(8));list.setClipToPadding(false);list.setPadding(0,dp(4),0,dp(8));list.setFastScrollEnabled(false);
         adapter=new BaseAdapter(){
             public int getCount(){return pageCount;}public Object getItem(int p){return p;}public long getItemId(int p){return p;}
@@ -43,13 +43,16 @@ final class PdfPageSidebar extends LinearLayout implements AutoCloseable {
             }
         };list.setAdapter(adapter);list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){if(state==SCROLL_STATE_IDLE)refreshVisible();}public void onScroll(AbsListView view,int first,int visible,int total){if(provider!=null&&visible>0)provider.cancelOutside(first,first+visible-1);}});
         addView(list,new LayoutParams(-1,0,1));
-        insertButton=text("＋ 插入空白页",12);insertButton.setTextColor(AppColors.ACCENT_DARK);insertButton.setOnClickListener(v->{if(!closed)insert.selected(PdfPageSidebar.this.currentPage);});addView(insertButton,new LayoutParams(-1,dp(48)));updateInsertionLabel();
+        insertButton=text("＋ 插入空白页",12);insertButton.setMinHeight(dp(48));insertButton.setTextColor(AppColors.ACCENT_DARK);insertButton.setOnClickListener(v->{if(!closed)insert.selected(PdfPageSidebar.this.currentPage);});addView(insertButton,new LayoutParams(-1,-2));updateInsertionLabel();
+    }
+    void setHeaderInset(int pixels) {
+        if(getPaddingTop()!=pixels) setPadding(getPaddingLeft(),pixels,getPaddingRight(),getPaddingBottom());
     }
     private final class Row {
         final LinearLayout card=new LinearLayout(getContext());final ImageView image=new ImageView(getContext());
         final TextView number=text("",12);final GradientDrawable border=new GradientDrawable();final ThumbnailBinding binding=new ThumbnailBinding();int page=-1;
         Row(){card.setTag(this);card.setOrientation(VERTICAL);card.setPadding(dp(5),dp(5),dp(5),dp(3));border.setCornerRadius(dp(9));card.setBackground(border);
-            image.setBackgroundColor(Color.WHITE);image.setScaleType(ImageView.ScaleType.FIT_CENTER);card.addView(image,new LayoutParams(-1,dp(120)));card.addView(number,new LayoutParams(-1,dp(30)));
+            image.setBackgroundColor(Color.WHITE);image.setScaleType(ImageView.ScaleType.FIT_CENTER);card.addView(image,new LayoutParams(-1,dp(120)));number.setMinHeight(dp(30));card.addView(number,new LayoutParams(-1,-2));
             card.setOnClickListener(v->{if(!closed&&page>=0)selection.selected(page);});card.setOnLongClickListener(v->{if(!closed&&page>=0)insertion.selected(page);return true;});}
     }
     private void updateRow(Row row){boolean selected=row.page==currentPage;row.border.setColor(selected?AppColors.SOFT:AppColors.BACKGROUND);row.border.setStroke(dp(selected?2:1),selected?AppColors.ACCENT:AppColors.BORDER);row.number.setText((selected?"● ":"")+(row.page+1)+" / "+pageCount);row.card.setContentDescription("第 "+(row.page+1)+" 页"+(selected?"，当前页":"，点击跳转")+"，长按插入空白页");}

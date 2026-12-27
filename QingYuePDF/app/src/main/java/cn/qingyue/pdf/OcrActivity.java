@@ -156,7 +156,7 @@ public final class OcrActivity extends ThemedActivity {
         root.addView(paperText("修订文字可保存和复制；PDF 文字层使用原始识别结果。导出副本保留原 PDF 页面，不含晴阅中的手写批注。", 11, AppColors.MUTED));
         ScrollView screen = new ScrollView(this); screen.setBackgroundColor(AppColors.BACKGROUND);
         screen.setVerticalScrollBarEnabled(false); screen.setFitsSystemWindows(true);
-        screen.addView(root, new ScrollView.LayoutParams(-1, -2)); setContentView(screen);
+        screen.addView(root, new ScrollView.LayoutParams(-1, -2)); setFormContent(screen);
     }
     private TextView paperText(String value, int size, int color) {
         TextView view = new TextView(this); view.setText(value); view.setTextSize(size);
@@ -209,7 +209,7 @@ public final class OcrActivity extends ThemedActivity {
         GradientDrawable card=new GradientDrawable();card.setColor(AppColors.SURFACE);card.setCornerRadius(dp(12));
         resultList.setBackground(card);
         root.addView(resultList,new LinearLayout.LayoutParams(-1,-2));
-        ScrollView screen=new ScrollView(this);screen.setFitsSystemWindows(true);screen.addView(root,new ScrollView.LayoutParams(-1,-2));setContentView(screen);
+        ScrollView screen=new ScrollView(this);screen.setFitsSystemWindows(true);screen.addView(root,new ScrollView.LayoutParams(-1,-2));setFormContent(screen);
         TextView empty=new TextView(this);empty.setText("识别后可在此对照原页并修订文字");empty.setTextColor(AppColors.MUTED);empty.setPadding(dp(8),dp(12),dp(8),dp(8));resultList.addView(empty);
     }
     private LinearLayout labeledField(String label,View field){

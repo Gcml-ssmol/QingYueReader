@@ -200,18 +200,20 @@ public final class NoteActivity extends ThemedActivity {
     }
 
     private void makeHeader() {
-        if (!AppColors.isClassic()) { makePaperHeader(); return; }
+        if (!AppColors.isClassic() || (getResources().getConfiguration().screenWidthDp < 600
+                && getResources().getConfiguration().fontScale > 1.3f)) { makePaperHeader(); return; }
         header = NoteDialogs.row(this); header.setPadding(dp(7), dp(4), dp(7), dp(4));
         addIcon(header, icon("back", "返回文档库", v -> finish()));
         LinearLayout titles = NoteDialogs.column(this); titles.setPadding(dp(5), 0, dp(5), 0);
         TextView title = NoteDialogs.label(this, name, 16, AppColors.INK); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END); title.setTypeface(null, 1); titles.addView(title);
         status = NoteDialogs.label(this, paperDescription() + " · 自动保存", 10, AppColors.MUTED); status.setSingleLine(true); status.setEllipsize(android.text.TextUtils.TruncateAt.END); status.setPadding(0, dp(3), 0, 0); titles.addView(status);
         header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView sources=NoteDialogs.label(this,"来源",12,AppColors.ACCENT_DARK);sources.setGravity(Gravity.CENTER);sources.setContentDescription("查看笔记中的来源链接");sources.setOnClickListener(v->showSources());header.addView(sources,new LinearLayout.LayoutParams(dp(48),-1));
-        pagesButton=NoteDialogs.label(this,"页码",12,AppColors.ACCENT_DARK);pagesButton.setGravity(Gravity.CENTER);pagesButton.setContentDescription("展开页面工作栏");pagesButton.setOnClickListener(v->showPages());header.addView(pagesButton,new LinearLayout.LayoutParams(dp(48),-1));
+        TextView sources=NoteDialogs.label(this,"来源",12,AppColors.ACCENT_DARK);sources.setGravity(Gravity.CENTER);sources.setContentDescription("查看笔记中的来源链接");sources.setOnClickListener(v->showSources());addToolbarText(header,sources,48);
+        pagesButton=NoteDialogs.label(this,"页码",12,AppColors.ACCENT_DARK);pagesButton.setGravity(Gravity.CENTER);pagesButton.setContentDescription("展开页面工作栏");pagesButton.setOnClickListener(v->showPages());addToolbarText(header,pagesButton,48);
         addExportButton();
         addIcon(header, icon("settings", "笔记设置", v -> settings()));
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(59)));
+        header.setMinimumHeight(dp(59));
+        root.addView(header, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void makePaperHeader() {
@@ -228,9 +230,10 @@ public final class NoteActivity extends ThemedActivity {
         pagesButton = NoteDialogs.label(this, "页码", 12, AppColors.ACCENT_DARK);
         pagesButton.setGravity(Gravity.CENTER); pagesButton.setBackground(NoteDialogs.shape(this, AppColors.SOFT, 12));
         pagesButton.setContentDescription("展开页面工作栏"); pagesButton.setOnClickListener(v -> showPages());
-        header.addView(pagesButton, new LinearLayout.LayoutParams(dp(64), dp(48)));
+        addToolbarText(header, pagesButton, 64);
         addIcon(header, icon("more", "笔记来源、导出、添加页面与设置", this::showActionMenu));
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(64)));
+        header.setMinimumHeight(dp(64));
+        root.addView(header, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void addExportButton() {
@@ -243,7 +246,7 @@ public final class NoteActivity extends ThemedActivity {
                     .create();
             choices.show(); showDialog(choices);
         });
-        header.addView(button, new LinearLayout.LayoutParams(dp(68), -1));
+        addToolbarText(header, button, 68);
     }
 
     private void showActionMenu(View anchor) {
@@ -285,7 +288,7 @@ public final class NoteActivity extends ThemedActivity {
         LinearLayout strip = NoteDialogs.row(this); strip.setPadding(dp(6), 0, dp(5), 0);
         final int toolbarHeight = AppColors.isClassic() ? 48 : 60;
         if (!AppColors.isClassic()) strip.setBackground(NoteDialogs.shape(this, AppColors.SURFACE, 17));
-        sidebarToggle=icon(hasPageNavigation()?"sidebar":"fit",hasPageNavigation()?"展开页面或独立画布列表":"画布缩放与定位",v->showPages());if(!AppColors.isClassic())sidebarToggle.setVisualLabel(hasPageNavigation()?(document.infinite()?"画布":"页面"):"定位");strip.addView(sidebarToggle,new LinearLayout.LayoutParams(dp(50),dp(toolbarHeight)));
+        sidebarToggle=icon(hasPageNavigation()?"sidebar":"fit",hasPageNavigation()?"展开页面或独立画布列表":"画布缩放与定位",v->showPages());if(!AppColors.isClassic())sidebarToggle.setVisualLabel(hasPageNavigation()?(document.infinite()?"画布":"页面"):"定位");strip.addView(sidebarToggle,new LinearLayout.LayoutParams(-2,dp(toolbarHeight)));
         HorizontalScrollView scroll = new HorizontalScrollView(this); scroll.setHorizontalScrollBarEnabled(false); scroll.setFillViewport(false);editToolsScroll=scroll;
         LinearLayout bar = NoteDialogs.row(this);
         String[] kinds = {"hand", "pen", "ballpoint", "pencil", "marker", "eraser", "lasso", "select", "line", "circle", "rectangle", "arrow"};
@@ -302,7 +305,7 @@ public final class NoteActivity extends ThemedActivity {
             else if (adjustable(kind)) button.setOnLongClickListener(v -> {selectTool(kind); toolSettings(kind, v); return true;});
             if (!AppColors.isClassic()) button.setVisualLabel("hand".equals(kind) ? "手指" : "select".equals(kind) ? "选择" : labels[i]);
             tools.put(kind, button);
-            bar.addView(button, new LinearLayout.LayoutParams(dp(AppColors.isClassic() ? 48 : 50), dp(toolbarHeight)));
+            bar.addView(button, new LinearLayout.LayoutParams(-2, dp(toolbarHeight)));
         }
         divider(bar);
         selectionButton=icon("lasso","选区操作：复制、剪切、粘贴、缩放与颜色",v->showSelectionActions());addIcon(bar,selectionButton);
@@ -320,10 +323,10 @@ public final class NoteActivity extends ThemedActivity {
             toast(stylusOnly ? "仅手写笔绘制；手指移动画布" : "已允许手指绘制；双指移动画布");
         }); addIcon(bar, stylus);
         addIcon(bar, icon("fit", "恢复画布位置与缩放", v -> {if (canvas != null) canvas.fit();}));
-        TextView zoomControl=NoteDialogs.label(this,"缩放",12,AppColors.ACCENT_DARK);zoomControl.setGravity(Gravity.CENTER);zoomControl.setContentDescription("调整缩放百分比");zoomControl.setOnClickListener(v -> chooseZoom());bar.addView(zoomControl,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        TextView zoomControl=NoteDialogs.label(this,"缩放",12,AppColors.ACCENT_DARK);zoomControl.setGravity(Gravity.CENTER);zoomControl.setContentDescription("调整缩放百分比");zoomControl.setOnClickListener(v -> chooseZoom());addToolbarText(bar,zoomControl,48);
         scroll.addView(bar); strip.addView(scroll, new LinearLayout.LayoutParams(0, dp(toolbarHeight), 1));
         readModeButton=icon("read","只读浏览，点击进入",v->toggleReadOnly());addIcon(strip,readModeButton);
-        textButton = NoteDialogs.label(this, "文本", 14, AppColors.ACCENT_DARK);textButton.setGravity(Gravity.CENTER);textButton.setContentDescription("插入或编辑文本框");textButton.setOnClickListener(v -> {if(readOnly){toggleReadOnly();if(textDraft!=null)return;}editText();});strip.addView(textButton,new LinearLayout.LayoutParams(dp(48),dp(toolbarHeight)));
+        textButton = NoteDialogs.label(this, "文本", 14, AppColors.ACCENT_DARK);textButton.setGravity(Gravity.CENTER);textButton.setContentDescription("插入或编辑文本框");textButton.setOnClickListener(v -> {if(readOnly){toggleReadOnly();if(textDraft!=null)return;}editText();});addToolbarText(strip,textButton,48);
         divider(strip); headerToggle = icon("down", "收起标题栏", v -> setCollapsed(!headerCollapsed)); addIcon(strip, headerToggle);
         LinearLayout.LayoutParams toolbarSize = new LinearLayout.LayoutParams(-1, dp(toolbarHeight));
         if (!AppColors.isClassic()) toolbarSize.setMargins(dp(10), dp(2), dp(10), dp(10));
@@ -609,14 +612,15 @@ public final class NoteActivity extends ThemedActivity {
     }
     private void updatePageSidebar(){
         if(pageSidebar==null||readingBody==null)return;int width=readingBody.getWidth()>0?Math.round(readingBody.getWidth()/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
-        int rail=ReaderSidebarLayout.width(width);boolean visible=hasPageNavigation()&&pagesExpanded&&rail>0;pageSidebar.setVisibility(visible?View.VISIBLE:View.GONE);
+        float scale=getResources().getConfiguration().fontScale;
+        int rail=ReaderSidebarLayout.width(width,scale);boolean visible=hasPageNavigation()&&pagesExpanded&&ReaderSidebarLayout.canDock(width,UiMetrics.measuredHeightDp(readingBody),scale);pageSidebar.setVisibility(visible?View.VISIBLE:View.GONE);
         if(sidebarToggle!=null){sidebarToggle.setActive(visible);sidebarToggle.setContentDescription(!hasPageNavigation()?"画布缩放与定位":visible?"收起页面或画布列表":"展开页面或画布列表");if(!AppColors.isClassic())sidebarToggle.setVisualLabel(hasPageNavigation()?(document.infinite()?"画布":"页面"):"定位");}
         if(visible&&pageSidebar.getLayoutParams().width!=dp(rail)){pageSidebar.getLayoutParams().width=dp(rail);pageSidebar.requestLayout();pageSidebar.refresh(true);}
     }
     private void showPages(){
         if(canvas==null)return;if(!hasPageNavigation()){showCanvasNavigation();return;}dismissPopup();canvas.finishGesture();
         int width=readingBody.getWidth()>0?Math.round(readingBody.getWidth()/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
-        if(ReaderSidebarLayout.canDock(width)){
+        if(ReaderSidebarLayout.canDock(width,UiMetrics.measuredHeightDp(readingBody),getResources().getConfiguration().fontScale)){
             if(pagesExpanded){collapsePageSidebar();return;}
             pagesExpanded=true;preferences.edit().putBoolean("pagesExpanded",true).apply();updatePageSidebar();refreshPageSidebars(true);NoteMotion.enter(pageSidebar);return;}
         if(dialogSidebar!=null&&dialog!=null&&dialog.isShowing())return;
@@ -647,7 +651,7 @@ public final class NoteActivity extends ThemedActivity {
     private void updateTools() {
         undoNotice.refresh();
         if (undo != null) undo.setContentDescription(UndoNotice.buttonDescription("撤销上一步", !readOnly && twoFingerUndo, twoFingerUndoTwice));
-        if(editToolsScroll!=null)editToolsScroll.setVisibility(readOnly?View.GONE:View.VISIBLE);
+        if(editToolsScroll!=null)editToolsScroll.setVisibility(readOnly?View.INVISIBLE:View.VISIBLE);
         for (Map.Entry<String, IconButton> entry : tools.entrySet()) {entry.getValue().setActive(!readOnly&&entry.getKey().equals(tool));entry.getValue().setEnabled(!readOnly);}
         if(readModeButton!=null){readModeButton.setActive(readOnly);readModeButton.setContentDescription(readOnly?"只读浏览中，点击返回编辑":"进入只读浏览，手写笔也不绘制");}
         if(selectionButton!=null&&canvas!=null){selectionButton.setActive(canvas.hasSelection());selectionButton.setContentDescription("选区操作，已选 "+selectedObjectCount()+" 项");}
@@ -880,6 +884,13 @@ public final class NoteActivity extends ThemedActivity {
     private void dismissPopup() {if (popup != null) popup.dismiss();}
     private IconButton icon(String kind, String title, View.OnClickListener listener) {IconButton view = new IconButton(this, kind, title); view.setOnClickListener(listener); return view;}
     private void addIcon(LinearLayout parent, View view) {parent.addView(view, new LinearLayout.LayoutParams(UiMetrics.touch(this), UiMetrics.touch(this)));}
+    private void addToolbarText(LinearLayout row, TextView button, int minWidth) {
+        button.setSingleLine(true);
+        button.setMinWidth(dp(minWidth));
+        button.setMinHeight(UiMetrics.touch(this));
+        button.setPadding(dp(5), 0, dp(5), 0);
+        row.addView(button, new LinearLayout.LayoutParams(-2, -2));
+    }
     private void divider(LinearLayout parent) {View view = new View(this); view.setBackgroundColor(AppColors.BORDER); LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(1), dp(23)); params.setMargins(dp(5), 0, dp(5), 0); parent.addView(view, params);}
     private int dp(float value) {return NoteDialogs.dp(this, value);}
     private String hex(int value) {return String.format(Locale.ROOT, "#%06X", value & 0xffffff);}

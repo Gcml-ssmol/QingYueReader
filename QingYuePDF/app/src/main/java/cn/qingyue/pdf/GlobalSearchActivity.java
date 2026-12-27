@@ -113,7 +113,7 @@ public final class GlobalSearchActivity extends ThemedActivity {
         scroll.setVerticalScrollBarEnabled(false);
         results = column(); results.setPadding(0, dp(4), 0, dp(22)); scroll.addView(results);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root); root.requestApplyInsets();
+        setFormContent(root); root.requestApplyInsets();
 
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence value, int start, int count,

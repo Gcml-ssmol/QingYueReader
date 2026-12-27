@@ -223,7 +223,7 @@ public class MainActivity extends ThemedActivity {
         if(!flushPageSave())return;if(current!=null)scheduleModifiedRefresh(current);
         View focused=getCurrentFocus();if(focused!=null)focused.clearFocus();
         captureLibraryAnchor();generation++;releaseView();pdfOpening=false;current=null;setupRoot();
-        boolean wideLibrary=getResources().getConfiguration().smallestScreenWidthDp>=600;
+        boolean wideLibrary=useLibrarySidebar();
         LinearLayout content=column();content.setPadding(0,dp(6),0,dp(12));
         boolean stackedHeader=getResources().getConfiguration().screenWidthDp-(wideLibrary?278:0)<360||getResources().getConfiguration().fontScale>1.3f;
         LinearLayout header=stackedHeader?column():row();LinearLayout titles=column();LinearLayout brand=row();
@@ -256,7 +256,7 @@ public class MainActivity extends ThemedActivity {
         folderNavigation=new LibrarySidebar(this,wideLibrary,(folder,trash)->{selectedFolder=folder;filter="";trashMode=trash;if(trash){favoritesOnly=false;selectedTag="";}batchMode=false;selectedIds.clear();showLibrary();});
         folderHost=column();folderStamp="";View folders=folderHost;
         if(wideLibrary){LinearLayout body=row();body.setGravity(Gravity.TOP);LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(dp(220),-1);side.rightMargin=dp(18);body.addView(folders,side);body.addView(list,new LinearLayout.LayoutParams(0,-1,1));root.addView(body,new LinearLayout.LayoutParams(-1,0,1));}
-        else{root.addView(folders,new LinearLayout.LayoutParams(-1,dp(47)));root.addView(list,new LinearLayout.LayoutParams(-1,0,1));}
+        else{folders.setMinimumHeight(dp(48));root.addView(folders,new LinearLayout.LayoutParams(-1,-2));root.addView(list,new LinearLayout.LayoutParams(-1,0,1));}
         if(AppColors.isClassic()){
         LinearLayout settingsDock=row();
         settingsDock.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
@@ -266,7 +266,7 @@ public class MainActivity extends ThemedActivity {
         settings.setElevation(dp(3));
         settingsDock.addView(settings,new LinearLayout.LayoutParams(dp(54),dp(54)));
         root.addView(settingsDock,new LinearLayout.LayoutParams(-1,dp(64)));
-        }else root.addView(libraryDock(),new LinearLayout.LayoutParams(-1,dp(70)));
+        }else root.addView(libraryDock(),new LinearLayout.LayoutParams(-1,-2));
         populate();restoreLibraryAnchor();renderedLibraryScope=libraryScope();root.requestFocus();attachImport(importSession);animateScreenChrome();
         libraryRoot=root;libraryHeaderContent=content;renderedTrash=trashMode;renderedWarning=libraryWarning;renderedFolder=selectedFolder;
     }
@@ -308,7 +308,7 @@ public class MainActivity extends ThemedActivity {
     }
     private void rebuildLibraryHero(){
         LinearLayout host=libraryHero;if(host==null)return;host.removeAllViews();
-        boolean wideLibrary=getResources().getConfiguration().smallestScreenWidthDp>=600;
+        boolean wideLibrary=useLibrarySidebar();
         int activeCount=0;LibraryItem recent=null;for(LibraryItem d:docs)if(!d.isTrashed()){activeCount++;if(recent==null||d.opened>recent.opened)recent=d;}
         if(trashMode){TextView title=text("最近删除",18,INK);title.setTypeface(null,1);host.addView(title);space(host,12);}
         else if(!AppColors.isClassic()){
@@ -372,6 +372,7 @@ public class MainActivity extends ThemedActivity {
     }
     private View libraryDock(){
         LinearLayout dock=row();dock.setPadding(dp(3),dp(5),dp(3),dp(3));dock.setBackground(shape(AppColors.SURFACE,22));
+        dock.setMinimumHeight(dp(70));
         dockItem(dock,"book","资料库",!trashMode,()->{trashMode=false;batchMode=false;selectedFolder="";selectedTag="";filter="";favoritesOnly=false;selectedIds.clear();showLibrary();});
         dockItem(dock,"search","全库搜索",false,this::openGlobalSearch);
         dockItem(dock,"trash","最近删除",trashMode,()->{trashMode=true;batchMode=false;favoritesOnly=false;filter="";selectedFolder="";selectedTag="";selectedIds.clear();showLibrary();});
@@ -381,7 +382,12 @@ public class MainActivity extends ThemedActivity {
         LinearLayout cell=column();cell.setGravity(Gravity.CENTER);cell.setClickable(true);cell.setFocusable(true);cell.setContentDescription(label);cell.setSelected(selected);cell.setOnClickListener(v->action.run());
         IconButton glyph=new IconButton(this,kind,label);glyph.setTint(selected?AppColors.ACCENT:AppColors.MUTED);glyph.setClickable(false);glyph.setFocusable(false);glyph.setLongClickable(false);glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);cell.addView(glyph,new LinearLayout.LayoutParams(dp(36),dp(36)));
         TextView text=text(label,10,selected?AppColors.ACCENT_DARK:MUTED);text.setTypeface(null,selected?Typeface.BOLD:Typeface.NORMAL);text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);cell.addView(text);
-        parent.addView(cell,new LinearLayout.LayoutParams(0,-1,1));
+        text.setGravity(Gravity.CENTER);
+        cell.setMinimumHeight(dp(60));parent.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
+    }
+    private boolean useLibrarySidebar(){
+        android.content.res.Configuration window=getResources().getConfiguration();
+        return window.screenWidthDp >= (window.fontScale > 1.3f ? 840 : 600);
     }
     private void populate() {
         if(current!=null||list==null)return;ArrayList<LibraryItem> source=new ArrayList<>();for(LibraryItem item:docs)if(item.isTrashed()==trashMode)source.add(item);
@@ -998,7 +1004,7 @@ public class MainActivity extends ThemedActivity {
         for(int i=0;i<kinds.length;i++){final int mode=quickModes[i];IconButton b=icon(kinds[i],labels[i],v->{
             if(inkMode==mode&&mode!=0){penSettings(mode,v);return;}v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);selectInkMode(mode);
         });if(mode!=0)b.setOnLongClickListener(v->{selectInkMode(mode);penSettings(mode,v);return true;});inkButtons.add(b);
-        if(AppColors.isClassic())addIcon(toolbar,b);else{b.setVisualLabel(new String[]{"手指","钢笔","圆珠笔","铅笔","荧光笔","橡皮"}[i]);toolbar.addView(b,new LinearLayout.LayoutParams(dp(50),dp(62)));}}
+        if(AppColors.isClassic())addIcon(toolbar,b);else{b.setVisualLabel(new String[]{"手指","钢笔","圆珠笔","铅笔","荧光笔","橡皮"}[i]);toolbar.addView(b,new LinearLayout.LayoutParams(-2,dp(62)));}}
         View divider=new View(this);divider.setBackgroundColor(AppColors.BORDER);LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(dp(1),dp(22));gap.setMargins(dp(5),0,dp(5),0);toolbar.addView(divider,gap);
         addIcon(toolbar,icon("text","添加或管理 PDF 文字框",v->showPdfTextTools()));
         undoButton=icon("undo",UndoNotice.buttonDescription("撤销本页笔迹",twoFingerUndo,twoFingerUndoTwice),v->{if(pdfView!=null)pdfView.undo();});redoButton=icon("redo","重做本页笔迹",v->{if(pdfView!=null)pdfView.redo();});addIcon(toolbar,undoButton);addIcon(toolbar,redoButton);
@@ -1009,7 +1015,7 @@ public class MainActivity extends ThemedActivity {
         strip=row();strip.setGravity(Gravity.CENTER_VERTICAL);strip.setPadding(dp(8),0,dp(8),0);
         pdfSidebarToggle=icon("sidebar","展开页面缩略图",v->togglePdfSidebar());addIcon(strip,pdfSidebarToggle);
         pdfEditToggle=icon("pen","展开批注工具",v->setPdfToolsExpanded(!pdfToolsExpanded));addIcon(strip,pdfEditToggle);
-        TextView toolHint=text("阅读 / 批注",11,MUTED);strip.addView(toolHint,new LinearLayout.LayoutParams(0,-2,1));
+        TextView toolHint=text("阅读 / 批注",11,MUTED);toolHint.setSingleLine(true);toolHint.setEllipsize(TextUtils.TruncateAt.END);strip.addView(toolHint,new LinearLayout.LayoutParams(0,-2,1));
         View edge=new View(this);edge.setBackgroundColor(AppColors.BORDER);strip.addView(edge,new LinearLayout.LayoutParams(dp(1),dp(22)));
         addIcon(strip,icon("fit","设置 PDF 缩放比例",v->showZoomControls()));
         addIcon(strip,icon("search","搜索 PDF 内容",v->searchPdf()));
@@ -1034,13 +1040,14 @@ public class MainActivity extends ThemedActivity {
     }
     private void updatePdfSidebar(){
         if(pdfPageSidebar==null||pdfReadingBody==null)return;int width=pdfReadingBody.getWidth()>0?Math.round(pdfReadingBody.getWidth()/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
-        int rail=ReaderSidebarLayout.width(width);boolean visible=pdfPagesExpanded&&rail>0;pdfPageSidebar.setVisibility(visible?View.VISIBLE:View.GONE);
+        float scale=getResources().getConfiguration().fontScale;
+        int rail=ReaderSidebarLayout.width(width,scale);boolean visible=pdfPagesExpanded&&ReaderSidebarLayout.canDock(width,UiMetrics.measuredHeightDp(pdfReadingBody),scale);pdfPageSidebar.setVisibility(visible?View.VISIBLE:View.GONE);
         if(pdfSidebarToggle!=null){pdfSidebarToggle.setActive(visible);pdfSidebarToggle.setContentDescription(visible?"收起页面缩略图":"展开页面缩略图");}
         if(visible){if(pdfPageSidebar.getLayoutParams().width!=dp(rail)){pdfPageSidebar.getLayoutParams().width=dp(rail);pdfPageSidebar.requestLayout();}pdfPageSidebar.activate();}else pdfPageSidebar.deactivate();
     }
     private void togglePdfSidebar(){
         if(pdfReadingBody==null)return;int width=pdfReadingBody.getWidth()>0?Math.round(pdfReadingBody.getWidth()/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
-        if(!ReaderSidebarLayout.canDock(width)){if(readerActions!=null)readerActions.showPageNavigator();return;}
+        if(!ReaderSidebarLayout.canDock(width,UiMetrics.measuredHeightDp(pdfReadingBody),getResources().getConfiguration().fontScale)){if(readerActions!=null)readerActions.showPageNavigator();return;}
         setPdfSidebarExpanded(!pdfPagesExpanded);
     }
     private void setPdfSidebarExpanded(boolean expanded){
@@ -1063,6 +1070,7 @@ public class MainActivity extends ThemedActivity {
     private void placeReaderChrome(boolean animate){
         final LinearLayout chrome=readerChrome;final View header=readerHeader;if(chrome==null||header==null)return;
         final boolean collapsed=headerCollapsed;final int height=header.getHeight();
+        if(pdfPageSidebar!=null)pdfPageSidebar.setHeaderInset(collapsed?0:height);
         chrome.animate().cancel();
         if(height==0){header.setVisibility(View.VISIBLE);return;} // Placed by the layout listener once measured.
         final float target=collapsed?-height:0;

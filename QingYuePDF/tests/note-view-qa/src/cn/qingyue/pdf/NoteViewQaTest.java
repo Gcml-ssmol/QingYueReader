@@ -191,6 +191,7 @@ public final class NoteViewQaTest {
     static void walk(View v,List<View> rows){if(v.getContentDescription()!=null)rows.add(v);if(v instanceof ViewGroup)for(View c:((ViewGroup)v).children)walk(c,rows);}
     static void menu() {
         Context context=new Context();View anchor=new View(context);anchor.layout(0,0,40,40);anchor.screenY=20;
+        View host=new View(context);host.layout(0,0,800,600);anchor.rootView=host;
         String[] labels={"查看来源","导出 PDF","导出 PNG","只读浏览","缩放与定位","页面操作","笔记设置"};
         for(int index=0;index<labels.length;index++){
             final int[] calls=new int[labels.length];final Dialog[] holder=new Dialog[1];NoteActionMenu.Action[] actions=new NoteActionMenu.Action[labels.length];
@@ -208,8 +209,9 @@ public final class NoteViewQaTest {
         Dialog small=NoteActionMenu.showActions(context,anchor,"笔记操作",actions);
         check(small.getWindow().width<=188,"menu fits narrow split window");check(small.getWindow().height<=148,"menu fits short/keyboard window");
         ScrollView scroll=(ScrollView)small.content;check(scroll.children.get(0).getMeasuredHeight()>small.getWindow().height,"large-font menu content remains scrollable");
-        anchor.visible.set(0,0,0,0);Dialog fallback=NoteActionMenu.showActions(context,anchor,"笔记操作",actions);
-        check(fallback.getWindow().width>0&&fallback.getWindow().width<=360,"zero-frame fallback uses display size");
+        host.layout(0,0,320,550);host.screenX=400;host.screenY=30;anchor.visible.set(0,0,0,0);
+        Dialog fallback=NoteActionMenu.showActions(context,anchor,"笔记操作",actions);
+        check(fallback.getWindow().width==288,"empty child frame falls back to the offset host window");
     }
     static void textDraftAndPageTarget()throws Exception {
         Fixture f=new Fixture(3);f.view.selectPage(1);

@@ -282,11 +282,9 @@ public final class NoteDialogs {
         @Override public void show() { super.show(); body.requestFocus(); if (getWindow() != null && listener == null) { listener = this::fit; getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(listener); } fit(); }
         void fit() {
             if (getWindow() == null) return;
-            Rect visible = new Rect(); getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
-            View host = owner.getWindow().getDecorView(); int[] position = new int[2]; host.getLocationOnScreen(position);
-            Rect bounded = new Rect(visible); if (host.getWidth() > 0 && host.getHeight() > 0 && bounded.intersect(position[0], position[1], position[0] + host.getWidth(), position[1] + host.getHeight())) visible.set(bounded);
+            Rect visible = UiMetrics.visibleFrame(owner.getWindow().getDecorView(), getWindow().getDecorView());
             if (visible.width() <= 0 || visible.height() <= 0) return;
-            int nextWidth = Math.max(1, Math.min(dp(owner, 420), visible.width() - dp(owner, 28)));
+            int nextWidth = UiMetrics.dialogWidth(owner, visible.width(), 420, 28);
             body.measure(View.MeasureSpec.makeMeasureSpec(nextWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             int nextHeight = Math.max(1, Math.min(body.getMeasuredHeight(), visible.height() - dp(owner, 28)));
             if (nextWidth != width || nextHeight != height) { width = nextWidth; height = nextHeight; getWindow().setLayout(width, height); }

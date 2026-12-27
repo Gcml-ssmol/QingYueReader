@@ -597,16 +597,9 @@ public final class ReaderDialogs {
 
         private void fitWindow() {
             if (getWindow() == null) return;
-            Rect visible = new Rect();
-            getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
-            View host = owner.getWindow().getDecorView();
-            if (visible.width() <= 0 || visible.height() <= 0) host.getWindowVisibleDisplayFrame(visible);
-            int[] origin = new int[2];
-            host.getLocationOnScreen(origin);
-            Rect bounded = new Rect(visible);
-            if (host.getWidth() > 0 && host.getHeight() > 0 && bounded.intersect(origin[0], origin[1], origin[0] + host.getWidth(), origin[1] + host.getHeight())) visible.set(bounded);
+            Rect visible = UiMetrics.visibleFrame(owner.getWindow().getDecorView(), getWindow().getDecorView());
             if (visible.width() <= 0 || visible.height() <= 0) return;
-            int nextWidth = Math.max(1, Math.min(dp(owner, 390), visible.width() - dp(owner, 32)));
+            int nextWidth = UiMetrics.dialogWidth(owner, visible.width(), 390, 32);
             body.measure(View.MeasureSpec.makeMeasureSpec(nextWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             int nextHeight = Math.max(1, Math.min(body.getMeasuredHeight(), visible.height() - dp(owner, 32)));
             if (nextWidth != width || nextHeight != height) {

@@ -567,11 +567,9 @@ public final class DocumentDialogs {
 
         private void fitWindow() {
             if (getWindow() == null) return;
-            Rect visible = new Rect();
-            getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
-            if (visible.width() <= 0 || visible.height() <= 0) owner.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
+            Rect visible = UiMetrics.visibleFrame(owner.getWindow().getDecorView(), getWindow().getDecorView());
             if (visible.width() <= 0 || visible.height() <= 0) return;
-            int nextWidth = Math.max(1, Math.min(dp(owner, 390), visible.width() - dp(owner, 32)));
+            int nextWidth = UiMetrics.dialogWidth(owner, visible.width(), 390, 32);
             body.measure(View.MeasureSpec.makeMeasureSpec(nextWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             int nextHeight = Math.max(1, Math.min(body.getMeasuredHeight(), visible.height() - dp(owner, 32)));
             if (nextWidth != width || nextHeight != height) {

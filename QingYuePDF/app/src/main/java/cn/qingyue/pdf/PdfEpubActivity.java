@@ -114,7 +114,7 @@ public final class PdfEpubActivity extends ThemedActivity {
         ScrollView screen=new ScrollView(this);screen.setFillViewport(true);screen.setBackgroundColor(AppColors.BACKGROUND);
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(18),dp(16),dp(18),dp(28));screen.addView(body);
-        setContentView(screen);UiSafeArea.install(this,screen,true);
+        setFormContent(screen);UiSafeArea.install(this,screen,true);
         TextView heading=text("转换为 EPUB 电子书",22,AppColors.INK);heading.setTypeface(null,1);body.addView(heading);
         add(body,text(item.name+" · "+item.pages+" 页",12,AppColors.MUTED),6);
         add(body,text("本机离线转换 · 原 PDF 不会修改",12,AppColors.ACCENT_DARK),8);
