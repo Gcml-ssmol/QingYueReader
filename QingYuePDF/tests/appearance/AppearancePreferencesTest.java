@@ -42,10 +42,10 @@ public final class AppearancePreferencesTest {
     public static void main(String[] args) {
         MemoryContext fresh = new MemoryContext();
         AppColors.apply(fresh);
-        check(!AppColors.isClassic() && !AppColors.isDark(), "Fresh install defaults to cream and follows daylight");
+        check(!AppColors.isClassic() && !AppColors.isDark(), "Fresh install defaults to the neutral UI and follows daylight");
         check(fresh.values.isEmpty(), "Applying defaults must not write display or document preferences");
-        palette(0xfffff8ef, 0xfffffcf7, 0xff2d241e, 0xff887567, 0xffde5c16, 0xffffffff,
-                0xffaa4210, 0xffffe7d1, 0xffefdfd0, 0xfff4eade);
+        palette(0xfff8f8f7, 0xffffffff, 0xff20201f, 0xff747471, 0xff20201f, 0xffffffff,
+                0xff20201f, 0xffececeb, 0xffe5e5e3, 0xffeeeeed);
         int revision = AppColors.revision();
         AppColors.apply(fresh);
         equal(revision, AppColors.revision(), "Unchanged preference does not recreate activities");
@@ -65,11 +65,11 @@ public final class AppearancePreferencesTest {
         upgraded.values.put("unrelated", 42);
         Map<String, Integer> before = new HashMap<>(upgraded.values);
         AppColors.apply(upgraded);
-        check(!AppColors.isClassic() && AppColors.isDark(), "Existing user gets cream while retaining explicit dark mode");
+        check(!AppColors.isClassic() && AppColors.isDark(), "Existing user gets the neutral UI while retaining explicit dark mode");
         check(before.equals(upgraded.values), "Existing preference values must not migrate or be overwritten");
         equal(0xffffffff, AppColors.PAPER, "Existing white paper retained on upgrade");
-        palette(0xff29231f, 0xff332b25, 0xfff8eee4, 0xffc9b5a4, 0xfff2a16b, 0xff2d241e,
-                0xffffc69e, 0xff4d3427, 0xff614b3b, 0xff1c1815);
+        palette(0xff191919, 0xff222222, 0xfff2f2f1, 0xffaaa9a6, 0xfff2f2f1, 0xff191919,
+                0xfff2f2f1, 0xff323232, 0xff393939, 0xff151515);
         revision = AppColors.revision();
         upgraded.select("style", AppColors.STYLE_CLASSIC);
         check(AppColors.isClassic() && AppColors.isDark(), "Switching style preserves explicit dark mode");

@@ -118,7 +118,7 @@ public class MainActivity extends ThemedActivity {
         for(int mode=6;mode<=9;mode++)shapeWidths[mode]=ToolSize.clamp(1,getPreferences(0).getFloat(ToolPreferences.pdfSizeKey(mode),0.006f));
         try{JSONArray history=new JSONArray(getPreferences(0).getString("recentColors","[]"));for(int i=0;i<Math.min(6,history.length());i++)recentColors.add(history.getInt(i)|0xff000000);}catch(JSONException ignored){}
         getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(android.os.Build.VERSION.SDK_INT>=27?BG:AppColors.INK);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|(android.os.Build.VERSION.SDK_INT>=27?View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR:0));
+        getWindow().getDecorView().setSystemUiVisibility(AppColors.isDark()?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|(android.os.Build.VERSION.SDK_INT>=27?View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR:0));
         setupRoot();TextView starting=text("正在检查资料库…",15,INK);starting.setGravity(Gravity.CENTER);root.addView(starting,new LinearLayout.LayoutParams(-1,0,1));
         final Context app=getApplicationContext();
         worker.execute(()->{String notice="";try{PdfPageInsertion.awaitRecovery(app);}catch(IOException recoveryFailure){notice="插页事务恢复未完成："+safeMessage(recoveryFailure);}ImportCoordinator.cleanupStale(app);try{TrashManager.RecoveryResult recovered=TrashManager.recoverPending(app);if(recovered.rolledBack>0)notice="已恢复 "+recovered.rolledBack+" 个未完成的删除事务";if(recovered.retained>0)notice="有 "+recovered.retained+" 个删除事务需要手动检查，原文件已保留";}catch(IOException recoveryFailure){notice="删除事务自动恢复未完成，暂存文件已保留";}final String message=notice;runOnUiThread(()->{if(!dead)finishStartup(state,message);});});
@@ -126,7 +126,7 @@ public class MainActivity extends ThemedActivity {
     private void finishStartup(Bundle state,String deleteRecoveryNotice){
         initialized=true;
         pendingStartupState=null;
-        load(); showLibrary();if(!deleteRecoveryNotice.isEmpty())toast(deleteRecoveryNotice);boolean internalJump=handleInternalJump(getIntent());
+        showLibrary();if(!deleteRecoveryNotice.isEmpty())toast(deleteRecoveryNotice);boolean internalJump=handleInternalJump(getIntent());
         if(state!=null&&!internalJump) {
             filter=state.getString("libraryFilter","");selectedFolder=state.getString("libraryFolder","");selectedTag=state.getString("libraryTag","");
             if(!selectedFolder.isEmpty()&&!LibrarySidebar.UNFILED.equals(selectedFolder)&&libraryFolder(selectedFolder)==null){
@@ -170,6 +170,10 @@ public class MainActivity extends ThemedActivity {
         b.setTextColor(primary?AppColors.ON_ACCENT:ACCENT);b.setBackground(shape(primary?AppColors.ACCENT:AppColors.isClassic()?AppColors.SOFT:AppColors.SURFACE,14));
         b.setMinHeight(dp(48));b.setMinimumHeight(dp(48)); b.setPadding(dp(16),0,dp(16),0);return b;
     }
+    private void animateScreenChrome() {
+        View screen = root;
+        screen.post(() -> { if (root == screen) NoteMotion.enter(screen); });
+    }
     private LinearLayout column() {LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout row() {LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     private void space(LinearLayout l,int height) {View v=new View(this);l.addView(v,new LinearLayout.LayoutParams(1,dp(height)));}
@@ -196,9 +200,9 @@ public class MainActivity extends ThemedActivity {
         LinearLayout content=column();content.setPadding(0,dp(6),0,dp(12));
         boolean stackedHeader=getResources().getConfiguration().screenWidthDp-(wideLibrary?278:0)<360||getResources().getConfiguration().fontScale>1.3f;
         LinearLayout header=stackedHeader?column():row();LinearLayout titles=column();LinearLayout brand=row();
-        TextView name=text("晴阅",31,AppColors.isClassic()?INK:ACCENT);name.setTypeface(AppColors.isClassic()?Typeface.DEFAULT:Typeface.SERIF,Typeface.BOLD);brand.addView(name);
+        TextView name=text("晴阅",31,INK);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);brand.addView(name);
         if(AppColors.isClassic()){TextView pdfTag=text("阅读 · 笔记",12,ACCENT);pdfTag.setTypeface(null,1);pdfTag.setPadding(dp(9),dp(4),dp(9),dp(4));pdfTag.setBackground(shape(AppColors.SOFT,8));LinearLayout.LayoutParams tag=new LinearLayout.LayoutParams(-2,-2);tag.leftMargin=dp(10);brand.addView(pdfTag,tag);}
-        titles.addView(brand);if(!wideLibrary||!AppColors.isClassic()){space(titles,4);titles.addView(text("把阅读，留给自己",13,MUTED));}header.addView(titles,stackedHeader?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1));
+        titles.addView(brand);if(!wideLibrary||!AppColors.isClassic()){space(titles,4);titles.addView(text("文档与笔记",13,MUTED));}header.addView(titles,stackedHeader?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1));
         TextView local=text("本地 · 离线",11,ACCENT);local.setPadding(dp(13),dp(8),dp(13),dp(8));local.setBackground(shape(AppColors.SOFT,18));LinearLayout.LayoutParams localParams=new LinearLayout.LayoutParams(-2,-2);if(stackedHeader)localParams.topMargin=dp(10);header.addView(local,localParams);content.addView(header);space(content,wideLibrary?10:trashMode?12:18);
         if(!libraryWarning.isEmpty()){
             LinearLayout warning=row();warning.setPadding(dp(13),dp(10),dp(9),dp(10));warning.setBackground(shape(0xffffeadf,14));TextView message=text(libraryWarning,12,0xff9b463c);message.setMaxLines(3);warning.addView(message,new LinearLayout.LayoutParams(0,-2,1));
@@ -248,17 +252,17 @@ public class MainActivity extends ThemedActivity {
         settingsDock.addView(settings,new LinearLayout.LayoutParams(dp(54),dp(54)));
         root.addView(settingsDock,new LinearLayout.LayoutParams(-1,dp(64)));
         }else root.addView(libraryDock(),new LinearLayout.LayoutParams(-1,dp(70)));
-        populate();root.requestFocus();attachImport(importSession);
+        populate();root.requestFocus();attachImport(importSession);animateScreenChrome();
     }
 
     private View readingHero(LibraryItem recent,boolean wide){
-        LinearLayout hero=column();hero.setPadding(dp(16),dp(16),dp(16),dp(13));hero.setBackground(new WarmBackdrop(true));
-        LinearLayout top=row(),copy=column();TextView title=text("你的随身文档库",wide?24:21,INK);title.setTypeface(Typeface.SERIF,Typeface.BOLD);copy.addView(title);space(copy,6);
-        copy.addView(text("读一份文档，记下一点灵感。",13,INK));space(copy,10);
-        TextView detail=text("文档、笔记与批注保存在本机\n随时阅读，安心记录。",11,MUTED);detail.setLineSpacing(dp(3),1f);copy.addView(detail);
+        LinearLayout hero=column();hero.setPadding(dp(18),dp(18),dp(18),dp(16));hero.setBackground(new WarmBackdrop(true));
+        LinearLayout top=row(),copy=column();TextView title=text("你的文档与笔记",wide?23:20,INK);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);copy.addView(title);space(copy,6);
+        copy.addView(text("打开资料，继续阅读。",13,INK));space(copy,10);
+        TextView detail=text("文档、笔记与批注保存在本机。",11,MUTED);detail.setLineSpacing(dp(3),1f);copy.addView(detail);
         top.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
-        int width=getResources().getConfiguration().screenWidthDp;boolean largeText=getResources().getConfiguration().fontScale>1.3f;
-        if(width>=350&&!largeText){ReadingArtView art=new ReadingArtView(this);top.addView(art,new LinearLayout.LayoutParams(dp(wide?122:90),dp(wide?135:119)));}
+        boolean largeText=getResources().getConfiguration().fontScale>1.3f;
+        // Keep this panel typographic so it matches the rest of the workspace.
         hero.addView(top);space(hero,12);LinearLayout actions=largeText?column():row();
         Button resume=button(recent==null?"导入第一份文档":"继续阅读  ›",true);resume.setTextSize(13);resume.setPadding(dp(8),0,dp(8),0);resume.setOnClickListener(v->{if(recent==null)pick();else open(recent);});
         if(recent!=null)resume.setContentDescription("继续打开 "+recent.name);
@@ -465,9 +469,8 @@ public class MainActivity extends ThemedActivity {
     private Button chip(String label,boolean active,View.OnClickListener listener){Button b=new Button(this);b.setAllCaps(false);b.setText(label);b.setTextSize(12);b.setTextColor(active?AppColors.ON_ACCENT:ACCENT);b.setMinHeight(dp(38));b.setMinimumHeight(dp(38));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(12),0,dp(12),0);b.setBackground(shape(active?AppColors.ACCENT:AppColors.SURFACE,18));b.setOnClickListener(listener);return b;}
     private String sortLabel(){switch(librarySort){case OPENED:return "最近打开";case NAME:return "名称";case CREATED:return "导入时间";default:return "最近修改";}}
     private void chooseSort(){String[] labels={"最近修改","最近打开","名称","导入时间"};LibraryQuery.Sort[] values={LibraryQuery.Sort.MODIFIED,LibraryQuery.Sort.OPENED,LibraryQuery.Sort.NAME,LibraryQuery.Sort.CREATED};new AlertDialog.Builder(this).setTitle("排序方式").setItems(labels,(d,which)->{librarySort=values[which];showLibrary();}).setNegativeButton("取消",null).show();}
-    private void chooseFolder(){TreeSet<String> values=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(LibraryItem item:docs)if(!item.isTrashed()&&!item.folder.trim().isEmpty())values.add(item.folder.trim());chooseMetadata("选择文件夹",new ArrayList<>(values),true);}
-    private void chooseTag(){TreeSet<String> values=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(LibraryItem item:docs)if(!item.isTrashed())values.addAll(item.tags);chooseMetadata("选择标签",new ArrayList<>(values),false);}
-    private void chooseMetadata(String title,List<String> values,boolean folder){ArrayList<String> choices=new ArrayList<>();choices.add("全部");choices.addAll(values);new AlertDialog.Builder(this).setTitle(title).setItems(choices.toArray(new String[0]),(d,which)->{String selected=which==0?"":choices.get(which);if(folder)selectedFolder=selected;else selectedTag=selected;showLibrary();}).setNegativeButton("取消",null).show();}
+    private void chooseTag(){TreeSet<String> values=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(LibraryItem item:docs)if(!item.isTrashed())values.addAll(item.tags);chooseMetadata("选择标签",new ArrayList<>(values));}
+    private void chooseMetadata(String title,List<String> values){ArrayList<String> choices=new ArrayList<>();choices.add("全部");choices.addAll(values);new AlertDialog.Builder(this).setTitle(title).setItems(choices.toArray(new String[0]),(d,which)->{selectedTag=which==0?"":choices.get(which);showLibrary();}).setNegativeButton("取消",null).show();}
     private Set<String> idsOf(Collection<LibraryItem> items){HashSet<String> ids=new HashSet<>();for(LibraryItem item:items)ids.add(item.id);return ids;}
     private boolean ensureWritable(){if(!initialized){toast("资料库正在检查，请稍候");return false;}if(librarySaveAllowed)return true;trackDocumentDialog(ReaderDialogs.message(this,"资料库需要修复","索引原文已保留。请先使用“扫描修复”，确认本机文件后再新增或修改资料。",true));return false;}
     private void showBatchActions(){if(!ensureWritable())return;if(selectedIds.isEmpty()){toast("请先选择文档");return;}trackDocumentDialog(DocumentDialogs.batchActions(this,selectedIds.size(),()->{long now=System.currentTimeMillis();for(LibraryItem item:docs)if(selectedIds.contains(item.id)){item.favorite=true;item.modified=now;}finishBatch();},()->{ArrayList<LibraryItem> chosen=new ArrayList<>();for(LibraryItem item:docs)if(selectedIds.contains(item.id))chosen.add(item);chooseDocumentFolder(chosen);},()->{long now=System.currentTimeMillis();for(LibraryItem item:docs)if(selectedIds.contains(item.id)){thumbnails.invalidate(item.id);TrashManager.moveToTrash(item,now);}finishBatch();}));}
@@ -495,16 +498,13 @@ public class MainActivity extends ThemedActivity {
                     if(clipboard!=null){clipboard.setPrimaryClip(ClipData.newPlainText("晴阅故障记录",copy));toast("已复制故障记录");}
                 }).show();
     }
-    private void launchOptional(String simpleName,String unavailable){try{reloadLibraryOnResume=true;startActivity(new Intent().setClassName(getPackageName(),getPackageName()+"."+simpleName));}catch(ActivityNotFoundException e){reloadLibraryOnResume=false;toast(unavailable);}}
     private void chooseBackupDestination(){if(!ensureWritable())return;Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/zip");intent.putExtra(Intent.EXTRA_TITLE,"晴阅整库备份-"+new java.text.SimpleDateFormat("yyyyMMdd-HHmm",Locale.CHINA).format(new Date())+".qyb");try{startActivityForResult(intent,CREATE_BACKUP);}catch(ActivityNotFoundException e){toast("没有可用的系统文件选择器");}}
     private void chooseBackupSource(){Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/zip","application/octet-stream","application/vnd.qingyue.backup+zip"});try{startActivityForResult(intent,OPEN_BACKUP);}catch(ActivityNotFoundException e){toast("没有可用的系统文件选择器");}}
     private void startBackupExport(Uri destination){
         final Context app=getApplicationContext();
-        try{attachBackup(BackupCoordinator.start(BackupCoordinator.Kind.BACKUP,(progress,cancel)->{
-            LibraryStore.State state=LibraryStore.load(app);
-            if(!state.allowSave)throw new IOException("资料库索引需要修复，无法建立完整备份");
-            return BackupManager.exportTo(app,destination,state.items,progress,cancel);
-        }));}catch(IllegalStateException busy){attachBackup(BackupCoordinator.latest());toast("已有备份任务正在运行");}
+        try{attachBackup(BackupCoordinator.start(BackupCoordinator.Kind.BACKUP,(progress,cancel)->
+                BackupManager.exportTo(app,destination,progress,cancel)));
+        }catch(IllegalStateException busy){attachBackup(BackupCoordinator.latest());toast("已有备份任务正在运行");}
     }
     private void startBackupRestore(Uri source){if(!ensureWritable())return;
         new AlertDialog.Builder(this).setTitle("从备份恢复？").setMessage("恢复前会在应用私有目录建立安全副本。遇到编号冲突时保留当前资料，并新增“恢复副本”。").setNegativeButton("取消",null).setPositiveButton("校验并恢复",(d,w)->{
@@ -533,13 +533,13 @@ public class MainActivity extends ThemedActivity {
         dismissBackupDialog();backupSession=null;session.detach(backupListener);BackupCoordinator.forget(session.id());
         if(snapshot.state==BackupCoordinator.State.COMPLETED){
             BackupManager.Result result=snapshot.result;
-            if(snapshot.kind==BackupCoordinator.Kind.RESTORE){load();showLibrary();toast("已恢复 "+result.itemCount+" 项资料"+(result.conflictCopies>0?"，保留 "+result.conflictCopies+" 个冲突副本":""));}
+            if(snapshot.kind==BackupCoordinator.Kind.RESTORE){showLibrary();toast("已恢复 "+result.itemCount+" 项资料"+(result.conflictCopies>0?"，保留 "+result.conflictCopies+" 个冲突副本":""));}
             else toast("备份已保存 · "+result.itemCount+" 项资料");
         }else if(snapshot.state==BackupCoordinator.State.CANCELED)toast("已取消"+(snapshot.kind==BackupCoordinator.Kind.BACKUP?"备份":"恢复"));
         else trackDocumentDialog(ReaderDialogs.message(this,snapshot.kind==BackupCoordinator.Kind.BACKUP?"备份失败":"恢复失败",safeMessage(snapshot.error),true));
     }
     private void dismissBackupDialog(){if(backupDialog!=null){backupDialog.dismiss();backupDialog=null;}}
-    private void rebuildLibrary(){new AlertDialog.Builder(this).setTitle("扫描并修复资料库？").setMessage("将保留损坏索引副本，并根据本机 PDF 与笔记重建可打开项目。无法识别的原文件不会被删除。").setNegativeButton("取消",null).setPositiveButton("开始扫描",(d,w)->{final ArrayList<LibraryItem> hints=new ArrayList<>();for(LibraryItem item:docs)hints.add(item.copy());final DocumentDialogs.TaskDialog progress=DocumentDialogs.task(this,"扫描资料库","正在检查本机文件…",null);worker.execute(()->{try{LibraryStore.State state=LibraryStore.rebuild(getApplicationContext(),hints);runOnUiThread(()->{if(dead)return;progress.dismiss();load();showLibrary();toast("已重建 "+state.items.size()+" 个项目");});}catch(Exception e){runOnUiThread(()->{if(dead)return;progress.dismiss();trackDocumentDialog(ReaderDialogs.message(this,"修复失败",safeMessage(e),true));});}});}).show();}
+    private void rebuildLibrary(){new AlertDialog.Builder(this).setTitle("扫描并修复资料库？").setMessage("将保留损坏索引副本，并根据本机 PDF 与笔记重建可打开项目。无法识别的原文件不会被删除。").setNegativeButton("取消",null).setPositiveButton("开始扫描",(d,w)->{final ArrayList<LibraryItem> hints=new ArrayList<>();for(LibraryItem item:docs)hints.add(item.copy());final DocumentDialogs.TaskDialog progress=DocumentDialogs.task(this,"扫描资料库","正在检查本机文件…",null);worker.execute(()->{try{LibraryStore.State state=LibraryStore.rebuild(getApplicationContext(),hints);runOnUiThread(()->{if(dead)return;progress.dismiss();showLibrary();toast("已重建 "+state.items.size()+" 个项目");});}catch(Exception e){runOnUiThread(()->{if(dead)return;progress.dismiss();trackDocumentDialog(ReaderDialogs.message(this,"修复失败",safeMessage(e),true));});}});}).show();}
     private void permanentDelete(LibraryItem item){
         final String id=item.id;if(!deletingIds.add(id)){toast("这项资料正在删除，请稍候");return;}
         CrashDiagnostics.markStage("删除准备");
@@ -580,7 +580,7 @@ public class MainActivity extends ThemedActivity {
     private void importChanged(ImportSession session,ImportSession.Snapshot snapshot){if(dead||session!=importSession)return;if(snapshot.phase==ImportSession.Phase.READY){ImportSession.Claim claim=session.claim();if(claim!=null)commitImport(claim);return;}if(snapshot.phase==ImportSession.Phase.COMPLETED){dismissImportDialog();ImportCoordinator.forget(session.id());importSession=null;load();if(current==null)showLibrary();toast(snapshot.completionMessage.isEmpty()?"导入成功":snapshot.completionMessage);return;}if(snapshot.phase==ImportSession.Phase.FAILED||snapshot.phase==ImportSession.Phase.CANCELED){dismissImportDialog();ImportCoordinator.forget(session.id());importSession=null;if(snapshot.phase==ImportSession.Phase.FAILED)trackDocumentDialog(ReaderDialogs.message(this,"导入失败",snapshot.error.isEmpty()?snapshot.message:snapshot.error,true));else toast("已取消导入");return;}showImportProgress(session,snapshot);}
     private void showImportProgress(ImportSession session,ImportSession.Snapshot snapshot){if(importDialog==null)importDialog=DocumentDialogs.task(this,"正在导入",snapshot.message,session::cancel);String stage;switch(snapshot.phase){case COPYING:stage="复制到本机";break;case EXTRACTING:stage="提取文字";break;case CONVERTING:stage="生成阅读页面";break;case VALIDATING:stage="校验文档";break;case CLAIMED:stage="写入资料库";break;default:stage="准备导入";}String detail=snapshot.message;if(snapshot.unit==ImportSession.Unit.BYTES&&snapshot.completed>0)detail+=" · "+size(snapshot.completed);else if(snapshot.unit==ImportSession.Unit.PAGES&&snapshot.completed>0)detail+=" · "+snapshot.completed+" 页";importDialog.setCancellationEnabled(snapshot.phase!=ImportSession.Phase.CLAIMED);importDialog.update(stage,detail,snapshot.percent());}
     private void dismissImportDialog(){if(importDialog!=null){importDialog.dismiss();importDialog=null;}}
-    private void commitImport(ImportSession.Claim claim){showImportProgress(importSession,importSession.snapshot());final Context app=getApplicationContext();worker.execute(()->{final ArrayList<File> created=new ArrayList<>();final String[] completion={"导入成功"};try{ImportSession.Result result=claim.result;LibraryStore.mutate(app,items->{LibraryItem duplicate=null;for(LibraryItem old:items)if(!old.isNote()&&!result.hash.isEmpty()&&result.hash.equalsIgnoreCase(old.hash)){File oldPdf=new File(app.getFilesDir(),old.id+".pdf");if(!oldPdf.exists()||readablePdf(oldPdf)){duplicate=old;break;}}long now=System.currentTimeMillis();if(duplicate!=null){File existing=new File(app.getFilesDir(),duplicate.id+".pdf");boolean repaired=!existing.isFile();if(repaired){copyFile(result.pdf,existing);created.add(existing);duplicate.pages=result.pages;duplicate.page=Math.max(0,Math.min(duplicate.page,result.pages-1));duplicate.size=result.size;duplicate.format=result.format;duplicate.modified=now;}if(result.originalAttachment!=null&&duplicate.attachment.isEmpty()){String safe=safeAttachmentName(result.originalAttachmentName);File dir=new File(LibraryStore.attachmentsDirectory(app),duplicate.id);if(dir.exists()||!dir.mkdirs())throw new IOException("无法保存原文件附件");created.add(dir);File original=new File(dir,safe);copyFile(result.originalAttachment,original);duplicate.attachment=duplicate.id+"/"+safe;duplicate.originalName=result.originalAttachmentName;}boolean restored=duplicate.isTrashed();if(restored)TrashManager.restore(duplicate,now);completion[0]=restored?"文档已存在，已从最近删除恢复":repaired?"已修复缺失的文档原文":"文档已存在";return;}String id=result.id;File finalPdf=new File(app.getFilesDir(),id+".pdf");if(finalPdf.exists())throw new IOException("导入编号冲突，请重试");copyFile(result.pdf,finalPdf);created.add(finalPdf);String attachment="";if(result.originalAttachment!=null){String safe=safeAttachmentName(result.originalAttachmentName);File dir=new File(LibraryStore.attachmentsDirectory(app),id);if(dir.exists()||!dir.mkdirs())throw new IOException("无法保存原文件附件");created.add(dir);File original=new File(dir,safe);copyFile(result.originalAttachment,original);attachment=id+"/"+safe;}LibraryItem item=new LibraryItem();item.id=id;item.name=result.name;item.originalName=result.originalAttachmentName.isEmpty()?result.name:result.originalAttachmentName;item.hash=result.hash;item.pages=result.pages;item.page=0;item.size=result.size;item.format=result.format;item.created=item.modified=item.opened=now;item.attachment=attachment;items.add(item);});claim.complete(completion[0]);}catch(Exception failure){boolean rolledBack=true;for(int i=created.size()-1;i>=0;i--)rolledBack&=deleteTreeQuietly(created.get(i));String message=safeMessage(failure)+(rolledBack?"":"；部分新文件未能清理，请使用扫描修复检查");claim.fail(message);}});}
+    private void commitImport(ImportSession.Claim claim){showImportProgress(importSession,importSession.snapshot());final Context app=getApplicationContext();worker.execute(()->{synchronized(BackupManager.TRANSACTION_LOCK){final ArrayList<File> created=new ArrayList<>();final String[] completion={"导入成功"};try{ImportSession.Result result=claim.result;LibraryStore.mutate(app,items->{LibraryItem duplicate=null;for(LibraryItem old:items)if(!old.isNote()&&!result.hash.isEmpty()&&result.hash.equalsIgnoreCase(old.hash)){File oldPdf=new File(app.getFilesDir(),old.id+".pdf");if(!oldPdf.exists()||readablePdf(oldPdf)){duplicate=old;break;}}long now=System.currentTimeMillis();if(duplicate!=null){File existing=new File(app.getFilesDir(),duplicate.id+".pdf");boolean repaired=!existing.isFile();if(repaired){copyFile(result.pdf,existing);created.add(existing);duplicate.pages=result.pages;duplicate.page=Math.max(0,Math.min(duplicate.page,result.pages-1));duplicate.size=result.size;duplicate.format=result.format;duplicate.modified=now;}if(result.originalAttachment!=null&&duplicate.attachment.isEmpty()){String safe=safeAttachmentName(result.originalAttachmentName);File dir=new File(LibraryStore.attachmentsDirectory(app),duplicate.id);if(dir.exists()||!dir.mkdirs())throw new IOException("无法保存原文件附件");created.add(dir);File original=new File(dir,safe);copyFile(result.originalAttachment,original);duplicate.attachment=duplicate.id+"/"+safe;duplicate.originalName=result.originalAttachmentName;}boolean restored=duplicate.isTrashed();if(restored)TrashManager.restore(duplicate,now);completion[0]=restored?"文档已存在，已从最近删除恢复":repaired?"已修复缺失的文档原文":"文档已存在";return;}String id=result.id;File finalPdf=new File(app.getFilesDir(),id+".pdf");if(finalPdf.exists())throw new IOException("导入编号冲突，请重试");copyFile(result.pdf,finalPdf);created.add(finalPdf);String attachment="";if(result.originalAttachment!=null){String safe=safeAttachmentName(result.originalAttachmentName);File dir=new File(LibraryStore.attachmentsDirectory(app),id);if(dir.exists()||!dir.mkdirs())throw new IOException("无法保存原文件附件");created.add(dir);File original=new File(dir,safe);copyFile(result.originalAttachment,original);attachment=id+"/"+safe;}LibraryItem item=new LibraryItem();item.id=id;item.name=result.name;item.originalName=result.originalAttachmentName.isEmpty()?result.name:result.originalAttachmentName;item.hash=result.hash;item.pages=result.pages;item.page=0;item.size=result.size;item.format=result.format;item.created=item.modified=item.opened=now;item.attachment=attachment;items.add(item);});claim.complete(completion[0]);}catch(Exception failure){boolean rolledBack=true;for(int i=created.size()-1;i>=0;i--)rolledBack&=deleteTreeQuietly(created.get(i));String message=safeMessage(failure)+(rolledBack?"":"；部分新文件未能清理，请使用扫描修复检查");claim.fail(message);}}});}
     private boolean readablePdf(File value){try(ParcelFileDescriptor descriptor=ParcelFileDescriptor.open(value,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer renderer=new PdfRenderer(descriptor)){return renderer.getPageCount()>0;}catch(Exception|LinkageError ignored){return false;}}
     private void copyFile(File source,File target)throws IOException{
         if(!source.isFile()||source.length()>200L*1024*1024)throw new IOException("导入暂存文件无效或超过 200 MB");
@@ -721,7 +721,7 @@ public class MainActivity extends ThemedActivity {
             LinearLayout footerRow=row();footerRow.addView(pager,new LinearLayout.LayoutParams(0,-1,1));
             LinearLayout.LayoutParams footer=new LinearLayout.LayoutParams(-1,dp(60));footer.setMargins(dp(12),dp(5),dp(12),dp(8));root.addView(footerRow,footer);
         }
-        applyTool();updatePagingControls();updateInkTools();setHeaderCollapsed(headerCollapsed);
+        applyTool();updatePagingControls();updateInkTools();setHeaderCollapsed(headerCollapsed);animateScreenChrome();
     }
     private void showReaderWait(String title,String detail){
         setupRoot();LinearLayout waiting=column();waiting.setGravity(Gravity.CENTER);waiting.setPadding(dp(28),dp(24),dp(28),dp(24));

@@ -81,12 +81,29 @@ public final class NoteCanvasView extends View {
     public boolean canRedo(){return !readOnly&&document.canRedo();}
     public boolean hasSelection(){return selected!=0&&document.find(selected)!=null||!selection.isEmpty();}
     public NoteDocument.Item selectedText(){NoteDocument.Item item=document.find(selected);return item!=null&&item.type==NoteDocument.TEXT?item:null;}
-    public void putText(String value,float size,int ink){
-        if(readOnly)return;finishGesture();if(value==null||value.trim().isEmpty()){host.error("请输入文字");return;}
+    public boolean selectText(long itemId){finishGesture();NoteDocument.Item item=document.find(itemId);if(item==null||item.type!=NoteDocument.TEXT)return false;selected=itemId;selection.clear();invalidate();return true;}
+    public boolean putText(String value,float size,int ink){
+        if(readOnly||disposed)return false;finishGesture();if(value==null||value.trim().isEmpty()){host.error("请输入文字");return false;}
         NoteDocument.Item old=selectedText();double w=old==null?Math.min(300,Math.max(120,getWidth()*.55/zoom)):old.right()-old.left();
+        if(!document.infinite())w=Math.min(w,document.width);
         double h=NoteTextLayout.height(value,size,ink,w),x=old==null?cx-w/2:old.left(),y=old==null?localCenterY()-h/2:old.top();
+        if(!document.infinite()&&(w>document.width||h>document.height)){host.error("文本超出当前纸张，请缩短内容、缩小字号或改用无限画布");return false;}
         if(!document.infinite()){x=clamp(x,0,Math.max(0,document.width-w));y=clamp(y,0,Math.max(0,document.height-h));}
-        try{NoteDocument.Item item=new NoteDocument.Item(old==null?document.newId():old.id,NoteDocument.TEXT,ink,size,new double[]{x,y,x+w,y+h},old==null?"":old.image,value);if(old==null)document.add(item);else document.replace(item);selected=item.id;tool="select";changed();}catch(IllegalArgumentException e){host.error(e.getMessage());}
+        try{NoteDocument.Item item=new NoteDocument.Item(old==null?document.newId():old.id,NoteDocument.TEXT,ink,size,new double[]{x,y,x+w,y+h},old==null?"":old.image,value);if(old==null)document.add(item);else document.replace(item);selected=item.id;tool="select";changed();return true;}catch(IllegalArgumentException e){host.error(e.getMessage());return false;}
+    }
+    private boolean fitsFiniteText(NoteDocument.Item item){
+        if(document.infinite()||item.type!=NoteDocument.TEXT)return true;
+        double w=item.right()-item.left();
+        return item.left()>=0&&item.top()>=0&&item.right()<=document.width+1e-6&&item.bottom()<=document.height+1e-6
+                &&item.bottom()-item.top()+1e-6>=NoteTextLayout.height(item.text,item.width,item.color,w);
+    }
+    private NoteDocument.Item scaledItem(NoteDocument.Item item,double x,double y,double factor){
+        NoteDocument.Item scaled=NoteEditorOps.scaled(item,x,y,factor);
+        if(scaled.type!=NoteDocument.TEXT)return scaled;
+        double w=scaled.right()-scaled.left();
+        double h=NoteTextLayout.height(scaled.text,scaled.width,scaled.color,w);
+        return new NoteDocument.Item(scaled.id,scaled.type,scaled.color,scaled.width,
+                new double[]{scaled.left(),scaled.top(),scaled.right(),scaled.top()+h},scaled.image,scaled.text);
     }
     public long insertSource(ReaderSourceLink source){
         if(readOnly)return 0;finishGesture();if(disposed)return 0;
@@ -110,7 +127,7 @@ public final class NoteCanvasView extends View {
         double dx=cx-(l+r)/2,dy=localCenterY()-(t+b)/2;
         if(!document.infinite()){dx=clamp(dx,-l,document.width-r);dy=clamp(dy,-t,document.height-b);}
         ArrayList<NoteDocument.Item> next=new ArrayList<>(document.items());LinkedHashSet<Long> pasted=new LinkedHashSet<>();
-        try{for(NoteDocument.Item item:clipboard){NoteDocument.Item moved=NoteEditorOps.translated(item,dx,dy);long id=document.newId();next.add(new NoteDocument.Item(id,moved.type,moved.color,moved.width,moved.points,moved.image,moved.text));pasted.add(id);}document.applyItems(next);selection.clear();selection.addAll(pasted);selected=0;tool="lasso";changed();}
+        try{for(NoteDocument.Item item:clipboard){NoteDocument.Item moved=NoteEditorOps.translated(item,dx,dy);if(!fitsFiniteText(moved)){host.error("文本超出当前纸张，请先调整文本框");return;}long id=document.newId();next.add(new NoteDocument.Item(id,moved.type,moved.color,moved.width,moved.points,moved.image,moved.text));pasted.add(id);}document.applyItems(next);selection.clear();selection.addAll(pasted);selected=0;tool="lasso";changed();}
         catch(IllegalArgumentException error){host.error(error.getMessage());}
     }
     public void deleteSelection(){if(readOnly)return;finishGesture();Set<Long> ids=selectedIds();if(ids.isEmpty())return;ArrayList<NoteDocument.Item> next=new ArrayList<>();for(NoteDocument.Item item:document.items())if(!ids.contains(item.id))next.add(item);document.applyItems(next);selection.clear();selected=0;changed();}
@@ -123,7 +140,7 @@ public final class NoteCanvasView extends View {
     public void scaleSelection(float factor){if(readOnly)return;finishGesture();Set<Long> ids=selectedIds();if(ids.isEmpty()||Float.isNaN(factor)||Float.isInfinite(factor)||factor<=0)return;double[] bounds=NoteEditorOps.bounds(document.items(),ids);if(bounds==null)return;double x=(bounds[0]+bounds[2])/2,y=(bounds[1]+bounds[3])/2;applySelectionScale(ids,x,y,Math.max(.25,Math.min(4,factor)));}
     private void applySelectionScale(Set<Long> ids,double x,double y,double factor){
         if(!document.infinite()){double[] box=NoteEditorOps.bounds(document.items(),ids);if(box==null)return;double max=Double.POSITIVE_INFINITY;for(double v:new double[]{box[0],document.width-box[2],box[1],document.height-box[3]})if(v<0)max=Math.min(max,1);if(factor>1){double halfW=Math.max(x-box[0],box[2]-x),halfH=Math.max(y-box[1],box[3]-y);max=Math.min((Math.min(x,document.width-x))/Math.max(.001,halfW),(Math.min(y,document.height-y))/Math.max(.001,halfH));factor=Math.min(factor,max);} }
-        if(factor<=0||Math.abs(factor-1)<.000001)return;ArrayList<NoteDocument.Item> next=new ArrayList<>();try{for(NoteDocument.Item item:document.items())next.add(ids.contains(item.id)?NoteEditorOps.scaled(item,x,y,factor):item);document.applyItems(next);changed();}catch(IllegalArgumentException error){host.error(error.getMessage());}
+        if(factor<=0||Math.abs(factor-1)<.000001)return;ArrayList<NoteDocument.Item> next=new ArrayList<>();try{for(NoteDocument.Item item:document.items()){NoteDocument.Item candidate=ids.contains(item.id)?scaledItem(item,x,y,factor):item;if(ids.contains(item.id)&&!fitsFiniteText(candidate)){host.error("缩放后文本超出当前纸张");return;}next.add(candidate);}document.applyItems(next);changed();}catch(IllegalArgumentException error){host.error(error.getMessage());}
     }
     private Set<Long> selectedIds(){if(!selection.isEmpty())return new LinkedHashSet<>(selection);if(selected!=0&&document.find(selected)!=null)return Collections.singleton(selected);return Collections.emptySet();}
     public void duplicatePage(){if(readOnly)return;finishGesture();syncViewport();try{document.duplicatePage();selected=0;selection.clear();focusNewPage();persistPageChange();host.pageAdded();}catch(IllegalStateException|IllegalArgumentException error){host.error(error.getMessage());}}
@@ -293,7 +310,7 @@ public final class NoteCanvasView extends View {
             if(!document.infinite()){factor=Math.min(factor,Math.min((document.width-ax)/Math.max(.001,groupBounds[2]-ax),(document.height-ay)/Math.max(.001,groupBounds[3]-ay)));}
         }
         LinkedHashMap<Long,NoteDocument.Item> next=new LinkedHashMap<>();
-        try{for(NoteDocument.Item item:groupOriginal.values())next.put(item.id,actionMode==7?NoteEditorOps.translated(item,dx,dy):NoteEditorOps.scaled(item,groupBounds[0],groupBounds[1],factor));groupPreview.clear();groupPreview.putAll(next);}catch(IllegalArgumentException ignored){}
+        try{for(NoteDocument.Item item:groupOriginal.values()){NoteDocument.Item candidate=actionMode==7?NoteEditorOps.translated(item,dx,dy):scaledItem(item,groupBounds[0],groupBounds[1],factor);if(!fitsFiniteText(candidate))return;next.put(item.id,candidate);}groupPreview.clear();groupPreview.putAll(next);}catch(IllegalArgumentException ignored){}
     }
     private void resizeImage(double x,double y){if(imageOriginal.type==NoteDocument.TEXT){
         double ax=resizeCorner%2==0?imageOriginal.right():imageOriginal.left(),signX=resizeCorner%2==0?-1:1;
@@ -303,7 +320,7 @@ public final class NoteCanvasView extends View {
         double requestedHeight=Math.max(1,topHandle?ay-y:y-ay);
         float size=(float)clamp(imageOriginal.width*requestedHeight/Math.max(1,imageOriginal.bottom()-imageOriginal.top()),8,72);
         double h=NoteTextLayout.height(imageOriginal.text,size,imageOriginal.color,w);
-        double ny=topHandle?ay-h:ay;if(!document.infinite())ny=clamp(ny,0,Math.max(0,document.height-h));
+        double ny=topHandle?ay-h:ay;if(!document.infinite()){if(h>document.height){imagePreview=imageOriginal;return;}ny=clamp(ny,0,Math.max(0,document.height-h));}
         imagePreview=new NoteDocument.Item(imageOriginal.id,NoteDocument.TEXT,imageOriginal.color,size,new double[]{nx,ny,nx+w,ny+h},imageOriginal.image,imageOriginal.text);return;}
         double ratio=(imageOriginal.right()-imageOriginal.left())/(imageOriginal.bottom()-imageOriginal.top());double ax=resizeCorner%2==0?imageOriginal.right():imageOriginal.left(),ay=resizeCorner<2?imageOriginal.bottom():imageOriginal.top();double signX=resizeCorner%2==0?-1:1,signY=resizeCorner<2?-1:1;double w=Math.max(dp(20)/zoom,Math.max((x-ax)*signX,(y-ay)*signY*ratio)),h=w/ratio;if(!document.infinite()){double maxW=signX<0?ax:document.width-ax,maxH=signY<0?ay:document.height-ay;double s=Math.min(1,Math.min(maxW/w,maxH/h));w*=s;h*=s;}if(w>.1&&h>.1)imagePreview=imageOriginal.bounds(signX<0?ax-w:ax,signY<0?ay-h:ay,w,h);}
     private int handleAt(NoteDocument.Item item,float x,float y){for(int i=0;i<4;i++)if(Math.hypot(x-sx(i%2==0?item.left():item.right()),y-sy(i<2?item.top():item.bottom()))<=dp(20))return i;return -1;}
@@ -311,7 +328,7 @@ public final class NoteCanvasView extends View {
     public void finishGesture(){if(disposed)return;boolean didChange=false,selectionChanged=false;try{
         if(actionMode==1&&preview!=null){NoteDocument.Item p=preview;document.add(new NoteDocument.Item(document.newId(),p.type,p.color,p.width,p.points,p.image));didChange=true;}
         else if(actionMode==2&&erasePreview!=null){didChange=document.applyErasure(erasePreview);}
-        else if((actionMode==4||actionMode==5)&&imagePreview!=null&&imageOriginal!=null&&(!Arrays.equals(imagePreview.points,imageOriginal.points)||imagePreview.width!=imageOriginal.width)){document.replace(imagePreview);didChange=true;}
+        else if((actionMode==4||actionMode==5)&&imagePreview!=null&&imageOriginal!=null&&(!Arrays.equals(imagePreview.points,imageOriginal.points)||imagePreview.width!=imageOriginal.width)){if(!fitsFiniteText(imagePreview))host.error("文本超出当前纸张，请先调整文本框");else{document.replace(imagePreview);didChange=true;}}
         else if(actionMode==6){List<double[]> outline=lassoPath;if(!lassoFreeform&&lassoPath.size()>1)outline=Arrays.asList(lassoPath.get(0),lassoPath.get(lassoPath.size()-1));selection.clear();selection.addAll(NoteEditorOps.select(document.items(),outline,lassoFreeform,lassoFilter));selectionChanged=true;}
         else if((actionMode==7||actionMode==8)&&!groupPreview.isEmpty()){
             ArrayList<NoteDocument.Item> next=new ArrayList<>();

@@ -440,7 +440,6 @@ public final class LibraryStore {
         item.created = item.created > 0 ? item.created : Math.max(1, sourceModified);
         item.modified = Math.max(item.modified, Math.max(1, sourceModified));
         item.opened = Math.max(0, item.opened);
-        item.trashedAt = 0;
         item.name = empty(item.name) ? (note ? "恢复的笔记" : "恢复的 PDF") : item.name;
         item.originalName = empty(item.originalName) ? item.name : item.originalName;
         return item;

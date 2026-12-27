@@ -18,8 +18,10 @@ public final class NoteDocument {
     private final ArrayList<Page> pages=new ArrayList<>();
     private int currentPage;
     private static final class Page {
+        final String token;
         List<Item> items; double x,y,zoom; boolean saved;
-        Page(List<Item> items,double x,double y,double zoom,boolean saved){this.items=items;this.x=x;this.y=y;this.zoom=zoom;this.saved=saved;}
+        Page(List<Item> items,double x,double y,double zoom,boolean saved){this(UUID.randomUUID().toString(),items,x,y,zoom,saved);}
+        Page(String token,List<Item> items,double x,double y,double zoom,boolean saved){this.token=token;this.items=items;this.x=x;this.y=y;this.zoom=zoom;this.saved=saved;}
     }
 
     public static final class Item {
@@ -82,6 +84,10 @@ public final class NoteDocument {
     public List<Item> items(){return Collections.unmodifiableList(items);}
     public int pageCount(){return pages.size();}
     public int currentPage(){return currentPage;}
+    /** Process-local page identity. A disk reload gives each page a new token. */
+    public String pageToken(int index){return pages.get(index).token;}
+    /** Returns -1 if the captured page was deleted or belongs to another load. */
+    public int pageIndex(String token){if(token==null)return -1;for(int i=0;i<pages.size();i++)if(pages.get(i).token.equals(token))return i;return -1;}
     public List<Item> pageItems(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();return Collections.unmodifiableList(index==currentPage?items:pages.get(index).items);}
     private void storePage(){Page p=pages.get(currentPage);p.items=items;p.x=centerX;p.y=centerY;p.zoom=zoom;p.saved=viewportSaved;}
     public void selectPage(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();if(index==currentPage)return;storePage();currentPage=index;Page p=pages.get(index);items=p.items;centerX=p.x;centerY=p.y;zoom=p.zoom;viewportSaved=p.saved;undo.clear();redo.clear();}
@@ -217,7 +223,7 @@ public final class NoteDocument {
     public boolean canRedo(){return !redo.isEmpty();}
     public boolean undo(){if(undo.isEmpty())return false;redo.addLast(items);items=undo.removeLast();return true;}
     public boolean redo(){if(redo.isEmpty())return false;undo.addLast(items);items=redo.removeLast();return true;}
-    public NoteDocument copy(){storePage();NoteDocument d=new NoteDocument(template,size);d.pages.clear();for(Page p:pages)d.pages.add(new Page(new ArrayList<>(p.items),p.x,p.y,p.zoom,p.saved));d.currentPage=currentPage;d.items=d.pages.get(currentPage).items;d.nextId=nextId;d.centerX=centerX;d.centerY=centerY;d.zoom=zoom;d.viewportSaved=viewportSaved;return d;}
+    public NoteDocument copy(){storePage();NoteDocument d=new NoteDocument(template,size);d.pages.clear();for(Page p:pages)d.pages.add(new Page(p.token,new ArrayList<>(p.items),p.x,p.y,p.zoom,p.saved));d.currentPage=currentPage;d.items=d.pages.get(currentPage).items;d.nextId=nextId;d.centerX=centerX;d.centerY=centerY;d.zoom=zoom;d.viewportSaved=viewportSaved;return d;}
     private static void validateItems(List<Item> items){
         if(items.size()>MAX_ITEMS)throw new IllegalArgumentException("这份笔记的图形过多，请新建一份笔记");
         int count=0;Set<Long> ids=new HashSet<>();

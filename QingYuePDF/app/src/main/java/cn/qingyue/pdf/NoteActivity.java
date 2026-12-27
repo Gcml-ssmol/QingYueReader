@@ -75,6 +75,14 @@ public final class NoteActivity extends ThemedActivity {
     private Dialog dialog;
     private SharedPreferences common, preferences;
     private String pendingExport;
+    private NoteTextDraft textDraft;
+    private EditText draftContent, draftSize;
+    private android.widget.Spinner draftColors;
+    private int[] draftPalette;
+    private final NoteTextDialogLifecycle textDialogLifecycle=new NoteTextDialogLifecycle();
+    private NoteTextDialogLifecycle.Session textDialogSession;
+    private Dialog textEditorDialog;
+    private String pendingImagePageToken;
     private final android.os.Handler pageSyncHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pendingPageSync = this::syncLibraryPages;
 
@@ -100,10 +108,10 @@ public final class NoteActivity extends ThemedActivity {
         markerSize = clamp(preferences.getFloat("marker", 18f), 4f, 60f);
         eraserSize = clamp(preferences.getFloat("eraser", 30f), 8f, 100f);
         pendingSourceItemId=state==null?getIntent().getLongExtra("pendingSourceItemId",0):state.getLong("pendingSourceItemId",getIntent().getLongExtra("pendingSourceItemId",0));
-        if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); pendingExport = state.getString("pendingExport"); sourceConsumed=state.getBoolean("sourceConsumed",false); readOnly=state.getBoolean("readOnly",false); }
+        if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); pendingExport = state.getString("pendingExport"); sourceConsumed=state.getBoolean("sourceConsumed",false); readOnly=state.getBoolean("readOnly",false);pendingImagePageToken=state.getString("pendingImagePageToken");textDraft=readTextDraft(state); }
         if (colorTool(tool)) color = ToolPreferences.color(preferences, tool, "color", common.getInt("inkColor", ToolPreferences.BLACK));
         root = NoteDialogs.column(this); root.setBackgroundColor(AppColors.BACKGROUND); root.setFitsSystemWindows(true); setContentView(root);
-        try { editLease=DocumentEditLease.acquire(this,noteId); document = NoteStore.load(this, noteId); }
+        try { editLease=DocumentEditLease.acquireExclusive(this,noteId); document = NoteStore.load(this, noteId); }
         catch (Exception failure) {
             if(editLease!=null){editLease.close();editLease=null;}
             status = NoteDialogs.label(this, "笔记暂时无法打开", 18, AppColors.INK);
@@ -122,7 +130,7 @@ public final class NoteActivity extends ThemedActivity {
             @Override public void viewportPageChanged(int page) { refreshCurrentPage(); if(undo!=null){undo.setEnabled(!readOnly&&canvas.canUndo());redo.setEnabled(!readOnly&&canvas.canRedo());} }
             @Override public void viewportSettled() { pageSyncHandler.removeCallbacks(pendingPageSync); syncLibraryPages(); }
             @Override public void readingScrolled() { if (!headerCollapsed) setCollapsed(true); }
-            @Override public void error(String message) { if (!destroyed) { if (status != null) {status.setText("保存或操作失败"); status.setTextColor(0xffb75448);} if (resumed) showDialog(ReaderDialogs.message(NoteActivity.this, "笔记提示", message, true)); else toast(message); } }
+            @Override public void error(String message) { if (!destroyed) { if (status != null) {status.setText("保存或操作失败"); status.setTextColor(0xffb75448);} if(draftContent!=null)toast(message);else if (resumed) showDialog(ReaderDialogs.message(NoteActivity.this, "笔记提示", message, true)); else toast(message); } }
         });
         readingBody=NoteDialogs.row(this);readingBody.setGravity(Gravity.TOP);
         pageSidebar=createPageSidebar(false);readingBody.addView(pageSidebar,new LinearLayout.LayoutParams(dp(112),-1));
@@ -280,12 +288,76 @@ public final class NoteActivity extends ThemedActivity {
     }
     private void editText(){
         if(canvas==null||readOnly)return;canvas.finishGesture();NoteDocument.Item selected=canvas.selectedText();
+        textDraft=new NoteTextDraft(selected==null?"":selected.text,String.valueOf(selected==null?20:(int)selected.width),
+                selected==null?0xff36302b:selected.color,document.pageToken(document.currentPage()),
+                document.currentPage(),selected==null?0:selected.id,NoteTextDraft.structure(document),false);
+        showTextDraft();
+    }
+    private void showTextDraft(){
+        if(textDraft==null||canvas==null||destroyed||readOnly)return;
+        NoteTextDraft draft=textDraft;
+        final NoteTextDialogLifecycle.Session session=textDialogLifecycle.open();
+        textDialogSession=session;
         LinearLayout body=NoteDialogs.column(this);body.setPadding(dp(20),dp(8),dp(20),0);
-        EditText content=new EditText(this);content.setHint("输入文字，可换行");content.setMinLines(3);content.setMaxLines(12);content.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);content.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16000)});if(selected!=null)content.setText(selected.text);body.addView(content);
-        EditText sizeInput=new EditText(this);sizeInput.setHint("字号 8–72");sizeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);sizeInput.setText(String.valueOf(selected==null?20:(int)selected.width));body.addView(sizeInput);
-        int[] palette={0xff36302b,0xffb75448,0xff236ba0,0xff318263,0xff7a55a3};String[] names={"深色","红色","蓝色","绿色","紫色"};
-        android.widget.Spinner colors=new android.widget.Spinner(this);android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names);colors.setAdapter(adapter);if(selected!=null){for(int i=0;i<palette.length;i++)if(palette[i]==selected.color)colors.setSelection(i);}body.addView(colors);
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(selected==null?"插入文本框":"编辑文本框").setView(body).setNegativeButton("取消",null).setPositiveButton("保存",null).create();dialog.setOnShowListener(v -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {int size;try{size=Integer.parseInt(sizeInput.getText().toString().trim());}catch(NumberFormatException e){size=20;}size=Math.max(8,Math.min(72,size));if(content.getText().toString().trim().isEmpty()){content.setError("请输入文字");return;}canvas.putText(content.getText().toString(),size,palette[colors.getSelectedItemPosition()]);tool="select";applyTool();dialog.dismiss();}));dialog.show();showDialog(dialog);
+        EditText content=new EditText(this);content.setHint("输入文字，可换行");content.setMinLines(3);content.setMaxLines(12);content.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);content.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16000)});content.setText(draft.text);body.addView(content);
+        EditText sizeInput=new EditText(this);sizeInput.setHint("字号 8–72");sizeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);sizeInput.setText(draft.size);body.addView(sizeInput);
+        int[] palette={draft.color,0xff36302b,0xffb75448,0xff236ba0,0xff318263,0xff7a55a3};
+        String[] names={draft.itemId==0?"当前颜色 · "+hex(draft.color):"原色 · "+hex(draft.color),"深色","红色","蓝色","绿色","紫色"};
+        android.widget.Spinner colors=new android.widget.Spinner(this);android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names);colors.setAdapter(adapter);colors.setSelection(0);body.addView(colors);
+        if(draft.resolvePage(document)<0)body.addView(NoteDialogs.label(this,"原页面或文本框已变化，草稿仍可复制；请取消后重新选择位置。",13,AppColors.MUTED));
+        android.app.AlertDialog editor=new android.app.AlertDialog.Builder(this).setTitle(draft.itemId==0?"插入文本框":"编辑文本框").setView(body).setNegativeButton("取消",(d,which)->{
+            if(textDialogLifecycle.cancel(session)){textDraft=null;if(textDialogSession==session){textDialogSession=null;clearTextUi();}}
+        }).setPositiveButton("保存",null).create();
+        editor.setOnShowListener(v->editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            if(!textDialogLifecycle.isActive(session))return;
+            captureTextDraft();if(readOnly){toast("当前为只读浏览，请返回编辑后保存草稿");return;}int size;try{size=Integer.parseInt(draft.size.trim());}catch(NumberFormatException e){size=20;}size=Math.max(8,Math.min(72,size));
+            if(draft.text.trim().isEmpty()){content.setError("请输入文字");return;}
+            int page=draft.resolvePage(document);if(page<0){toast("原页面或文本框已变化，请复制草稿后重新选择位置");return;}
+            if(document.currentPage()!=page)canvas.selectPage(page);
+            if(draft.itemId!=0&&!canvas.selectText(draft.itemId)){toast("原文本框已变化，请复制草稿后重新选择");return;}
+            if(canvas.putText(draft.text,size,draft.color)){
+                NoteDocument.Item saved=canvas.selectedText();
+                if(saved!=null)draft.itemId=saved.id;
+                draft.pageToken=document.pageToken(page);draft.pageIndex=page;draft.pageStructure=NoteTextDraft.structure(document);
+                if(!canvas.save())return;
+                textDraft=null;tool="select";applyTool();editor.dismiss();
+            }
+        }));
+        editor.show();showDialog(editor);
+        textEditorDialog=editor;
+        draftContent=content;draftSize=sizeInput;draftColors=colors;draftPalette=palette;
+        editor.setOnDismissListener(v->{
+            if(dialog==editor)dialog=null;
+            if(textDialogLifecycle.dismissed(session))textDraft=null;
+            if(textDialogSession==session){textDialogSession=null;clearTextUi();}
+        });
+    }
+    private void clearTextUi(){draftContent=null;draftSize=null;draftColors=null;draftPalette=null;textEditorDialog=null;}
+    private void discardClosedTextEditor(){
+        if(textDialogSession==null||textEditorDialog==null||textEditorDialog.isShowing())return;
+        if(textDialogLifecycle.cancel(textDialogSession))textDraft=null;
+        textDialogSession=null;clearTextUi();
+    }
+    private void captureTextDraft(){
+        if(textDraft==null||draftContent==null)return;
+        textDraft.text=draftContent.getText().toString();textDraft.size=draftSize.getText().toString();
+        int selection=draftColors.getSelectedItemPosition();if(selection>=0&&selection<draftPalette.length)textDraft.color=draftPalette[selection];
+    }
+    private static NoteTextDraft readTextDraft(Bundle state){
+        if(!state.getBoolean("textDraft.active",false))return null;
+        return new NoteTextDraft(state.getString("textDraft.text",""),state.getString("textDraft.size","20"),
+                state.getInt("textDraft.color",0xff36302b),state.getString("textDraft.pageToken"),
+                state.getInt("textDraft.pageIndex",-1),state.getLong("textDraft.itemId",0),
+                state.getString("textDraft.structure",""),state.getBoolean("textDraft.rotation",false));
+    }
+    private void writeTextDraft(Bundle state){
+        discardClosedTextEditor();
+        captureTextDraft();if(textDraft==null)return;state.putBoolean("textDraft.active",true);
+        state.putString("textDraft.text",textDraft.text);state.putString("textDraft.size",textDraft.size);
+        state.putInt("textDraft.color",textDraft.color);state.putString("textDraft.pageToken",textDraft.pageToken);
+        state.putInt("textDraft.pageIndex",textDraft.pageIndex);state.putLong("textDraft.itemId",textDraft.itemId);
+        state.putString("textDraft.structure",textDraft.pageStructure);
+        state.putBoolean("textDraft.rotation",isChangingConfigurations());
     }
     private void chooseZoom() {
         if(canvas==null)return;canvas.finishGesture();
@@ -343,7 +415,7 @@ public final class NoteActivity extends ThemedActivity {
     private NoteActionMenu.Action action(String symbol,String title,String detail,Runnable run){return new NoteActionMenu.Action(symbol,title,detail,run);}
     private void showActions(View anchor,String title,ArrayList<NoteActionMenu.Action> actions){dismissPopup();showDialog(NoteActionMenu.showActions(this,anchor,title,actions.toArray(new NoteActionMenu.Action[0])));}
     private void showActions(String title,NoteActionMenu.Action... actions){dismissPopup();showDialog(NoteActionMenu.showActions(this,root,title,actions));}
-    private void toggleReadOnly(){if(canvas==null)return;canvas.finishGesture();readOnly=!readOnly;applyTool();toast(readOnly?"只读浏览：手指和手写笔都不绘制":"已返回编辑");}
+    private void toggleReadOnly(){if(canvas==null)return;canvas.finishGesture();readOnly=!readOnly;applyTool();toast(readOnly?"只读浏览：手指和手写笔都不绘制":"已返回编辑");if(!readOnly&&textDraft!=null&&draftContent==null&&resumed)showTextDraft();}
     private boolean hasPageNavigation(){return NoteEditorPresentation.hasPageNavigation(document);}
     private String pagePosition(){return NoteEditorPresentation.pagePosition(document);}
     private void showCanvasNavigation(){
@@ -619,8 +691,9 @@ public final class NoteActivity extends ThemedActivity {
     private void pickImage() {
         if (canvas == null || readOnly || IMAGE_JOBS.containsKey(noteId)) return;
         dismissPopup(); canvas.finishGesture(); canvas.save();
+        pendingImagePageToken=document.pageToken(document.currentPage());
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
-        try {startActivityForResult(intent, PICK_IMAGE);} catch (android.content.ActivityNotFoundException exception) {showDialog(ReaderDialogs.message(this, "无法选择图片", "设备没有可用的文件选择器。", true));}
+        try {startActivityForResult(intent, PICK_IMAGE);} catch (android.content.ActivityNotFoundException exception) {pendingImagePageToken=null;showDialog(ReaderDialogs.message(this, "无法选择图片", "设备没有可用的文件选择器。", true));}
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
@@ -641,9 +714,12 @@ public final class NoteActivity extends ThemedActivity {
             });
             return;
         }
-        if (request != PICK_IMAGE || result != RESULT_OK || data == null || data.getData() == null || canvas == null) return;
+        if(request!=PICK_IMAGE)return;
+        String targetPage=pendingImagePageToken;pendingImagePageToken=null;
+        if(result!=RESULT_OK||data==null||data.getData()==null||canvas==null)return;
+        if(targetPage==null||document.pageIndex(targetPage)<0){toast("原页面已变化，图片导入已取消，请重新选择图片");return;}
         final Uri uri = data.getData(); final Context app = getApplicationContext();
-        ImageJob job = new ImageJob(noteId); job.owner = new WeakReference<>(this);
+        ImageJob job = new ImageJob(noteId,targetPage); job.owner = new WeakReference<>(this);
         if (IMAGE_JOBS.putIfAbsent(noteId, job) != null) return;
         updateTools(); toast("正在插入图片…");
         IMAGES.execute(() -> {
@@ -660,10 +736,14 @@ public final class NoteActivity extends ThemedActivity {
         if (canvas.getWidth() <= 0 || canvas.getHeight() <= 0) return;
         if (!IMAGE_JOBS.remove(noteId, job)) return;
         updateTools();
-        if (job.error != null) {showDialog(ReaderDialogs.message(this, "图片未能插入", job.error, true)); return;}
+        if (job.error != null) {discardImage(getApplicationContext(),job);if(textDraft!=null)toast("图片未能插入：" + job.error);else showDialog(ReaderDialogs.message(this, "图片未能插入", job.error, true)); return;}
+        int targetPage=document.pageIndex(job.pageToken);
+        if(targetPage<0){discardImage(getApplicationContext(),job);toast("原页面已变化，图片导入已取消，请重新选择图片");return;}
+        if(readOnly){discardImage(getApplicationContext(),job);toast("已进入只读浏览，图片导入已取消，请返回编辑后重试");return;}
+        if(document.currentPage()!=targetPage)canvas.selectPage(targetPage);
         if (canvas.insertImage(job.filename, job.width, job.height)) {
-            tool = "select"; applyTool(); toast("图片已插入：拖动移动，拖动四角调整大小");
-        } else discardImage(getApplicationContext(), job);
+            tool = "select"; applyTool();refreshPageSidebars(true);toast("图片已插入原页面：拖动移动，拖动四角调整大小");
+        } else {discardImage(getApplicationContext(), job);toast("图片未能插入，请重试");}
     }
     private static void prepareImage(Context context, Uri uri, ImageJob job) throws IOException {
         File input = File.createTempFile("note-image-", ".tmp", context.getCacheDir());
@@ -710,14 +790,15 @@ public final class NoteActivity extends ThemedActivity {
     }
     private static void discardImage(Context context, ImageJob job) {
         synchronized (NoteStore.class) {
-            if (job.filename == null || !NoteStore.exists(context, job.noteId)) return;
-            try {new File(NoteStore.imagesDirectory(context, job.noteId), job.filename).delete();} catch (IOException ignored) { }
+            String filename=job.filename;job.filename=null;
+            if (filename == null || !NoteStore.exists(context, job.noteId)) return;
+            try {new File(NoteStore.imagesDirectory(context, job.noteId), filename).delete();} catch (IOException ignored) { }
         }
     }
     private static final class ImageJob {
-        final String noteId; volatile boolean ready, cancelled; volatile String error, filename; volatile int width, height;
+        final String noteId, pageToken; volatile boolean ready, cancelled; volatile String error, filename; volatile int width, height;
         volatile WeakReference<NoteActivity> owner = new WeakReference<>(null);
-        ImageJob(String noteId) {this.noteId = noteId;}
+        ImageJob(String noteId,String pageToken) {this.noteId = noteId;this.pageToken=pageToken;}
     }
 
     private void showDialog(Dialog next) {if (dialog != null) dialog.dismiss(); dialog = next;if(next.getWindow()!=null)NoteMotion.enter(next.getWindow().getDecorView()); next.setOnDismissListener(v -> {if (dialog == next) dialog = null;});}
@@ -729,9 +810,9 @@ public final class NoteActivity extends ThemedActivity {
     private String hex(int value) {return String.format(Locale.ROOT, "#%06X", value & 0xffffff);}
     private void toast(String text) {Toast.makeText(this, text, Toast.LENGTH_LONG).show();}
     private static float clamp(float value, float minimum, float maximum) {return Float.isNaN(value) || Float.isInfinite(value) ? minimum : Math.max(minimum, Math.min(maximum, value));}
-    @Override protected void onResume() {super.onResume(); resumed = true; consumeImage();}
-    @Override protected void onPause() {resumed = false; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.finishGesture(); if(canvas.save())syncLibraryPages();} super.onPause();}
-    @Override protected void onSaveInstanceState(Bundle state) {super.onSaveInstanceState(state); state.putString("tool", tool);state.putBoolean("readOnly",readOnly); state.putBoolean("collapsed", headerCollapsed); state.putBoolean("pagesExpanded",pagesExpanded); state.putString("pendingExport", pendingExport);state.putBoolean("sourceConsumed",sourceConsumed);state.putLong("pendingSourceItemId",pendingSourceItemId);if(document!=null)state.putInt("currentPage",document.currentPage());}
+    @Override protected void onResume() {super.onResume(); resumed = true;discardClosedTextEditor();if(textDraft!=null&&draftContent==null)showTextDraft();consumeImage();}
+    @Override protected void onPause() {resumed = false; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup();discardClosedTextEditor();captureTextDraft();if(textDialogSession!=null){textDialogLifecycle.pause(textDialogSession);textDialogSession=null;clearTextUi();}if (dialog != null) {Dialog closing=dialog;dialog=null;closing.dismiss();}if (canvas != null) {canvas.finishGesture(); if(canvas.save())syncLibraryPages();} super.onPause();}
+    @Override protected void onSaveInstanceState(Bundle state) {writeTextDraft(state);super.onSaveInstanceState(state); state.putString("tool", tool);state.putBoolean("readOnly",readOnly); state.putBoolean("collapsed", headerCollapsed); state.putBoolean("pagesExpanded",pagesExpanded); state.putString("pendingExport", pendingExport);state.putBoolean("sourceConsumed",sourceConsumed);state.putLong("pendingSourceItemId",pendingSourceItemId);state.putString("pendingImagePageToken",pendingImagePageToken);if(document!=null)state.putInt("currentPage",document.currentPage());}
     @Override protected void onNewIntent(Intent incoming){super.onNewIntent(incoming);setIntent(incoming);if(canvas!=null&&noteId.equals(incoming.getStringExtra("id"))&&incoming.hasExtra("page")){int page=incoming.getIntExtra("page",-1);if(page>=0&&page<document.pageCount())canvas.selectPage(page);}}
     @Override public void finish(){super.finish();NoteMotion.applyActivityTransition(this,false);}
     @Override protected void onDestroy() {

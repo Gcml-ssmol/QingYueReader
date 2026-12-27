@@ -9,16 +9,16 @@ public final class AppColors {
 
     public static final int STYLE_CREAM = 0;
     public static final int STYLE_CLASSIC = 1;
-    public static int BACKGROUND = 0xfffff8ef;
-    public static int SURFACE = 0xfffffcf7;
-    public static int INK = 0xff2d241e;
-    public static int MUTED = 0xff887567;
-    public static int ACCENT = 0xffde5c16;
+    public static int BACKGROUND = 0xfff8f8f7;
+    public static int SURFACE = 0xffffffff;
+    public static int INK = 0xff20201f;
+    public static int MUTED = 0xff747471;
+    public static int ACCENT = 0xff20201f;
     public static int ON_ACCENT = 0xffffffff;
-    public static int ACCENT_DARK = 0xffaa4210;
-    public static int SOFT = 0xffffe7d1;
-    public static int BORDER = 0xffefdfd0;
-    public static int CANVAS = 0xfff4eade;
+    public static int ACCENT_DARK = 0xff20201f;
+    public static int SOFT = 0xffececeb;
+    public static int BORDER = 0xffe5e5e3;
+    public static int CANVAS = 0xffeeeeed;
     public static int PAPER = 0xfffffcf6;
     public static final int EXPORT_PAPER = 0xfffffcf6;
     public static final int PAPER_GRID = 0xffe8ded1;
@@ -48,16 +48,16 @@ public final class AppColors {
             BORDER = dark ? 0xff5c4839 : 0xffefdcc9;
             CANVAS = dark ? 0xff171411 : 0xffefe6db;
         } else {
-            BACKGROUND = dark ? 0xff29231f : 0xfffff8ef;
-            SURFACE = dark ? 0xff332b25 : 0xfffffcf7;
-            INK = dark ? 0xfff8eee4 : 0xff2d241e;
-            MUTED = dark ? 0xffc9b5a4 : 0xff887567;
-            ACCENT = dark ? 0xfff2a16b : 0xffde5c16;
-            ON_ACCENT = dark ? 0xff2d241e : 0xffffffff;
-            ACCENT_DARK = dark ? 0xffffc69e : 0xffaa4210;
-            SOFT = dark ? 0xff4d3427 : 0xffffe7d1;
-            BORDER = dark ? 0xff614b3b : 0xffefdfd0;
-            CANVAS = dark ? 0xff1c1815 : 0xfff4eade;
+            BACKGROUND = dark ? 0xff191919 : 0xfff8f8f7;
+            SURFACE = dark ? 0xff222222 : 0xffffffff;
+            INK = dark ? 0xfff2f2f1 : 0xff20201f;
+            MUTED = dark ? 0xffaaa9a6 : 0xff747471;
+            ACCENT = dark ? 0xfff2f2f1 : 0xff20201f;
+            ON_ACCENT = dark ? 0xff191919 : 0xffffffff;
+            ACCENT_DARK = dark ? 0xfff2f2f1 : 0xff20201f;
+            SOFT = dark ? 0xff323232 : 0xffececeb;
+            BORDER = dark ? 0xff393939 : 0xffe5e5e3;
+            CANVAS = dark ? 0xff151515 : 0xffeeeeed;
         }
         PAPER = paper == 1 ? 0xffffffff : EXPORT_PAPER;
         revision++;

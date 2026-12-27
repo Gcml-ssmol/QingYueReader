@@ -111,9 +111,9 @@ public final class ReaderDialogs {
         toggle.setMinimumHeight(dp(owner, 48));
         toggle.setPadding(dp(owner, 5), 0, 0, 0);
         toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{AppColors.ACCENT, 0xffbaa694}));
+                new int[]{AppColors.ACCENT, AppColors.MUTED}));
         toggle.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{0xffffcc9f, AppColors.BORDER}));
+                new int[]{AppColors.SOFT, AppColors.BORDER}));
         toggle.setOnCheckedChangeListener((button, checked) -> {
             values[1] = checked;
             if (callback != null) callback.changed(values[0], values[1]);
