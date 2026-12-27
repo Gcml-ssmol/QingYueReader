@@ -246,8 +246,23 @@ public final class NoteViewQaTest {
         Fixture single=new Fixture("infinite",1);check(!NoteEditorPresentation.hasPageNavigation(single.doc),"new single infinite has location UI");check(NoteEditorPresentation.pagePosition(single.doc).equals("无限草稿"),"single infinite label");
     }
 
+    static void insertionChoiceThroughCanvas(){
+        Fixture f=new Fixture(3);
+        for(int page=0;page<3;page++){f.view.selectPage(page);f.view.putText("original " + page,16,0xff123456);}
+        int before=PageInsertionPosition.index(1,f.doc.pageCount(),true);
+        f.view.insertPage(before);
+        check(f.doc.pageCount()==4&&f.doc.currentPage()==1,"before choice selects inserted page");
+        check(f.doc.pageItems(1).isEmpty(),"before choice creates blank page");
+        check("original 1".equals(f.doc.pageItems(2).get(0).text),"before choice preserves target content after blank");
+        int after=PageInsertionPosition.index(2,f.doc.pageCount(),false);
+        f.view.insertPage(after);
+        check(f.doc.pageCount()==5&&f.doc.currentPage()==3,"after choice selects inserted page");
+        check(f.doc.pageItems(3).isEmpty(),"after choice creates blank page");
+        check("original 1".equals(f.doc.pageItems(2).get(0).text)&&"original 2".equals(f.doc.pageItems(4).get(0).text),"after choice preserves neighbours");
+    }
+
     public static void main(String[] args)throws Exception {
-        try {shapeInteriorSelection();readOnlyAndLegacy();editOperations();eraserPagesAndInfinite();presetsAndDisabledMenus();pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
+        try {shapeInteriorSelection();readOnlyAndLegacy();insertionChoiceThroughCanvas();editOperations();eraserPagesAndInfinite();presetsAndDisabledMenus();pinchAndRestore();boundaryEditing();selectionAndAppend();drawingIsolation();palmAndModes();menu();System.out.println("PASS NoteViewQaTest "+assertions+" assertions (production Views, Android recording shims; not device rendering)");System.exit(0);}
         catch(Throwable error){error.printStackTrace();System.exit(1);}
     }
 }

@@ -253,7 +253,6 @@ public final class NoteActivity extends ThemedActivity {
         bar.addView(colorButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
         divider(bar);
         imageButton = icon("image", "插入图片", v -> pickImage()); addIcon(bar, imageButton);
-        textButton = NoteDialogs.label(this, "文本", 14, AppColors.ACCENT_DARK);textButton.setGravity(Gravity.CENTER);textButton.setContentDescription("插入或编辑文本框");textButton.setOnClickListener(v -> editText());bar.addView(textButton,new LinearLayout.LayoutParams(dp(48),dp(44)));
         trash = icon("trash", "删除选中的对象", v -> {if (canvas != null&&!readOnly) {if(canvas.selectionCount()>0)canvas.deleteSelection();else canvas.deleteSelected();}}); addIcon(bar, trash);
         stylus = icon("stylus", "仅手写笔绘制", v -> {
             stylusOnly = !stylusOnly; common.edit().putBoolean("stylusOnly", stylusOnly).apply(); applyTool();
@@ -262,6 +261,7 @@ public final class NoteActivity extends ThemedActivity {
         addIcon(bar, icon("fit", "恢复画布位置与缩放", v -> {if (canvas != null) canvas.fit();}));
         TextView zoomControl=NoteDialogs.label(this,"缩放",12,AppColors.ACCENT_DARK);zoomControl.setGravity(Gravity.CENTER);zoomControl.setContentDescription("调整缩放百分比");zoomControl.setOnClickListener(v -> chooseZoom());bar.addView(zoomControl,new LinearLayout.LayoutParams(dp(48),dp(44)));
         scroll.addView(bar); strip.addView(scroll, new LinearLayout.LayoutParams(0, dp(toolbarHeight), 1));
+        textButton = NoteDialogs.label(this, "文本", 14, AppColors.ACCENT_DARK);textButton.setGravity(Gravity.CENTER);textButton.setContentDescription("插入或编辑文本框");textButton.setOnClickListener(v -> editText());strip.addView(textButton,new LinearLayout.LayoutParams(dp(48),dp(toolbarHeight)));
         divider(strip); headerToggle = icon("down", "收起标题栏", v -> setCollapsed(!headerCollapsed)); addIcon(strip, headerToggle);
         LinearLayout.LayoutParams toolbarSize = new LinearLayout.LayoutParams(-1, dp(toolbarHeight));
         if (!AppColors.isClassic()) toolbarSize.setMargins(dp(10), dp(2), dp(10), dp(10));
@@ -414,7 +414,7 @@ public final class NoteActivity extends ThemedActivity {
     private void showNotePageActions(int page){
         if(canvas==null||!hasPageNavigation())return;final int count=document.pageCount();if(page<0||page>=count)return;
         showActions(document.infinite()?"独立画布 "+(page+1):"第 "+(page+1)+" 页",
-                action("+",document.infinite()?"切换画布":"插入空白页",document.infinite()?"这些画布彼此独立，不连续拼接":"在本页之前或之后插入",document.infinite()?this::showPages:readOnly?null:()->showNoteInsertionOptions(page)),
+                action("+",document.infinite()?"切换画布":"插入页面",document.infinite()?"这些画布彼此独立，不连续拼接":"选择在本页之前或之后插入",document.infinite()?this::showPages:readOnly?null:()->showNoteInsertionOptions(page)),
                 action("▣",document.infinite()?"复制本画布":"复制本页","创建独立副本并保留原内容",readOnly?null:()->runPageOperation(page,count,()->canvas.duplicatePage())),
                 action("↑",document.infinite()?"上移画布":"上移一页","调整列表顺序",!readOnly&&page>0?()->runPageOperation(page,count,()->canvas.movePage(page,page-1)):null),
                 action("↓",document.infinite()?"下移画布":"下移一页","调整列表顺序",!readOnly&&page+1<count?()->runPageOperation(page,count,()->canvas.movePage(page,page+1)):null),
@@ -445,7 +445,7 @@ public final class NoteActivity extends ThemedActivity {
             public void move(int from,int to){if(canvas!=null&&!readOnly){canvas.movePage(from,to);refreshPageSidebars(true);}}
             public void insert(int page){showNoteInsertionOptions(page);}
             public void manage(int page){showNotePageActions(page);}
-            public void append(){if(canvas!=null&&!readOnly){canvas.finishGesture();canvas.insertPage(document.pageCount());refreshPageSidebars(true);}}
+            public void append(){appendIndependentCanvas();}
             public void close(){if(modal){if(dialog!=null)dialog.dismiss();}else{pagesExpanded=false;preferences.edit().putBoolean("pagesExpanded",false).apply();updatePageSidebar();}}
         });sidebar.setEditingEnabled(!readOnly);return sidebar;
     }
@@ -457,6 +457,10 @@ public final class NoteActivity extends ThemedActivity {
             if(destroyed||canvas!=target||document.pageCount()!=count){toast("页面已变化，请重新选择");return;}
             target.insertPage(index);refreshPageSidebars(true);
         }));
+    }
+    private void appendIndependentCanvas(){
+        if(canvas==null||destroyed||readOnly||!document.infinite())return;
+        canvas.finishGesture();canvas.insertPage(document.pageCount());refreshPageSidebars(true);
     }
     private void refreshPageSidebars(boolean force){if(force)updatePageSidebar();if(pageSidebar!=null)pageSidebar.refresh(force);if(dialogSidebar!=null)dialogSidebar.refresh(force);}
     private void refreshCurrentPage(){
