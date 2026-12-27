@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$SdkRoot,
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build-local'),
-    [string]$OutputApk = (Join-Path $PSScriptRoot 'qingyue-pdf-1.9.2.apk')
+    [string]$OutputApk = (Join-Path $PSScriptRoot 'qingyue-pdf-1.9.3.apk')
 )
 $ErrorActionPreference='Stop'
 $SdkRoot=(Resolve-Path -LiteralPath $SdkRoot).Path
@@ -67,6 +67,7 @@ foreach($compatDex in Get-ChildItem -LiteralPath $desugarDex -Filter '*.dex' | S
     Copy-Item -LiteralPath $compatDex.FullName -Destination (Join-Path $BuildDirectory ('dex\classes'+$nextDex+'.dex'))
     $nextDex++
 }
+& (Join-Path $PSScriptRoot 'tests\desugar-linkage\verify.ps1') -BuildDirectory $BuildDirectory -SdkRoot $SdkRoot
 $archive=[System.IO.Compression.ZipFile]::Open((Join-Path $BuildDirectory 'unsigned.apk'),[System.IO.Compression.ZipArchiveMode]::Update)
 try {
     # Android 5+ supports multiple DEX files natively. Do not silently discard classes2.dex.

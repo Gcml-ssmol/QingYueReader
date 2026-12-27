@@ -4,15 +4,18 @@ import android.util.AtomicFile;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 /** All disk calls run on the Activity's shared serial worker, including across recreation. */
 final class InkStore {
-    static final ConcurrentHashMap<String,List<InkPage.Stroke>> pending=new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String,Long> revisions=new ConcurrentHashMap<>();
+    // Compile against the interface: the packaged Android desugar implementation exposes
+    // keySet(): Set, not the JDK's covariant keySet(): ConcurrentHashMap.KeySetView.
+    static final ConcurrentMap<String,List<InkPage.Stroke>> pending=new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String,Long> revisions=new ConcurrentHashMap<>();
     private static final Set<String> deletedDocuments=new HashSet<>();
     private static long nextRevision;
     /** Snapshot kept until the first post-clear save is safely on disk. */
-    private static final ConcurrentHashMap<String,List<InkPage.Stroke>> pendingClear=new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String,List<InkPage.Stroke>> pendingClear=new ConcurrentHashMap<>();
     static File file(File directory,String key){return new File(directory,key+".ink");}
     static File clearFile(File directory,String key){return new File(directory,key+".ink.clear");}
     static synchronized List<InkPage.Stroke> load(File directory,String key)throws IOException {
