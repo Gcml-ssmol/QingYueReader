@@ -31,14 +31,17 @@ public final class PdfNavigationIndex {
             if(labels==null||labels.length!=document.getNumberOfPages()){labels=new String[document.getNumberOfPages()];for(int i=0;i<labels.length;i++)labels[i]=Integer.toString(i+1);}
             else for(int i=0;i<labels.length;i++)if(labels[i]==null||labels[i].trim().length()==0)labels[i]=Integer.toString(i+1);
             ArrayList<Item> items=new ArrayList<>();PDDocumentOutline root=document.getDocumentCatalog().getDocumentOutline();
-            if(root!=null){Set<Object> visited=Collections.newSetFromMap(new IdentityHashMap<Object,Boolean>());walk(document,root,0,labels,items,visited);}
+            if(root!=null){Set<Object> visited=Collections.newSetFromMap(new IdentityHashMap<Object,Boolean>());visited.add(root.getCOSObject());walk(document,root,0,labels,items,visited);}
             return new PdfNavigationIndex(items,labels);
+        }catch(RuntimeException problem){
+            throw new IOException("Cannot read PDF outline or page labels",problem);
         }
     }
     private static void walk(PDDocument document,PDOutlineNode node,int depth,String[] labels,List<Item> out,Set<Object> visited)throws IOException {
-        if(depth>MAX_DEPTH||out.size()>=MAX_OUTLINE_ITEMS||node==null||!visited.add(node.getCOSObject()))return;
-        for(PDOutlineItem child:node.children()){
-            if(out.size()>=MAX_OUTLINE_ITEMS)break;int page=destinationPage(document,child);String title=clean(child.getTitle());
+        if(depth>MAX_DEPTH||out.size()>=MAX_OUTLINE_ITEMS||node==null)return;
+        for(PDOutlineItem child=node.getFirstChild();child!=null;child=child.getNextSibling()){
+            if(visited.size()>MAX_OUTLINE_ITEMS||!visited.add(child.getCOSObject()))break;
+            int page=destinationPage(document,child);String title=clean(child.getTitle());
             if(page>=0&&page<labels.length&&title.length()>0)out.add(new Item(title,labels[page],page,depth));
             if(depth<MAX_DEPTH&&child.hasChildren())walk(document,child,depth+1,labels,out,visited);
         }

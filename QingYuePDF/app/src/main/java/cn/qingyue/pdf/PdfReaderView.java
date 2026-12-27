@@ -93,7 +93,10 @@ public final class PdfReaderView extends View {
     private Map<Integer,List<PdfTextSearch.Hit>> searchByPage=Collections.emptyMap();
     private Map<Integer,List<ReaderDocument.Markup>> markupByPage=Collections.emptyMap();
     private PdfTextSearch.PageText pageText;private TextSelection textSelection;private TextSelectionListener textSelectionListener;
-    private boolean textSelecting,textSelectionDragging;private float textStartX,textStartY,textEndX,textEndY;
+    private boolean textSelecting,textSelectionDragging,textDraggingHandle;private float textStartX,textStartY,textEndX,textEndY;
+    private float textHandleDownX,textHandleDownY;
+    private ReaderDocument.Box textHandleGlyph;
+    private int textAnchorGlyph=-1,textFocusGlyph=-1;
     private static final class PageState {
         final int number;final String key;
         Bitmap bitmap;InkPage ink=new InkPage(Collections.emptyList());
@@ -126,6 +129,7 @@ public final class PdfReaderView extends View {
     }
     public void setTool(int mode,int color,float width,float eraserDiameter,boolean penOnly){
         if(mode<TOOL_BROWSE||mode>TOOL_ARROW)throw new IllegalArgumentException("Unknown reader tool");finishGesture();stopFling();cancelPageAnimation();cancelColorPick();
+        if(mode!=TOOL_BROWSE)cancelTextSelection();
         if(this.mode==TOOL_LASSO&&mode!=TOOL_LASSO)clearInkSelection();this.mode=mode;this.color=color;this.width=width;this.eraserDiameter=eraserDiameter;this.penOnly=penOnly;invalidate();
     }
     public void setAdvancedTool(int mode){setTool(mode,color,width,eraserDiameter,penOnly);}
@@ -181,12 +185,12 @@ public final class PdfReaderView extends View {
     private int findFirstHit(int page){for(int i=0;i<searchHits.size();i++)if(searchHits.get(i).page==page)return i;return -1;}
     private boolean moveSearchHit(int direction){if(searchHits.isEmpty())return false;activeSearchHit=(activeSearchHit<0?(direction>0?0:searchHits.size()-1):(activeSearchHit+direction+searchHits.size())%searchHits.size());PdfTextSearch.Hit hit=searchHits.get(activeSearchHit);jumpTo(hit.page,hit.boxes.isEmpty()?0:hit.boxes.get(0).top);invalidate();return true;}
     public void beginTextSelection(PdfTextSearch.PageText text,TextSelectionListener listener){
-        finishGesture();clearInkSelection();pageText=text;textSelection=null;textSelectionListener=listener;textSelecting=text!=null;textSelectionDragging=false;
+        finishGesture();clearInkSelection();pageText=text;textSelection=null;textSelectionListener=listener;textSelecting=text!=null;textSelectionDragging=false;textAnchorGlyph=textFocusGlyph=-1;
         if(text!=null)jumpTo(text.page);invalidate();
     }
     public boolean isSelectingText(){return textSelecting;}
     public TextSelection textSelection(){return textSelection;}
-    public void cancelTextSelection(){textSelecting=false;textSelectionDragging=false;pageText=null;textSelection=null;textSelectionListener=null;invalidate();}
+    public void cancelTextSelection(){textSelecting=false;textSelectionDragging=false;pageText=null;textSelection=null;textSelectionListener=null;textAnchorGlyph=textFocusGlyph=-1;invalidate();}
     public boolean copySelectedText(){
         if(textSelection==null||textSelection.text.length()==0)return false;ClipboardManager clipboard=(ClipboardManager)getContext().getSystemService(Context.CLIPBOARD_SERVICE);
         if(clipboard==null)return false;clipboard.setPrimaryClip(ClipData.newPlainText("PDF 摘录",textSelection.text));return true;
@@ -427,6 +431,7 @@ public final class PdfReaderView extends View {
         if(horizontalPaging){c.save();c.clipRect(slideOffset,0,slideOffset+getWidth(),getHeight());}
         for(int page=range[0];page<=range[1];page++)drawPage(c,page,x+(horizontalPaging?slideOffset:0),top(page),w);
         if(horizontalPaging)c.restore();
+        if(textSelection!=null&&pageText!=null&&textAnchorGlyph>=0&&textFocusGlyph>=0)drawTextSelectionHandles(c);
         if(horizontalPaging&&slideTarget>=0&&slideTarget!=selectedPage){
             float targetWidth=fittedWidth(slideTarget),slot=slideOffset+(slideTarget>selectedPage?getWidth():-getWidth()),targetX=(getWidth()-targetWidth)/2f+slot;
             c.save();c.clipRect(slot,0,slot+getWidth(),getHeight());
@@ -445,6 +450,22 @@ public final class PdfReaderView extends View {
             paint.setColor(AppColors.INK);paint.setStrokeWidth(dp(1));c.drawLine(sampleX-dp(8),sampleY,sampleX+dp(8),sampleY,paint);c.drawLine(sampleX,sampleY-dp(8),sampleX,sampleY+dp(8),paint);
         }
         zoomBadge.draw(c,getWidth(),getResources().getDisplayMetrics().density,zoom);
+    }
+    private float[] selectionHandle(int glyph,boolean leading){
+        ReaderDocument.Box b=pageText.tokens.get(glyph).box;
+        return new float[]{left()+(leading?b.left:b.right)*pageWidth(),top(pageText.page)+b.bottom*pageWidth()};
+    }
+    private void drawTextSelectionHandles(Canvas canvas){
+        int first=Math.min(textAnchorGlyph,textFocusGlyph),last=Math.max(textAnchorGlyph,textFocusGlyph);
+        drawTextSelectionHandle(canvas,selectionHandle(first,true),true);
+        drawTextSelectionHandle(canvas,selectionHandle(last,false),false);
+    }
+    private void drawTextSelectionHandle(Canvas canvas,float[] point,boolean leading){
+        float direction=leading?-1:1;
+        paint.setColor(0xff2475d6);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2));
+        canvas.drawLine(point[0],point[1]-dp(17),point[0],point[1]+dp(5),paint);
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawCircle(point[0]+direction*dp(6),point[1]+dp(9),dp(6),paint);
     }
     private void sampleColor(float screenX,float screenY){
         sampleX=screenX;sampleY=screenY;sampleValid=false;if(layout==null)return;
@@ -553,21 +574,40 @@ public final class PdfReaderView extends View {
     private boolean textSelectionTouch(MotionEvent event){
         int action=event.getActionMasked();if(pageText==null)return true;
         if(action==MotionEvent.ACTION_DOWN){stopFling();cancelPageAnimation();float x=(event.getX()-left())/pageWidth(),y=(event.getY()-top(pageText.page))/pageWidth();
-            if(x<0||x>1||y<0||layout==null||y>layout.height(pageText.page))return true;textStartX=textEndX=x;textStartY=textEndY=y;textSelectionDragging=true;updateTextSelection();return true;}
-        if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_CANCEL){textSelectionDragging=false;return true;}
+            if(pageText.tokens.isEmpty())return true;
+            float handle=dp(24);
+            boolean pickedHandle=false;
+            if(textSelection!=null&&textAnchorGlyph>=0&&textFocusGlyph>=0){
+                int first=Math.min(textAnchorGlyph,textFocusGlyph),last=Math.max(textAnchorGlyph,textFocusGlyph);
+                float[] start=selectionHandle(first,true),end=selectionHandle(last,false);
+                float startDistance=(float)Math.hypot(event.getX()-start[0],event.getY()-start[1]);
+                float endDistance=(float)Math.hypot(event.getX()-end[0],event.getY()-end[1]);
+                if(startDistance<handle||endDistance<handle){pickedHandle=true;textFocusGlyph=startDistance<=endDistance?first:last;textAnchorGlyph=startDistance<=endDistance?last:first;}
+            }
+            if(!pickedHandle){
+                if(x<0||x>1||y<0||layout==null||y>layout.height(pageText.page))return true;
+                textAnchorGlyph=PdfTextGeometry.nearestGlyph(pageText.tokens,x,y);
+            }
+            textStartX=textEndX=x;textStartY=textEndY=y;textSelectionDragging=true;textDraggingHandle=pickedHandle;
+            if(pickedHandle){textHandleDownX=x;textHandleDownY=y;textHandleGlyph=pageText.tokens.get(textFocusGlyph).box;}
+            else{ textHandleGlyph=null;textFocusGlyph=textAnchorGlyph;updateTextSelection();}return true;}
+        if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_CANCEL){textSelectionDragging=false;textDraggingHandle=false;textHandleGlyph=null;return true;}
         if(!textSelectionDragging)return true;
-        if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){textEndX=(event.getX()-left())/pageWidth();textEndY=(event.getY()-top(pageText.page))/pageWidth();updateTextSelection();
-            if(action==MotionEvent.ACTION_UP){textSelectionDragging=false;if(textSelection!=null&&textSelectionListener!=null)textSelectionListener.selected(textSelection);performClick();}return true;}
+        if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){float x=(event.getX()-left())/pageWidth(),y=(event.getY()-top(pageText.page))/pageWidth();
+            if(!textDraggingHandle||Math.hypot((x-textStartX)*pageWidth(),(y-textStartY)*pageWidth())>dp(3)){
+                if(textDraggingHandle&&textHandleGlyph!=null){float[] adjusted=PdfTextGeometry.dragPoint(x,y,textHandleDownX,textHandleDownY,textHandleGlyph);textEndX=adjusted[0];textEndY=adjusted[1];}
+                else {textEndX=x;textEndY=y;}
+                updateTextSelection();
+            }
+            if(action==MotionEvent.ACTION_UP){textSelectionDragging=false;textDraggingHandle=false;textHandleGlyph=null;if(textSelection!=null&&textSelectionListener!=null)textSelectionListener.selected(textSelection);performClick();}return true;}
         return true;
     }
     private void updateTextSelection(){
-        float left=Math.min(textStartX,textEndX),right=Math.max(textStartX,textEndX),top=Math.min(textStartY,textEndY),bottom=Math.max(textStartY,textEndY);
-        float tap=dp(12)/Math.max(1,pageWidth());ArrayList<PdfTextSearch.Token> chosen=new ArrayList<>();
-        for(PdfTextSearch.Token token:pageText.tokens)if(token.box.intersects(left,top,right,bottom))chosen.add(token);
-        if(chosen.isEmpty()&&right-left<tap&&bottom-top<tap){PdfTextSearch.Token nearest=null;double distance=Double.MAX_VALUE;for(PdfTextSearch.Token token:pageText.tokens){float cx=(token.box.left+token.box.right)/2,cy=(token.box.top+token.box.bottom)/2;double d=Math.hypot(cx-textEndX,cy-textEndY);if(d<distance){distance=d;nearest=token;}}if(nearest!=null&&distance<tap*2)chosen.add(nearest);}
-        if(chosen.isEmpty()){textSelection=null;invalidate();return;}int start=Integer.MAX_VALUE,end=0;ArrayList<ReaderDocument.Box> boxes=new ArrayList<>();
-        for(PdfTextSearch.Token token:chosen){start=Math.min(start,token.start);end=Math.max(end,token.end);boxes.add(token.box);}start=Math.max(0,Math.min(start,pageText.text.length()));end=Math.max(start,Math.min(end,pageText.text.length()));
-        textSelection=new TextSelection(pageText.page,pageText.text.substring(start,end),boxes);invalidate();
+        if(textAnchorGlyph<0||pageText.tokens.isEmpty()){textSelection=null;invalidate();return;}
+        textFocusGlyph=PdfTextGeometry.nearestGlyph(pageText.tokens,textEndX,textEndY);
+        int first=Math.min(textAnchorGlyph,textFocusGlyph),last=Math.max(textAnchorGlyph,textFocusGlyph);
+        int start=pageText.tokens.get(first).start,end=pageText.tokens.get(last).end;
+        textSelection=new TextSelection(pageText.page,pageText.text.substring(start,end),PdfTextGeometry.boxesForRange(pageText.tokens,first,last));invalidate();
     }
     @Override public boolean onTouchEvent(MotionEvent e){
         if(layout==null||disposed)return true;int action=e.getActionMasked(),changed=e.getActionIndex();

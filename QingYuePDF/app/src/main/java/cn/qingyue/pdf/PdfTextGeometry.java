@@ -11,6 +11,46 @@ final class PdfTextGeometry {
     }
     private PdfTextGeometry(){}
 
+    /** One selectable range per displayed code point, in PDFTextStripper reading order. */
+    static PdfTextSearch.PageText selectablePage(int page,String source,List<ReaderDocument.Box> sourceBoxes){
+        Normalized normalized=normalize(source,sourceBoxes);
+        ArrayList<PdfTextSearch.Token> glyphs=new ArrayList<>();
+        for(int i=0;i<normalized.display.length();){
+            int end=i+Character.charCount(normalized.display.codePointAt(i));
+            ReaderDocument.Box box=union(normalized.boxes,i,end);
+            if(box!=null&&!Character.isWhitespace(normalized.display.codePointAt(i)))
+                glyphs.add(new PdfTextSearch.Token(normalized.display.substring(i,end),box,i,end));
+            i=end;
+        }
+        return new PdfTextSearch.PageText(page,normalized.display,glyphs);
+    }
+
+    static int nearestGlyph(List<PdfTextSearch.Token> glyphs,float x,float y){
+        int nearest=-1;float bestVertical=Float.MAX_VALUE,bestHorizontal=Float.MAX_VALUE;
+        for(int i=0;i<glyphs.size();i++){
+            ReaderDocument.Box b=glyphs.get(i).box;
+            float dx=Math.max(Math.max(b.left-x,0),x-b.right);
+            float dy=Math.max(Math.max(b.top-y,0),y-b.bottom);
+            // A long line must not steal a touch in the whitespace of a shorter adjacent line.
+            if(dy<bestVertical-0.0001f||(Math.abs(dy-bestVertical)<=0.0001f&&dx<bestHorizontal)){
+                bestVertical=dy;bestHorizontal=dx;nearest=i;
+            }
+        }
+        return nearest;
+    }
+
+    static List<ReaderDocument.Box> boxesForRange(List<PdfTextSearch.Token> glyphs,int first,int last){
+        ArrayList<ReaderDocument.Box> boxes=new ArrayList<>();
+        for(int i=first;i<=last;i++)addMerged(boxes,glyphs.get(i).box);
+        return boxes;
+    }
+
+    /** Preserve the finger-to-glyph offset while moving a handle below the text. */
+    static float[] dragPoint(float x,float y,float downX,float downY,ReaderDocument.Box glyph){
+        return new float[]{x+(glyph.left+glyph.right)*.5f-downX,
+                y+(glyph.top+glyph.bottom)*.5f-downY};
+    }
+
     static List<Match> find(String source,List<ReaderDocument.Box> sourceBoxes,String query,int limit){
         if(limit<=0)return Collections.emptyList();Normalized haystack=normalize(source,sourceBoxes),needle=normalize(query,null);
         if(haystack.folded.length()==0||needle.folded.length()==0)return Collections.emptyList();

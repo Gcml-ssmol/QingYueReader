@@ -292,19 +292,7 @@ public final class PdfTextSearch implements AutoCloseable {
         }
         @Override protected void processTextPosition(TextPosition position){if(++glyphs>MAX_PAGE_GLYPHS)throw new PageTooLarge();super.processTextPosition(position);}
         PageText pageText(){
-            ArrayList<String> words=new ArrayList<String>();ArrayList<ReaderDocument.Box> wordBoxes=new ArrayList<ReaderDocument.Box>();StringBuilder word=new StringBuilder();ReaderDocument.Box wordBox=null;
-            for(int i=0;i<text.content.length();i++){
-                char ch=text.content.charAt(i);ReaderDocument.Box box=i<text.boxes.size()?text.boxes.get(i):null;
-                if(box==null||Character.isWhitespace(ch)){
-                    if(word.length()>0){words.add(word.toString());wordBoxes.add(wordBox);word.setLength(0);wordBox=null;}continue;
-                }
-                if(wordBox!=null&&!sameLine(wordBox,box)){words.add(word.toString());wordBoxes.add(wordBox);word.setLength(0);wordBox=null;}
-                word.append(ch);wordBox=wordBox==null?box:union(wordBox,box);
-            }
-            if(word.length()>0){words.add(word.toString());wordBoxes.add(wordBox);}
-            String normalized=SearchText.normalize(text.content.toString());ArrayList<Token> tokens=new ArrayList<Token>();int cursor=0;
-            for(int i=0;i<words.size();i++){String value=SearchText.normalize(words.get(i));if(value.length()==0)continue;int start=normalized.indexOf(value,cursor);if(start<0)start=Math.min(cursor,normalized.length());int end=Math.min(normalized.length(),start+value.length());tokens.add(new Token(value,wordBoxes.get(i),start,end));cursor=end;}
-            return new PageText(requested,normalized,tokens);
+            return PdfTextGeometry.selectablePage(requested,text.content.toString(),text.boxes);
         }
     }
 
@@ -334,7 +322,6 @@ public final class PdfTextSearch implements AutoCloseable {
     private static ReaderDocument.Box union(ReaderDocument.Box a,ReaderDocument.Box b){
         return new ReaderDocument.Box(Math.min(a.left,b.left),Math.min(a.top,b.top),Math.max(a.right,b.right),Math.max(a.bottom,b.bottom));
     }
-    private static boolean sameLine(ReaderDocument.Box a,ReaderDocument.Box b){float height=Math.max(a.bottom-a.top,b.bottom-b.top);return Math.abs(a.top-b.top)<=Math.max(.004f,height*.55f)&&b.left<=a.right+Math.max(.02f,height*1.5f);}
     private static float clamp(float value,float min,float max){return Math.max(min,Math.min(max,value));}
 
     private static final class SearchCancelled extends RuntimeException {}

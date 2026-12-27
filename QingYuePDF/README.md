@@ -1,8 +1,17 @@
-# 晴阅 1.9.0 文档库与阅读增强版
+# 晴阅 1.9.1 修复版
 
-Android 本地文档阅读、手写批注与单页笔记应用。本版在 1.8.1 基础上整合文档库和 PDF 阅读增强两个子项目，无网络权限，无账号要求。
+Android 本地文档阅读、手写批注与单页笔记应用。本版在 1.9.0 基础上修复工具偏好、文字选择与 PDF 导航问题，无网络权限，无账号要求。
 
-## 本次更新
+## 1.9.1 修复
+
+- PDF 和笔记画笔、荧光笔、几何工具分别保存颜色与粗细，切换工具或重新打开后恢复各自设置；橡皮尺寸独立。旧共享颜色保留给画笔，未设置过的荧光笔默认黄色。
+- PDF 文字选择改为字形级、按阅读顺序跨行选择，支持反向拖选与蓝色端点调整。选中后顶部显示复制、高亮和复制来源操作栏，仍可继续拖动选区；关闭操作栏或切换工具退出选字。本次未增加跨页选字。
+- 导航页改用兼容 Android 6/7 的集合初始化；目录解析异常会提示失败并保留缩略图与书签入口。增加空列表/无效页码保护和目录节点循环限制。
+- 缩略图从缓存移出或关闭导航时，不再提前回收仍被界面引用的位图，避免后续绘制触发异常。
+
+用户反馈的导航闪退发生在页面刚显示后。本次修复代码中确定存在的异常与生命周期问题；没有该设备堆栈，也未连接设备复现，仍需在反馈设备上确认。
+
+## 文档库与阅读增强功能
 
 - 文档库支持文件夹、标签、收藏、排序、批量整理、最近删除和恢复。彻底删除使用可恢复事务；索引读取异常时保留原始数据并提供扫描修复。
 - 导入 PDF、DOC、DOCX、TXT，支持进度、取消、重复文件识别，以及可选择保留 Word/文本原文件。新版索引会迁移原有文档和笔记记录。
@@ -32,15 +41,15 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 安装
 
-安装 `qingyue-pdf-1.9.0.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 11，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
+安装 `qingyue-pdf-1.9.1.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 12，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
 
 ## 构建与验证
 
 需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。依赖与许可证随源码提供；包含 Android Studio / Gradle 配置，未附 Gradle Wrapper。
 
     .\build-apk.ps1 -SdkRoot 'C:\path\to\android-sdk' -BuildDirectory 'C:\path\to\build'
-    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration
+    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle
 
 构建目录若没有 `local-test.keystore`，脚本会生成新的本地测试签名；覆盖旧版需要原签名。私钥不随源码交付。脚本校验依赖、编译 Java/DEX、打包 PDF 字体资源与许可证，并对齐和验证签名。POI 未使用的桌面绘图与 OSGi 类存在既有 D8 警告；正文解析路径有真实依赖烟测。
 
-本版审批记录和实际验证结果见 `delivery/1.9.0-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。
+本版审批记录和实际验证结果见 `delivery/1.9.1-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。

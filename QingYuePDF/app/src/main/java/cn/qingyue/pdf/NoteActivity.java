@@ -58,7 +58,7 @@ public final class NoteActivity extends ThemedActivity {
     private IconButton undo, redo, trash, stylus, imageButton, headerToggle;
     private ColorSwatch colorButton;
     private final LinkedHashMap<String, IconButton> tools = new LinkedHashMap<>();
-    private int color = 0xff36291f;
+    private int color = ToolPreferences.BLACK;
     private float penSize = 2f, markerSize = 18f, eraserSize = 30f;
     private boolean stylusOnly, twoFingerUndo, resumed, destroyed, headerCollapsed;
     private PopupWindow popup;
@@ -81,11 +81,12 @@ public final class NoteActivity extends ThemedActivity {
         if (name == null || name.trim().isEmpty()) name = "未命名笔记";
         stylusOnly = common.getBoolean("stylusOnly", true);
         twoFingerUndo = common.getBoolean("twoFingerUndo", true);
-        color = preferences.getInt("color", common.getInt("inkColor", 0xff36291f)) | 0xff000000;
+        color = ToolPreferences.color(preferences, "pen", "color", common.getInt("inkColor", ToolPreferences.BLACK));
         penSize = clamp(preferences.getFloat("pen", 2f), .5f, 20f);
         markerSize = clamp(preferences.getFloat("marker", 18f), 4f, 60f);
         eraserSize = clamp(preferences.getFloat("eraser", 30f), 8f, 100f);
         if (state != null) { tool = state.getString("tool", "pen"); headerCollapsed = state.getBoolean("collapsed", false); pendingExport = state.getString("pendingExport"); }
+        if (colorTool(tool)) color = ToolPreferences.color(preferences, tool, "color", common.getInt("inkColor", ToolPreferences.BLACK));
         root = NoteDialogs.column(this); root.setBackgroundColor(AppColors.BACKGROUND); root.setFitsSystemWindows(true); setContentView(root);
         try { document = NoteStore.load(this, noteId); }
         catch (Exception failure) {
@@ -160,17 +161,17 @@ public final class NoteActivity extends ThemedActivity {
             final String kind = kinds[i];
             IconButton button = icon(kind, labels[i], v -> {
                 if (kind.equals(tool) && adjustable(kind)) { toolSettings(kind, v); return; }
-                tool = kind; applyTool();
+                selectTool(kind);
                 if (kind.equals("select")) toast("点击图片后可拖动，拖动四角调整大小");
             });
-            if (adjustable(kind)) button.setOnLongClickListener(v -> {tool = kind; applyTool(); toolSettings(kind, v); return true;});
+            if (adjustable(kind)) button.setOnLongClickListener(v -> {selectTool(kind); toolSettings(kind, v); return true;});
             tools.put(kind, button); addIcon(bar, button);
         }
         divider(bar);
         undo = icon("undo", "撤销上一步", v -> {if (canvas != null) canvas.undo();});
         redo = icon("redo", "重做上一步", v -> {if (canvas != null) canvas.redo();}); addIcon(bar, undo); addIcon(bar, redo);
         colorButton = new ColorSwatch(this, color, "颜色与调色盘");
-        colorButton.setOnClickListener(v -> toolSettings(adjustable(tool) && !tool.equals("eraser") ? tool : "pen", v));
+        colorButton.setOnClickListener(v -> {if (!colorTool(tool)) selectTool("pen"); toolSettings(tool, v);});
         bar.addView(colorButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
         divider(bar);
         imageButton = icon("image", "插入图片", v -> pickImage()); addIcon(bar, imageButton);
@@ -200,11 +201,19 @@ public final class NoteActivity extends ThemedActivity {
         }, () -> {if (canvas != null) canvas.fit();}));
     }
     private boolean adjustable(String kind) { return !"hand".equals(kind) && !"select".equals(kind); }
-    private float size(String kind) { return "marker".equals(kind) ? markerSize : "eraser".equals(kind) ? eraserSize : penSize; }
+    private boolean colorTool(String kind) { return adjustable(kind) && !"eraser".equals(kind); }
+    private float size(String kind) { return "marker".equals(kind) ? markerSize : "eraser".equals(kind) ? eraserSize : "pen".equals(kind) ? penSize : clamp(preferences.getFloat(kind + "Size", 2f), .5f, 20f); }
+    private void selectTool(String kind) {
+        dismissPopup();
+        tool = kind;
+        if (colorTool(kind)) color = ToolPreferences.color(preferences, kind, "color", common.getInt("inkColor", ToolPreferences.BLACK));
+        applyTool();
+    }
     private void applyTool() {
         if (!tools.containsKey(tool)) tool = "pen";
         if (canvas != null) {canvas.setTool(tool, color, size(tool), stylusOnly); canvas.setTwoFingerUndoEnabled(twoFingerUndo);}
-        preferences.edit().putInt("color", color).putFloat("pen", penSize).putFloat("marker", markerSize).putFloat("eraser", eraserSize).apply();
+        if (colorTool(tool)) ToolPreferences.saveColor(preferences, tool, color);
+        preferences.edit().putFloat("pen", penSize).putFloat("marker", markerSize).putFloat("eraser", eraserSize).apply();
         updateTools();
     }
     private void updateTools() {
@@ -240,7 +249,7 @@ public final class NoteActivity extends ThemedActivity {
             @Override public void onProgressChanged(SeekBar view, int progress, boolean user) {
                 if (!user) return;
                 float width = (float)(minimum * Math.pow(maximum / minimum, progress / 100f));
-                if (erasing) eraserSize = width; else if (kind.equals("marker")) markerSize = width; else penSize = width;
+                if (erasing) eraserSize = width; else if (kind.equals("marker")) markerSize = width; else if (kind.equals("pen")) penSize = width; else preferences.edit().putFloat(kind + "Size", width).apply();
                 refresh.run(); applyTool();
             }
         }); panel.addView(seek, new LinearLayout.LayoutParams(-1, dp(44)));
