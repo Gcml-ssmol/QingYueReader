@@ -57,13 +57,32 @@ final class NoteImageImport {
         return uri!=null&&"content".equals(uri.getScheme())?uri:null;
     }
 
-    private static final class Job {
-        final String noteId,pageToken;
+    /** Shared image pipeline. Call on the editor's worker while it owns the document lease. */
+    static abstract class ImageCopy {
         volatile boolean cancelled;
-        boolean ready;
         String filename,error;
         int width,height;
+        abstract void publish(Context app,File encoded,String basename)throws IOException;
+        final void read(Context app,Uri uri){
+            try{if(!cancelled)prepareImage(app,uri,this);}
+            catch(OutOfMemoryError memory){error="图片太大，内存不足，请换一张较小的图片";}
+            catch(SecurityException denied){error="无法读取这张照片，请在相册中重新选择或从文件插入";}
+            catch(IOException|RuntimeException bad){error=bad instanceof IOException&&bad.getMessage()!=null
+                    ?bad.getMessage():"图片读取失败，请重选图片或从文件插入";}
+        }
+    }
+    private static final class Job extends ImageCopy {
+        final String noteId,pageToken;
+        boolean ready;
         Job(String noteId,String pageToken){this.noteId=noteId;this.pageToken=pageToken;}
+        @Override void publish(Context app,File encoded,String basename)throws IOException {
+            synchronized(NoteStore.class){
+                if(cancelled)throw new IOException("图片导入已取消。");
+                if(!NoteStore.exists(app,noteId))throw new IOException("这份笔记已被移除。");
+                File target=new File(NoteStore.imagesDirectory(app,noteId),basename);
+                if(!encoded.renameTo(target))throw new IOException("无法保存图片。");
+            }
+        }
     }
     interface Host {
         void progress(boolean loading);
@@ -96,11 +115,7 @@ final class NoteImageImport {
         pending=job;
         if(host!=null)host.progress(true);
         IO.execute(()->{
-            try {if(!job.cancelled)prepareImage(app,uri,job);}
-            catch(OutOfMemoryError memory){job.error="图片太大，内存不足，请换一张较小的图片";}
-            catch(SecurityException denied){job.error="无法读取这张照片，请在相册中重新选择或从文件插入";}
-            catch(IOException|RuntimeException bad){job.error=bad instanceof IOException&&bad.getMessage()!=null
-                ?bad.getMessage():"图片读取失败，请重选图片或从文件插入";}
+            job.read(app,uri);
             MAIN.post(()->{
                 if(pending!=job){discard(job);return;}
                 job.ready=true;
@@ -131,7 +146,7 @@ final class NoteImageImport {
         if(canvas.insertImage(job.filename,job.width,job.height))host.inserted();
         else {discard(job);host.failed("图片未能插入，请检查当前页面后重试");}
     }
-    private static void prepareImage(Context context, Uri uri, Job job) throws IOException {
+    private static void prepareImage(Context context, Uri uri, ImageCopy job) throws IOException {
         File input = File.createTempFile("note-image-", ".tmp", context.getCacheDir());
         Bitmap bitmap = null; File output = null;
         try {
@@ -142,7 +157,7 @@ final class NoteImageImport {
             }
             BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true; BitmapFactory.decodeFile(input.getAbsolutePath(), bounds);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw new IOException("无法识别这张图片，请使用 JPG、PNG 或设备支持的图片格式。");
-            int sample = 1; while ((long)bounds.outWidth / sample > 2048 || (long)bounds.outHeight / sample > 2048) sample *= 2;
+            int sample = 1; while (Math.max(bounds.outWidth,bounds.outHeight) > 2048L * sample) sample *= 2;
             BitmapFactory.Options options = new BitmapFactory.Options(); options.inSampleSize = sample; options.inPreferredConfig = Bitmap.Config.ARGB_8888;
             bitmap = BitmapFactory.decodeFile(input.getAbsolutePath(), options);
             if (bitmap == null) throw new IOException("图片解码失败，请使用另一张图片。");
@@ -165,13 +180,9 @@ final class NoteImageImport {
             boolean alpha = bitmap.hasAlpha(); String basename = UUID.randomUUID().toString() + (alpha ? ".png" : ".jpg");
             output = File.createTempFile("note-image-ready-", ".tmp", context.getCacheDir());
             try (FileOutputStream destination = new FileOutputStream(output)) {if (!bitmap.compress(alpha ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 92, destination)) throw new IOException("无法保存图片。"); destination.getFD().sync();}
-            synchronized (NoteStore.class) {
-                if (job.cancelled) throw new IOException("图片导入已取消。");
-                if (!NoteStore.exists(context, job.noteId)) throw new IOException("这份笔记已被移除。");
-                File target = new File(NoteStore.imagesDirectory(context, job.noteId), basename);
-                if (!output.renameTo(target)) throw new IOException("无法保存图片。");
-                job.filename = basename; job.width = bitmap.getWidth(); job.height = bitmap.getHeight();
-            }
+            if(job.cancelled)throw new IOException("图片导入已取消。");
+            job.publish(context,output,basename);
+            job.filename=basename;job.width=bitmap.getWidth();job.height=bitmap.getHeight();
         } finally {if (bitmap != null) bitmap.recycle(); input.delete(); if (output != null) output.delete();}
     }
     private static void discardImage(Context context, Job job) {

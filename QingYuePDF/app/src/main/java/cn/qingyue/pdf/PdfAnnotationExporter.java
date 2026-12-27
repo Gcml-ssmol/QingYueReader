@@ -25,8 +25,8 @@ public final class PdfAnnotationExporter {
         public static PageRange all(int pages){return new PageRange(0,pages);}
     }
     public static final class Report {
-        public final int pages,inkStrokes,textHighlights;public final boolean sourceHadSignatures;
-        Report(int pages,int inkStrokes,int textHighlights,boolean signed){this.pages=pages;this.inkStrokes=inkStrokes;this.textHighlights=textHighlights;this.sourceHadSignatures=signed;}
+        public final int pages,inkStrokes,textHighlights,photos;public final boolean sourceHadSignatures;
+        Report(int pages,int inkStrokes,int textHighlights,int photos,boolean signed){this.photos=photos;this.pages=pages;this.inkStrokes=inkStrokes;this.textHighlights=textHighlights;this.sourceHadSignatures=signed;}
     }
     private static final long MEMORY_BYTES=24L*1024*1024,MAX_PNG_PIXELS=6000000L;
     private static final int MAX_PNG_SIDE=4096,PNG_HEAP_BYTES_PER_PIXEL=32;private static final float HIGHLIGHT_ALPHA=85f/255f;
@@ -50,6 +50,10 @@ public final class PdfAnnotationExporter {
         check(cancellation);if(metadata==null)metadata=new ReaderDocument();PDFBoxResourceLoader.init(context.getApplicationContext());
         File scratch=new File(context.getCacheDir(),"pdf-export");if(!scratch.isDirectory()&&!scratch.mkdirs())throw new IOException("Cannot create export scratch directory");
         List<ReaderDocument.Markup> markups=metadata.markups();HashMap<Integer,List<ReaderDocument.Markup>> markupsByPage=new HashMap<>();for(ReaderDocument.Markup markup:markups)if(markup.page>=range.fromInclusive&&markup.page<range.toExclusive)markupsByPage.computeIfAbsent(markup.page,key->new ArrayList<>()).add(markup);int strokeCount=0,markupCount=0;HashMap<Integer,PDExtendedGraphicsState> alphaStates=new HashMap<>();
+        HashMap<Integer,List<ReaderDocument.Photo>> photosByPage=new HashMap<>();
+        int photoCount=0;
+        for(ReaderDocument.Photo photo:metadata.photos())if(photo.page>=range.fromInclusive&&photo.page<range.toExclusive)
+            photosByPage.computeIfAbsent(photo.page,key->new ArrayList<>()).add(photo);
         File fontFile=null;try{if(!metadata.textBoxes().isEmpty()){fontFile=File.createTempFile("reader-text-",".ttf",scratch);try(InputStream input=context.getAssets().open("ocr/ocr-font.ttf");OutputStream output=new FileOutputStream(fontFile)){byte[] bytes=new byte[65536];int length;while((length=input.read(bytes))!=-1){check(cancellation);output.write(bytes,0,length);}}}
         try(PDDocument document=PDDocument.load(source,MemoryUsageSetting.setupMixed(MEMORY_BYTES).setTempDir(scratch))){
             PDType0Font textFont=fontFile==null?null:PDType0Font.load(document,fontFile);
@@ -59,8 +63,15 @@ public final class PdfAnnotationExporter {
             for(int pageIndex=range.fromInclusive;pageIndex<range.toExclusive;pageIndex++){
                 check(cancellation);PDPage page=document.getPage(pageIndex);List<InkPage.Stroke> strokes=InkStore.load(inkDirectory,documentId+"-"+pageIndex);List<ReaderDocument.Markup> pageMarkups=markupsByPage.get(pageIndex);if(pageMarkups==null)pageMarkups=Collections.emptyList();
                 List<ReaderDocument.TextBox> pageText=metadata.textBoxes(pageIndex);
-                if(!strokes.isEmpty()||!pageMarkups.isEmpty()||!pageText.isEmpty()){boolean transparent=!pageMarkups.isEmpty();if(!transparent)for(InkPage.Stroke stroke:strokes)if((stroke.color>>>24&255)<255){transparent=true;break;}if(!transparent)for(ReaderDocument.TextBox box:pageText)if((box.color>>>24&255)<255){transparent=true;break;}if(transparent&&document.getVersion()<1.4f)document.setVersion(1.4f);try(PDPageContentStream stream=new PDPageContentStream(document,page,PDPageContentStream.AppendMode.APPEND,true,true)){
-                    stream.saveGraphicsState();for(ReaderDocument.Markup markup:pageMarkups){check(cancellation);appendMarkup(stream,page,markup,cancellation,alphaStates);markupCount++;}
+                List<ReaderDocument.Photo> photos=photosByPage.get(pageIndex);
+                if(!strokes.isEmpty()||!pageMarkups.isEmpty()||!pageText.isEmpty()||photos!=null){boolean transparent=photos!=null||!pageMarkups.isEmpty();if(!transparent)for(InkPage.Stroke stroke:strokes)if((stroke.color>>>24&255)<255){transparent=true;break;}if(!transparent)for(ReaderDocument.TextBox box:pageText)if((box.color>>>24&255)<255){transparent=true;break;}if(transparent&&document.getVersion()<1.4f)document.setVersion(1.4f);try(PDPageContentStream stream=new PDPageContentStream(document,page,PDPageContentStream.AppendMode.APPEND,true,true)){
+                    stream.saveGraphicsState();
+                    if(photos!=null)for(ReaderDocument.Photo photo:photos){
+                        check(cancellation);
+                        PdfPhotoExport.append(document,stream,page,inkDirectory,documentId,photo,cancellation);
+                        photoCount++;
+                    }
+                    for(ReaderDocument.Markup markup:pageMarkups){check(cancellation);appendMarkup(stream,page,markup,cancellation,alphaStates);markupCount++;}
                     for(ReaderDocument.TextBox box:pageText){check(cancellation);appendText(stream,page,box,textFont,cancellation);}
                     for(InkPage.Stroke stroke:strokes){check(cancellation);appendStroke(stream,page,stroke,cancellation,alphaStates);strokeCount++;}stream.restoreGraphicsState();
                 }
@@ -68,7 +79,7 @@ public final class PdfAnnotationExporter {
                 complete++;if(progress!=null)progress.page(complete,range.toExclusive-range.fromInclusive);
             }
             if(range.fromInclusive!=0||range.toExclusive!=total){for(int page=total-1;page>=0;page--)if(page<range.fromInclusive||page>=range.toExclusive)document.removePage(page);document.getDocumentCatalog().setDocumentOutline(null);}
-            check(cancellation);document.save(destination);destination.flush();return new Report(range.toExclusive-range.fromInclusive,strokeCount,markupCount,signed);
+            check(cancellation);document.save(destination);destination.flush();return new Report(range.toExclusive-range.fromInclusive,strokeCount,markupCount,photoCount,signed);
         }}finally{if(fontFile!=null)fontFile.delete();}
     }
 
@@ -84,9 +95,14 @@ public final class PdfAnnotationExporter {
                 bitmap=Bitmap.createBitmap(size[0],size[1],Bitmap.Config.ARGB_8888);bitmap.eraseColor(Color.WHITE);pdfPage.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
             }
             check(cancellation);Canvas canvas=new Canvas(bitmap);canvas.save();canvas.scale(bitmap.getWidth(),bitmap.getWidth());Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);pen.setStrokeCap(Paint.Cap.ROUND);pen.setStrokeJoin(Paint.Join.ROUND);
+            List<ReaderDocument.Photo> photos=metadata.photos(page);
+            for(ReaderDocument.Photo photo:photos){
+                check(cancellation);
+                PdfPhotoExport.draw(canvas,inkDirectory,documentId,photo);
+            }
             for(ReaderDocument.Markup markup:metadata.markups(page)){check(cancellation);paint.setStyle(Paint.Style.FILL);paint.setColor((markup.color&0xffffff)|0x55000000);int boxIndex=0;for(ReaderDocument.Box box:markup.boxes){if((boxIndex++&255)==0)check(cancellation);canvas.drawRect(box.left,box.top,box.right,box.bottom,paint);}}
             for(ReaderDocument.TextBox box:metadata.textBoxes(page)){check(cancellation);PdfTextBoxes.draw(canvas,paint,box);}for(InkPage.Stroke stroke:strokes){check(cancellation);drawStroke(canvas,pen,stroke,cancellation);}canvas.restore();check(cancellation);
-            if(!bitmap.compress(Bitmap.CompressFormat.PNG,100,destination))throw new IOException("PNG encoder failed");check(cancellation);destination.flush();return new Report(1,strokes.size(),metadata.markups(page).size(),false);
+            if(!bitmap.compress(Bitmap.CompressFormat.PNG,100,destination))throw new IOException("PNG encoder failed");check(cancellation);destination.flush();return new Report(1,strokes.size(),metadata.markups(page).size(),photos.size(),false);
         }
         }catch(OutOfMemoryError problem){throw new ExportOutOfMemory(problem);}
         finally{if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();}
@@ -134,5 +150,5 @@ public final class PdfAnnotationExporter {
     }
     private static float displayWidth(PDPage page){PDRectangle crop=page.getCropBox();int rotation=((page.getRotation()%360)+360)%360;return rotation==90||rotation==270?crop.getHeight():crop.getWidth();}
     private static void drawStroke(Canvas canvas,Paint pen,InkPage.Stroke stroke,Cancellation cancellation)throws IOException {check(cancellation);InkStrokeRenderer.draw(canvas,pen,stroke);check(cancellation);}
-    private static void check(Cancellation cancellation)throws ExportCancelled{if(Thread.currentThread().isInterrupted()||cancellation!=null&&cancellation.cancelled())throw new ExportCancelled();}
+    static void check(Cancellation cancellation)throws ExportCancelled{if(Thread.currentThread().isInterrupted()||cancellation!=null&&cancellation.cancelled())throw new ExportCancelled();}
 }

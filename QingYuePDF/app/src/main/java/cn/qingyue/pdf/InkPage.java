@@ -59,23 +59,33 @@ public final class InkPage {
     }
 
     private List<Stroke> strokes=Collections.emptyList();
-    private final ArrayDeque<List<Stroke>> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
+    // PDF image edits and ink share one chronological order without copying either layer into the other.
+    private static final java.util.concurrent.atomic.AtomicLong SEQUENCE=new java.util.concurrent.atomic.AtomicLong();
+    static long nextOrder(){return SEQUENCE.incrementAndGet();}
+    private static final class Step {
+        final List<Stroke> strokes;final long order;
+        Step(List<Stroke> strokes,long order){this.strokes=strokes;this.order=order;}
+    }
+    private final ArrayDeque<Step> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
+    long undoOrder(){return undo.isEmpty()?0:undo.peek().order;}
+    long redoOrder(){return redo.isEmpty()?Long.MAX_VALUE:redo.peek().order;}
+    void clearRedo(){redo.clear();}
     public InkPage(List<Stroke> initial){strokes=snapshot(initial);}
     public List<Stroke> strokes(){return strokes;}
     public boolean canUndo(){return !undo.isEmpty();}
     public boolean canRedo(){return !redo.isEmpty();}
     /** Immutable target of the next redo, shared by every open view of this ink history. */
-    List<Stroke> nextRedoSnapshot(){return redo.peek();}
+    List<Stroke> nextRedoSnapshot(){return redo.isEmpty()?null:redo.peek().strokes;}
     public int undoDepth(){return undo.size();}
     public int redoDepth(){return redo.size();}
     public void replace(List<Stroke> next){
         List<Stroke> copy=snapshot(next);if(sameIdentity(strokes,copy))return;
-        undo.push(strokes);if(undo.size()>HISTORY_LIMIT)undo.removeLast();redo.clear();strokes=copy;
+        undo.push(new Step(strokes,nextOrder()));if(undo.size()>HISTORY_LIMIT)undo.removeLast();redo.clear();strokes=copy;
     }
     public void add(Stroke stroke){List<Stroke> next=new ArrayList<>(strokes);next.add(stroke);replace(next);}
     public boolean clear(){if(strokes.isEmpty())return false;replace(Collections.<Stroke>emptyList());return true;}
-    public boolean undo(){if(!canUndo())return false;redo.push(strokes);strokes=undo.pop();return true;}
-    public boolean redo(){if(!canRedo())return false;undo.push(strokes);strokes=redo.pop();return true;}
+    public boolean undo(){if(!canUndo())return false;Step step=undo.pop();redo.push(new Step(strokes,step.order));strokes=step.strokes;return true;}
+    public boolean redo(){if(!canRedo())return false;Step step=redo.pop();undo.push(new Step(strokes,step.order));strokes=step.strokes;return true;}
 
     /** Keep ink added after a clear, including when the same recovery is delivered twice. */
     void restoreCleared(List<Stroke> recovered){

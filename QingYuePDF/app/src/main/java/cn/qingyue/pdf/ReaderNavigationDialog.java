@@ -31,7 +31,8 @@ public final class ReaderNavigationDialog extends Dialog {
         CrashDiagnostics.markStage("导航创建");ReaderNavigationDialog dialog=new ReaderNavigationDialog(owner,pdf,directory,docId,pageCount,currentPage,document,selection,changed);
         try{dialog.show();return dialog;}catch(RuntimeException|LinkageError problem){dialog.dismiss();throw problem;}
     }
-    @Override protected void onCreate(Bundle state){super.onCreate(state);thumbnails=new PdfThumbnailProvider(pdf);
+    @Override protected void onCreate(Bundle state){super.onCreate(state);PdfPhotoThumbnails pictures=new PdfPhotoThumbnails(directory,docId);
+        pictures.update(document.photos());thumbnails=new PdfThumbnailProvider(pdf,pictures);
         LinearLayout shell=column();shell.setPadding(dp(18),dp(16),dp(18),dp(14));shell.setBackground(shape(AppColors.SURFACE,22));
         LinearLayout title=row();IconButton icon=new IconButton(getContext(),"pages","PDF 导航");icon.setTint(AppColors.ACCENT_DARK);icon.setClickable(false);icon.setFocusable(false);title.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout words=column();words.setPadding(dp(10),0,0,0);TextView heading=text("PDF 导航",18,AppColors.INK);heading.setTypeface(null,1);words.addView(heading);status=text("正在读取目录与批注…",11,AppColors.MUTED);words.addView(status);title.addView(words,new LinearLayout.LayoutParams(0,-2,1));
@@ -73,7 +74,10 @@ public final class ReaderNavigationDialog extends Dialog {
     private void activate(int position){if(position<0||position>=count())return;activatePage(pageAt(position));}
     private void activatePage(int page){if(closed||page<0||page>=pageCount)return;dismiss();if(selection!=null&&!owner.isFinishing()&&!owner.isDestroyed())selection.selected(page);}
     private void refreshRows(){ArrayList<ReaderDocument.Bookmark> rows=new ArrayList<>();for(ReaderDocument.Bookmark item:document.bookmarks())if(item.page<pageCount)rows.add(item);bookmarkRows=Collections.unmodifiableList(rows);refreshAnnotationRows();}
-    private void refreshAnnotationRows(){ArrayList<AnnotationRow> rows=new ArrayList<>();for(int page:inkPages)rows.add(new AnnotationRow(page,"手写批注","本页含手写或手绘标记"));for(ReaderDocument.Markup markup:document.markups())if(markup.page<pageCount)rows.add(new AnnotationRow(markup.page,"文字高亮",markup.quote.length()==0?"已高亮选中文字":markup.quote));Collections.sort(rows,(a,b)->a.page!=b.page?Integer.compare(a.page,b.page):a.title.compareTo(b.title));annotationRows=Collections.unmodifiableList(rows);}
+    private void refreshAnnotationRows(){ArrayList<AnnotationRow> rows=new ArrayList<>();for(int page:inkPages)rows.add(new AnnotationRow(page,"手写批注","本页含手写或手绘标记"));TreeMap<Integer,Integer> pictures=new TreeMap<>();
+        for(ReaderDocument.Photo p:document.photos())if(p.page<pageCount)pictures.put(p.page,pictures.getOrDefault(p.page,0)+1);
+        for(Map.Entry<Integer,Integer> p:pictures.entrySet())rows.add(new AnnotationRow(p.getKey(),"插图","本页含 "+p.getValue()+" 张插图"));
+        for(ReaderDocument.Markup markup:document.markups())if(markup.page<pageCount)rows.add(new AnnotationRow(markup.page,"文字高亮",markup.quote.length()==0?"已高亮选中文字":markup.quote));Collections.sort(rows,(a,b)->a.page!=b.page?Integer.compare(a.page,b.page):a.title.compareTo(b.title));annotationRows=Collections.unmodifiableList(rows);}
     private static final class AnnotationRow {final int page;final String title,detail;AnnotationRow(int page,String title,String detail){this.page=page;this.title=title;this.detail=detail;}}
     private String pageLabel(int page){return navigation==null?Integer.toString(page+1):navigation.label(page);}
 

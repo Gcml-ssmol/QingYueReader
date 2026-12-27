@@ -29,6 +29,10 @@ public final class ReaderStore {
 
     private ReaderStore(){}
 
+    static File photoDirectory(File files,String documentId){
+        return new File(new File(new File(files,"library/attachments"),safe(documentId)),"pdf-images");
+    }
+
     public static File file(File directory,String documentId){return new File(directory,safe(documentId)+".reader");}
 
     public static synchronized ReaderDocument load(File directory,String documentId)throws IOException {

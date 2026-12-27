@@ -303,7 +303,7 @@ public final class BackupManager {
             if (!decoded.allowSave || !decoded.damaged.isEmpty()) {
                 throw new IOException("快照中的资料索引损坏");
             }
-            validateIncoming(decoded.items, validated.manifest);
+            validateIncoming(decoded.items, validated);
             return new PreparedSnapshot(archive,
                     stableFingerprint(decoded.items, decoded.folders, validated.manifest), validated.manifest,
                     decoded.items.size());
@@ -438,7 +438,7 @@ public final class BackupManager {
             File snapshot = new File(staging, Integer.toString(frozen.size()));
             // Originals and PDFs are immutable or replaced by rename. Mutable sidecars are copied.
             boolean linked = false;
-            if ("document".equals(entry.kind()) || "original".equals(entry.kind())) {
+            if ("document".equals(entry.kind()) || "original".equals(entry.kind()) || "pdf-image".equals(entry.kind())) {
                 try {
                     android.system.Os.link(file.getAbsolutePath(), snapshot.getAbsolutePath());
                     linked = true;
@@ -585,7 +585,7 @@ public final class BackupManager {
         if (!decoded.allowSave || !decoded.damaged.isEmpty()) {
             throw new IOException("备份中的资料索引损坏");
         }
-        Incoming incoming = validateIncoming(decoded.items, archive.manifest);
+        Incoming incoming = validateIncoming(decoded.items, archive);
         checkCancelled(cancellation);
         LibraryStore.State current = LibraryStore.loadFresh(app);
         if (!current.allowSave || !current.damaged.isEmpty()) throw new IOException("当前资料库索引损坏，不能执行恢复");
@@ -671,6 +671,7 @@ public final class BackupManager {
     private static final class ItemFiles {
         String content;
         String reader;
+        final TreeMap<String,String> photos = new TreeMap<>();
         String attachment;
         final ArrayList<String> annotations = new ArrayList<>();
         final ArrayList<String> notes = new ArrayList<>();
@@ -683,8 +684,9 @@ public final class BackupManager {
     }
 
     private static Incoming validateIncoming(List<LibraryItem> items,
-                                             BackupArchive.Manifest manifest)
+                                             BackupArchive.ValidatedArchive archive)
             throws IOException {
+        BackupArchive.Manifest manifest = archive.manifest;
         Incoming incoming = new Incoming();
         HashMap<String, LibraryItem> byId = new HashMap<>();
         for (LibraryItem item : items) {
@@ -712,6 +714,11 @@ public final class BackupManager {
                         && "reader".equals(entry.kind)) {
                     if (files.reader != null) throw new IOException("阅读记录重复");
                     files.reader = entry.path;
+                } else if (part.length == 4 && "pdf-images".equals(part[2])
+                        && "pdf-image".equals(entry.kind) && !item.isNote()
+                        && ReaderDocument.Photo.validName(part[3])) {
+                    if (files.photos.put(part[3],entry.path)!=null || files.photos.size()>ReaderDocument.MAX_PHOTOS)
+                        throw new IOException("PDF 插图重复或数量过多");
                 } else if (part.length == 4 && "recognition".equals(part[2])
                         && part[3].matches("page-[0-9]+\\.txt")
                         && "recognition".equals(entry.kind) && !item.isNote()) {
@@ -744,6 +751,16 @@ public final class BackupManager {
                 }
             } else if (files.content == null || !files.notes.isEmpty()) {
                 throw new IOException("PDF 原档不完整：" + item.name);
+            }
+            if (!item.isNote()) {
+                List<ReaderDocument.Photo> photos=files.reader==null ? Collections.emptyList()
+                        : readPhotos(archive.file(files.reader),item);
+                if (photos.size()!=files.photos.size()) throw new IOException("PDF 插图不完整：" + item.name);
+                for (ReaderDocument.Photo photo:photos) {
+                    String path=files.photos.get(photo.file);
+                    if(path==null)throw new IOException("备份缺少 PDF 插图：" + item.name);
+                    checkPhoto(archive.file(path),photo);
+                }
             }
             if (item.attachment.isEmpty() != (files.attachment == null)) {
                 throw new IOException("原文件附件记录不一致：" + item.name);
@@ -882,6 +899,10 @@ public final class BackupManager {
                 if (files.reader != null) addMove(plan, targets,
                         new File(filesRoot, ".restore/" + transactionId + "/validated/" + files.reader),
                         ReaderStore.file(filesRoot, id), item.name + " 阅读记录");
+                for (Map.Entry<String,String> photo : files.photos.entrySet()) {
+                    addMove(plan,targets,new File(filesRoot,".restore/"+transactionId+"/validated/"+photo.getValue()),
+                            contained(ReaderStore.photoDirectory(filesRoot,id),photo.getKey()),item.name+" 插图");
+                }
                 for (String path : files.recognition) {
                     String filename = path.substring(path.lastIndexOf('/') + 1);
                     addMove(plan, targets, new File(filesRoot, ".restore/" + transactionId
@@ -1150,8 +1171,43 @@ public final class BackupManager {
         File file = ReaderStore.file(root, item.id);
         File backup = new File(file + ".bak");
         File chosen = backup.isFile() ? backup : file;
-        if (chosen.isFile()) result.add(BackupArchive.EntrySource.fromFile(
+        if (!chosen.isFile()) return;
+        result.add(BackupArchive.EntrySource.fromFile(
                 "documents/" + item.id + "/metadata.reader", "reader", item.id, chosen));
+        for (ReaderDocument.Photo photo:readPhotos(chosen,item)) {
+            File local=contained(ReaderStore.photoDirectory(root,item.id),photo.file);
+            checkPhoto(local,photo);
+            result.add(BackupArchive.EntrySource.fromFile("documents/"+item.id+"/pdf-images/"+photo.file,
+                    "pdf-image",item.id,local));
+        }
+    }
+
+    private static List<ReaderDocument.Photo> readPhotos(File sidecar,LibraryItem item)throws IOException {
+        try(FileInputStream input=new FileInputStream(sidecar)){
+            List<ReaderDocument.Photo> photos=ReaderDocument.read(input).photos();
+            for(ReaderDocument.Photo photo:photos)if(photo.page>=item.pages)
+                throw new IOException("PDF 插图页码超出范围："+item.name);
+            return photos;
+        }
+    }
+
+    private static void checkPhoto(File file,ReaderDocument.Photo photo)throws IOException {
+        requireRegularFile(file,"找不到第 "+(photo.page+1)+" 页的 PDF 插图");
+        if(file.length()<32||file.length()>32L*1024*1024)throw new IOException("PDF 插图文件大小无效");
+        try(RandomAccessFile input=new RandomAccessFile(file,"r")){
+            if(photo.file.endsWith(".png")){
+                if(input.readLong()!=0x89504e470d0a1a0aL||input.readInt()!=13||input.readInt()!=0x49484452)
+                    throw new IOException("PNG 插图格式无效");
+                int width=input.readInt(),height=input.readInt();
+                if(width<=0||width>2048||height<=0||height>2048)throw new IOException("PNG 插图尺寸无效");
+                input.seek(input.length()-8);
+                if(input.readInt()!=0x49454e44)throw new IOException("PNG 插图不完整");
+            }else{
+                if(input.readUnsignedShort()!=0xffd8)throw new IOException("JPEG 插图格式无效");
+                input.seek(input.length()-2);
+                if(input.readUnsignedShort()!=0xffd9)throw new IOException("JPEG 插图不完整");
+            }
+        }
     }
 
     private static TreeMap<String, File> collectAtomicTree(File root) throws IOException {
