@@ -75,13 +75,14 @@ public final class NoteActivity extends ThemedActivity {
     private boolean pagesExpanded;
     private TextView status;
     private IconButton undo, redo, trash, stylus, imageButton, headerToggle;
-    private ColorSwatch colorButton;
+    private IconButton colorButton;
     private final LinkedHashMap<String, IconButton> tools = new LinkedHashMap<>();
     private int color = ToolPreferences.BLACK;
     private float penSize = 2f, markerSize = 18f, eraserSize = 30f;
     private boolean stylusOnly, twoFingerUndo, twoFingerUndoTwice, resumed, destroyed, headerCollapsed, sourceConsumed;
     private boolean horizontalPages;
-    private TextView pagesButton, textButton;
+    private TextView pagesButton;
+    private IconButton textButton;
     private IconButton readModeButton, selectionButton;
     private HorizontalScrollView editToolsScroll;
     private boolean readOnly, wholeStrokeEraser, lassoFreeform=true;
@@ -89,8 +90,6 @@ public final class NoteActivity extends ThemedActivity {
     private long pendingSourceItemId;
     private PopupWindow popup;
     private Dialog dialog;
-    private StudioInspector studioPens;
-    private View studioDock;
     private SharedPreferences common, preferences;
     private String pendingExport;
     private NoteTextDraft textDraft;
@@ -191,21 +190,6 @@ public final class NoteActivity extends ThemedActivity {
         LinearLayout.LayoutParams canvasSize = new LinearLayout.LayoutParams(0, -1, 1);
         if (!AppColors.isClassic()) canvasSize.setMargins(dp(8), 0, dp(8), dp(10));
         readingBody.addView(canvas, canvasSize);root.addView(readingBody,new LinearLayout.LayoutParams(-1,0,1));
-        if(AppColors.isStudio()){
-            studioPens=new StudioInspector(this,readingBody,new StudioInspector.Ink(){
-                public void use(String kind){if(!readOnly)selectTool(kind);}
-                public void color(int chosen){if(!readOnly){color=chosen;applyTool();}}
-                public void width(int progress){
-                    if(readOnly)return;
-                    float minimum="marker".equals(tool)?4f:.5f,maximum="marker".equals(tool)?60f:20f;
-                    setNoteWidth(tool,(float)(minimum*Math.pow(maximum/minimum,progress/100d)));
-                    applyTool();
-                }
-                public void options(View anchor){toolSettings(tool,anchor);}
-            });
-            LinearLayout.LayoutParams dockParams=(LinearLayout.LayoutParams)studioDock.getLayoutParams();
-            root.removeView(studioDock);root.addView(studioDock,dockParams);
-        }
         readingBody.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->updatePageSidebar());
         updatePageSidebar();
         canvas.setHorizontalPages(horizontalPages);canvas.setMotionEnabled(NoteMotion.enabled(this));
@@ -248,7 +232,6 @@ public final class NoteActivity extends ThemedActivity {
         pagesButton.setGravity(Gravity.CENTER); pagesButton.setBackground(NoteDialogs.shape(this, AppColors.SOFT, 12));
         pagesButton.setContentDescription("展开页面工作栏"); pagesButton.setOnClickListener(v -> showPages());
         addToolbarText(header, pagesButton, 64);
-        if(AppColors.isStudio())addIcon(header,icon("penbox","打开或收起笔具",v->{if(studioPens!=null)studioPens.toggle();}));
         addIcon(header, icon("more", "笔记来源、导出、添加页面与设置", this::showActionMenu));
         header.setMinimumHeight(dp(64));
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
@@ -304,13 +287,16 @@ public final class NoteActivity extends ThemedActivity {
 
     private void makeToolbar() {
         LinearLayout strip = NoteDialogs.row(this); strip.setPadding(dp(6), 0, dp(5), 0);
-        final int toolbarHeight = AppColors.isClassic() ? 48 : 60;
+        final int toolbarHeight = AppColors.isClassic() ? 48 : Math.max(60,
+                35 + (int)Math.ceil(UiMetrics.sp(this,16)/getResources().getDisplayMetrics().density));
+        boolean pinHistory = getResources().getConfiguration().screenWidthDp >= 600;
         if (!AppColors.isClassic()) strip.setBackground(NoteDialogs.shape(this, AppColors.SURFACE, 17));
         sidebarToggle=icon(hasPageNavigation()?"sidebar":"fit",hasPageNavigation()?"展开页面或独立画布列表":"画布缩放与定位",v->showPages());if(!AppColors.isClassic())sidebarToggle.setVisualLabel(hasPageNavigation()?(document.infinite()?"画布":"页面"):"定位");strip.addView(sidebarToggle,new LinearLayout.LayoutParams(-2,dp(toolbarHeight)));
-        HorizontalScrollView scroll = new HorizontalScrollView(this); scroll.setHorizontalScrollBarEnabled(false); scroll.setFillViewport(false);editToolsScroll=scroll;
+        HorizontalScrollView scroll = new ToolScrollView(this);
+        editToolsScroll = scroll;
         LinearLayout bar = NoteDialogs.row(this);
-        String[] kinds = {"hand", "pen", "ballpoint", "pencil", "marker", "eraser", "lasso", "select", "line", "circle", "rectangle", "arrow"};
-        String[] labels = {"移动画布", "钢笔", "圆珠笔", "铅笔", "荧光笔", "橡皮", "套索", "选择与调整图片和文本", "直线", "圆形", "矩形", "箭头"};
+        String[] kinds = {"pen", "ballpoint", "pencil", "marker", "eraser", "hand", "lasso", "select", "line", "circle", "rectangle", "arrow"};
+        String[] labels = {"钢笔", "圆珠笔", "铅笔", "荧光笔", "橡皮", "移动画布", "套索", "选择与调整图片和文本", "直线", "圆形", "矩形", "箭头"};
         for (int i = 0; i < kinds.length; i++) {
             final String kind = kinds[i];
             IconButton button = icon(kind, labels[i], v -> {
@@ -321,34 +307,58 @@ public final class NoteActivity extends ThemedActivity {
             });
             if("lasso".equals(kind))button.setOnLongClickListener(v->{selectTool(kind);showLassoOptions();return true;});
             else if (adjustable(kind)) button.setOnLongClickListener(v -> {selectTool(kind); toolSettings(kind, v); return true;});
-            if (!AppColors.isClassic()) button.setVisualLabel("hand".equals(kind) ? "手指" : "select".equals(kind) ? "选择" : labels[i]);
+            if (!AppColors.isClassic()) button.setVisualLabel("hand".equals(kind) ? "移动" : "select".equals(kind) ? "选择" : labels[i]);
             tools.put(kind, button);
             bar.addView(button, new LinearLayout.LayoutParams(-2, dp(toolbarHeight)));
         }
-        divider(bar);
-        selectionButton=icon("lasso","选区操作：复制、剪切、粘贴、缩放与颜色",v->showSelectionActions());addIcon(bar,selectionButton);
-        addIcon(bar,icon("penbox","笔盒与常用笔预设",v->showPenBox()));
-        undo = icon("undo", "撤销上一步", v -> {if (canvas != null) canvas.undo();});
-        redo = icon("redo", "重做上一步", v -> {if (canvas != null) canvas.redo();}); addIcon(bar, undo); addIcon(bar, redo);
-        colorButton = new ColorSwatch(this, color, "颜色与调色盘");
-        colorButton.setOnClickListener(v -> {if (!colorTool(tool)) selectTool("pen"); toolSettings(tool, v);});
-        bar.addView(colorButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        divider(bar);
-        imageButton = icon("image", "插入图片", v -> pickImage()); addIcon(bar, imageButton);
-        trash = icon("trash", "删除选中的对象", v -> {if (canvas != null&&!readOnly) {if(canvas.selectionCount()>0)canvas.deleteSelection();else canvas.deleteSelected();}}); addIcon(bar, trash);
-        stylus = icon("stylus", "仅手写笔绘制", v -> {
-            stylusOnly = !stylusOnly; common.edit().putBoolean("stylusOnly", stylusOnly).apply(); applyTool();
-            toast(stylusOnly ? "仅手写笔绘制；手指移动画布" : "已允许手指绘制；双指移动画布");
-        }); addIcon(bar, stylus);
-        addIcon(bar, icon("fit", "恢复画布位置与缩放", v -> {if (canvas != null) canvas.fit();}));
-        TextView zoomControl=NoteDialogs.label(this,"缩放",12,AppColors.ACCENT_DARK);zoomControl.setGravity(Gravity.CENTER);zoomControl.setContentDescription("调整缩放百分比");zoomControl.setOnClickListener(v -> chooseZoom());addToolbarText(bar,zoomControl,48);
-        scroll.addView(bar); strip.addView(scroll, new LinearLayout.LayoutParams(0, dp(toolbarHeight), 1));
-        readModeButton=icon("read","只读浏览，点击进入",v->toggleReadOnly());addIcon(strip,readModeButton);
-        textButton = NoteDialogs.label(this, "文本", 14, AppColors.ACCENT_DARK);textButton.setGravity(Gravity.CENTER);textButton.setContentDescription("插入或编辑文本框");textButton.setOnClickListener(v -> {if(readOnly){toggleReadOnly();if(textDraft!=null)return;}editText();});addToolbarText(strip,textButton,48);
-        divider(strip); headerToggle = icon("down", "收起标题栏", v -> setCollapsed(!headerCollapsed)); addIcon(strip, headerToggle);
+        icon("penbox","笔盒与常用笔预设",v -> showPenBox()).addTool(bar,"笔盒",toolbarHeight);
+        colorButton = icon("color","颜色与调色盘",v -> {
+            if (!colorTool(tool)) selectTool("pen");
+            toolSettings(tool,v);
+        });
+        colorButton.addTool(bar,"颜色",toolbarHeight);
+        icon("width","调整当前工具粗细",v -> {
+            if (!adjustable(tool)) selectTool("pen");
+            toolSettings(tool,v);
+        }).addTool(bar,"粗细",toolbarHeight);
+        imageButton = icon("image","插入图片",v -> pickImage());
+        imageButton.addTool(bar,"图片",toolbarHeight);
+        stylus = icon("stylus","仅手写笔绘制",v -> {
+            stylusOnly = !stylusOnly;
+            common.edit().putBoolean("stylusOnly",stylusOnly).apply();
+            applyTool();
+            toast(stylusOnly ? "仅手写笔绘制，手指移动画布" : "已允许手指绘制，双指移动画布");
+        });
+        stylus.addTool(bar,"仅手写笔",toolbarHeight);
+        icon("fit","恢复画布位置与缩放",v -> { if (canvas != null) canvas.fit(); })
+                .addTool(bar,"适配",toolbarHeight);
+        icon("search","调整缩放百分比",v -> chooseZoom()).addTool(bar,"缩放",toolbarHeight);
+        selectionButton = icon("lasso","选区操作",v -> showSelectionActions());
+        selectionButton.addTool(bar,"选区",toolbarHeight);
+        trash = icon("trash","删除选中的对象",v -> {
+            if (canvas == null || readOnly) return;
+            if (canvas.selectionCount()>0) canvas.deleteSelection(); else canvas.deleteSelected();
+        });
+        trash.addTool(bar,"删除",toolbarHeight);
+        scroll.addView(bar);
+        strip.addView(scroll,new LinearLayout.LayoutParams(0,dp(toolbarHeight),1));
+        textButton = icon("text", "插入或编辑文本框", v -> {
+            if (readOnly) { toggleReadOnly(); if (textDraft != null) return; }
+            editText();
+        });
+        textButton.addTool(strip,"文本",toolbarHeight);
+        readModeButton = icon("read","只读浏览，点击进入",v -> toggleReadOnly());
+        readModeButton.addTool(strip,"只读",toolbarHeight);
+        undo = icon("undo","撤销上一步",v -> { if (canvas != null) canvas.undo(); });
+        redo = icon("redo","重做上一步",v -> { if (canvas != null) canvas.redo(); });
+        LinearLayout history = pinHistory ? strip : bar;
+        if (pinHistory) divider(history);
+        undo.addTool(history,"撤销",toolbarHeight);
+        redo.addTool(history,"重做",toolbarHeight);
+        headerToggle = icon("down","收起标题栏",v -> setCollapsed(!headerCollapsed));
+        addIcon(strip,headerToggle);
         LinearLayout.LayoutParams toolbarSize = new LinearLayout.LayoutParams(-1, dp(toolbarHeight));
         if (!AppColors.isClassic()) toolbarSize.setMargins(dp(10), dp(2), dp(10), dp(10));
-        if(AppColors.isStudio())studioDock=strip;
         root.addView(strip, toolbarSize);
         if (AppColors.isClassic()) {
             View edge = new View(this); edge.setBackgroundColor(AppColors.BORDER);
@@ -667,18 +677,7 @@ public final class NoteActivity extends ThemedActivity {
         preferences.edit().putFloat("pen", penSize).putFloat("marker", markerSize).putFloat("eraser", eraserSize).apply();
         updateTools();
     }
-    private void setNoteWidth(String kind,float width){
-        if("eraser".equals(kind))eraserSize=width;
-        else if("marker".equals(kind))markerSize=width;
-        else if("pen".equals(kind))penSize=width;
-        else preferences.edit().putFloat(kind+"Size",width).apply();
-    }
     private void updateTools() {
-        if(studioPens!=null){
-            float width=size(tool), minimum="marker".equals(tool)?4f:.5f, maximum="marker".equals(tool)?60f:20f;
-            studioPens.update(tool,color,(int)Math.round(100*Math.log(width/minimum)/Math.log(maximum/minimum)),
-                    String.format(Locale.CHINA,"%.1f pt",width),!readOnly);
-        }
         undoNotice.refresh();
         if (undo != null) undo.setContentDescription(UndoNotice.buttonDescription("撤销上一步", !readOnly && twoFingerUndo, twoFingerUndoTwice));
         if(editToolsScroll!=null)editToolsScroll.setVisibility(readOnly?View.INVISIBLE:View.VISIBLE);
@@ -686,7 +685,7 @@ public final class NoteActivity extends ThemedActivity {
         if(readModeButton!=null){readModeButton.setActive(readOnly);readModeButton.setContentDescription(readOnly?"只读浏览中，点击返回编辑":"进入只读浏览，手写笔也不绘制");}
         if(selectionButton!=null&&canvas!=null){selectionButton.setActive(canvas.hasSelection());selectionButton.setContentDescription("选区操作，已选 "+selectedObjectCount()+" 项");}
         if(colorButton!=null)colorButton.setEnabled(!readOnly);if(textButton!=null)textButton.setContentDescription(readOnly?"返回编辑并插入文本框":"插入或编辑文本框");
-        if (colorButton != null) colorButton.setColor(color);
+        if (colorButton != null) colorButton.setInkSample(color);
         if (stylus != null) {stylus.setEnabled(!readOnly);stylus.setActive(stylusOnly); stylus.setContentDescription("仅手写笔绘制，" + (stylusOnly ? "已开启" : "已关闭"));}
         if (canvas != null) {undo.setEnabled(!readOnly&&canvas.canUndo()); redo.setEnabled(!readOnly&&canvas.canRedo()); trash.setEnabled(!readOnly&&(canvas.hasSelection()||canvas.selectionCount()>0));}
         if(pageSidebar!=null)pageSidebar.setEditingEnabled(!readOnly);if(dialogSidebar!=null)dialogSidebar.setEditingEnabled(!readOnly);
@@ -720,7 +719,7 @@ public final class NoteActivity extends ThemedActivity {
             @Override public void onProgressChanged(SeekBar view, int progress, boolean user) {
                 if (!user) return;
                 float width = (float)(minimum * Math.pow(maximum / minimum, progress / 100f));
-                setNoteWidth(kind,width);
+                if (erasing) eraserSize = width; else if (kind.equals("marker")) markerSize = width; else if (kind.equals("pen")) penSize = width; else preferences.edit().putFloat(kind + "Size", width).apply();
                 refresh.run(); applyTool();
             }
         }); panel.addView(seek, new LinearLayout.LayoutParams(-1, dp(44)));
@@ -955,7 +954,6 @@ public final class NoteActivity extends ThemedActivity {
         return retained;
     }
     @Override protected void onDestroy() {
-        if(studioPens!=null){studioPens.close();studioPens=null;}
         destroyed = true; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.dispose(); canvas = null;}
         if(editLease!=null){editLease.close();editLease=null;}
         if (isFinishing() && pendingExport != null) { EXPORT_JOBS.remove(pendingExport); pendingExport = null; }

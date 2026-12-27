@@ -121,6 +121,10 @@ public final class NoteDocument {
     /** Returns -1 if the captured page was deleted or belongs to another load. */
     public int pageIndex(String token){if(token==null)return -1;for(int i=0;i<pages.size();i++)if(pages.get(i).token.equals(token))return i;return -1;}
     public List<Item> pageItems(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();return Collections.unmodifiableList(index==currentPage?items:pages.get(index).items);}
+    // A preview must not select the neighboring page or clear the current undo stack.
+    double pageZoom(int index, double fit) { Page p=pages.get(index); return p.saved ? p.zoom : fit; }
+    double pageCenterX(int index) { Page p=pages.get(index); return p.saved ? p.x : width/2; }
+    double pageCenterY(int index) { Page p=pages.get(index); return p.saved ? p.y : height/2; }
     private void storePage(){Page p=pages.get(currentPage);p.items=items;p.x=centerX;p.y=centerY;p.zoom=zoom;p.saved=viewportSaved;}
     public void selectPage(int index){if(index<0||index>=pages.size())throw new IndexOutOfBoundsException();if(index==currentPage)return;storePage();currentPage=index;Page p=pages.get(index);items=p.items;centerX=p.x;centerY=p.y;zoom=p.zoom;viewportSaved=p.saved;undo.clear();redo.clear();touch();}
     Object saveSession(){return saveSession;}
