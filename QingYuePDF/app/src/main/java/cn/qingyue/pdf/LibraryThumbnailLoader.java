@@ -141,7 +141,8 @@ public final class LibraryThumbnailLoader implements Closeable {
 
     private void render(String key, LibraryItem item, int width, int height) {
         Bitmap bitmap = null;
-        if (!closed && !Thread.currentThread().isInterrupted()) {
+        if (!closed && !Thread.currentThread().isInterrupted() &&
+                currentGeneration(item.id, key)) {
             try {
                 bitmap = item.isNote() ? renderNote(item, width, height) : renderPdf(item, width, height);
             } catch (IOException | RuntimeException | LinkageError | OutOfMemoryError ignored) { }

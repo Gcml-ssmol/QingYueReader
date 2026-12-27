@@ -31,6 +31,7 @@ public final class ManagerRegressionTest {
         liveTrashTransactionIsNotRecoveredByAnotherActivity();
         damagedIndexNeverCleansAnAmbiguousTrashTransaction();
         startupRecoversOrCleansDurableTrashTransactions();
+        deletingLastPdfLeavesReadableEmptyLibrary();
         System.out.println("PASS: revision guard, synchronized atomic reads, damaged-index safety, attachment ownership, retryable and durable trash transactions");
     }
 
@@ -272,6 +273,29 @@ public final class ManagerRegressionTest {
             equal(0, cleanup.retained, "safe committed cleanup must not retain warnings");
             no(removedSource.exists(), "committed deletion must not restore removed content");
             no(committedRoot.exists(), "committed cleanup must remove its transaction directory");
+        });
+    }
+
+    private static void deletingLastPdfLeavesReadableEmptyLibrary() throws Exception {
+        withContext("last-pdf", context -> {
+            LibraryItem only = item(A, "last PDF");
+            LibraryStore.save(context, items(only));
+            File source = new File(context.getFilesDir(), A + ".pdf");
+            Files.write(source.toPath(), "PDF fixture".getBytes(StandardCharsets.UTF_8));
+
+            TrashManager.moveToTrash(only, System.currentTimeMillis());
+            LibraryStore.save(context, items(only));
+            LibraryStore.State trash = LibraryStore.load(context);
+            equal(1, trash.items.size(), "soft delete must retain one trash entry");
+            yes(trash.items.get(0).isTrashed(), "soft delete must mark the last PDF as trashed");
+
+            TrashManager.Deletion deletion = TrashManager.stagePermanentDelete(context, trash.items.get(0));
+            LibraryStore.mutate(context, items -> items.removeIf(item -> A.equals(item.id)));
+            yes(deletion.commit().cleanupComplete, "last PDF cleanup must complete");
+            LibraryStore.State empty = LibraryStore.load(context);
+            yes(empty.allowSave, "empty library must remain writable");
+            equal(0, empty.items.size(), "last PDF must disappear from the index");
+            no(source.exists(), "last PDF payload must be gone");
         });
     }
 

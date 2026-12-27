@@ -75,6 +75,102 @@ public final class NoteDocument {
     public void replace(Item item){List<Item> next=new ArrayList<>(items);for(int i=0;i<next.size();i++)if(next.get(i).id==item.id){next.set(i,item);commit(next);return;}}
     public void remove(Set<Long> ids){List<Item> next=new ArrayList<>();for(Item item:items)if(!ids.contains(item.id))next.add(item);if(next.size()!=items.size())commit(next);}
     public void remove(long id){remove(Collections.singleton(id));}
+    /** Commits one eraser gesture as one history entry. Preview pieces may share their source id. */
+    public boolean applyErasure(List<Item> preview){
+        if(preview==null||preview.equals(items))return false;
+        ArrayList<Item> next=new ArrayList<>(preview.size());HashSet<Long> used=new HashSet<>();
+        for(Item item:preview){
+            long id=item.id;
+            if(!used.add(id)){id=newId();used.add(id);item=new Item(id,item.type,item.color,item.width,item.points,item.image);}
+            next.add(item);
+        }
+        commit(next);return true;
+    }
+    /** Pure geometry transform for live eraser preview; image items are untouched. */
+    public static List<Item> eraseSweep(List<Item> source,double ax,double ay,double bx,double by,double radius){
+        if(source==null||!finite(ax)||!finite(ay)||!finite(bx)||!finite(by)||!finite(radius)||radius<=0)
+            throw new IllegalArgumentException("无效的橡皮轨迹");
+        ArrayList<Item> result=new ArrayList<>();
+        for(Item item:source){
+            if(item.type==IMAGE){result.add(item);continue;}
+            double effective=radius+item.width/2.0;
+            if(Math.max(ax,bx)+effective<item.left()||Math.min(ax,bx)-effective>item.right()||
+                    Math.max(ay,by)+effective<item.top()||Math.min(ay,by)-effective>item.bottom()){
+                result.add(item);continue;
+            }
+            List<double[]> paths=erasablePaths(item);boolean hit=false;
+            for(double[] path:paths){if(path.length==2)hit=segmentDistance(path[0],path[1],ax,ay,bx,by)<=effective;
+                else for(int i=2;i<path.length&&!hit;i+=2)hit=segmentsNear(path[i-2],path[i-1],path[i],path[i+1],ax,ay,bx,by,effective);
+                if(hit)break;}
+            if(!hit){result.add(item);continue;}
+            int firstPiece=result.size();
+            for(double[] path:paths){if(path.length==2){if(segmentDistance(path[0],path[1],ax,ay,bx,by)>effective)result.add(new Item(item.id,STROKE,item.color,item.width,path,""));continue;}
+            ArrayList<Double> kept=new ArrayList<>();
+            for(int i=2;i<path.length;i+=2){
+                double x0=path[i-2],y0=path[i-1],x1=path[i],y1=path[i+1];
+                double[] cut=eraseInterval(x0,y0,x1,y1,ax,ay,bx,by,effective);
+                if(cut==null){if(kept.isEmpty()){kept.add(x0);kept.add(y0);}kept.add(x1);kept.add(y1);continue;}
+                if(cut[0]>0){if(kept.isEmpty()){kept.add(x0);kept.add(y0);}kept.add(x0+(x1-x0)*cut[0]);kept.add(y0+(y1-y0)*cut[0]);}
+                flushErasedPiece(item,kept,result);
+                if(cut[1]<1){kept.add(x0+(x1-x0)*cut[1]);kept.add(y0+(y1-y0)*cut[1]);kept.add(x1);kept.add(y1);}
+            }
+            flushErasedPiece(item,kept,result);
+            }
+            if(item.type==CIRCLE||item.type==RECTANGLE)joinClosedSeam(result,firstPiece);
+        }
+        long points=0;if(result.size()>MAX_ITEMS)throw new IllegalArgumentException("这份笔记的图形过多，请新建一份笔记");
+        for(Item item:result){points+=item.points.length/2;if(points>MAX_POINTS)throw new IllegalArgumentException("这份笔记的笔迹过多，请新建一份笔记");}
+        return result;
+    }
+    private static void flushErasedPiece(Item source,ArrayList<Double> points,List<Item> out){
+        if(!points.isEmpty()){
+            double[] coordinates=new double[points.size()];for(int i=0;i<coordinates.length;i++)coordinates[i]=points.get(i);
+            out.add(new Item(source.id,STROKE,source.color,source.width,coordinates,""));
+            points.clear();
+        }
+    }
+    private static void joinClosedSeam(ArrayList<Item> pieces,int firstIndex){
+        if(pieces.size()-firstIndex<2)return;Item first=pieces.get(firstIndex),last=pieces.get(pieces.size()-1);
+        if(Math.hypot(last.points[last.points.length-2]-first.points[0],last.points[last.points.length-1]-first.points[1])>1e-8)return;
+        double[] joined=Arrays.copyOf(last.points,last.points.length+first.points.length-2);
+        System.arraycopy(first.points,2,joined,last.points.length,first.points.length-2);
+        pieces.set(firstIndex,new Item(first.id,STROKE,first.color,first.width,joined,""));pieces.remove(pieces.size()-1);
+    }
+    private static List<double[]> erasablePaths(Item item){
+        double[] p=item.points;if(item.type==STROKE||item.type==LINE)return Collections.singletonList(p);
+        if(item.type==ARROW){double[] a=arrowHeads(p,item.width);return Arrays.asList(new double[]{p[0],p[1],p[2],p[3]},
+                new double[]{p[2],p[3],a[0],a[1]},new double[]{p[2],p[3],a[2],a[3]});}
+        double l=item.left(),t=item.top(),r=item.right(),b=item.bottom();
+        if(item.type==RECTANGLE)return Collections.singletonList(new double[]{l,t,r,t,r,b,l,b,l,t});
+        int segments=64;double[] outline=new double[(segments+1)*2];
+        for(int i=0;i<=segments;i++){double angle=2*Math.PI*i/segments;outline[i*2]=(l+r)/2+(r-l)/2*Math.cos(angle);outline[i*2+1]=(t+b)/2+(b-t)/2*Math.sin(angle);}
+        return Collections.singletonList(outline);
+    }
+    private static boolean segmentsNear(double ax,double ay,double bx,double by,double cx,double cy,double dx,double dy,double radius){
+        double ux=bx-ax,uy=by-ay,vx=dx-cx,vy=dy-cy,den=ux*vy-uy*vx;
+        if(Math.abs(den)>1e-12){double wx=cx-ax,wy=cy-ay,s=(wx*vy-wy*vx)/den,t=(wx*uy-wy*ux)/den;if(s>=0&&s<=1&&t>=0&&t<=1)return true;}
+        return segmentDistance(ax,ay,cx,cy,dx,dy)<=radius||segmentDistance(bx,by,cx,cy,dx,dy)<=radius||
+                segmentDistance(cx,cy,ax,ay,bx,by)<=radius||segmentDistance(dx,dy,ax,ay,bx,by)<=radius;
+    }
+    /** A capsule is convex, so its intersection with each ink segment is one interval. */
+    private static double[] eraseInterval(double x0,double y0,double x1,double y1,double ax,double ay,double bx,double by,double radius){
+        if(Math.max(x0,x1)+radius<Math.min(ax,bx)||Math.min(x0,x1)-radius>Math.max(ax,bx)||
+                Math.max(y0,y1)+radius<Math.min(ay,by)||Math.min(y0,y1)-radius>Math.max(ay,by))return null;
+        double squared=radius*radius,lo=0,hi=1;
+        for(int i=0;i<48;i++){double a=lo+(hi-lo)/3,b=hi-(hi-lo)/3;
+            if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,a)<eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,b))hi=b;else lo=a;}
+        double min=(lo+hi)/2;
+        if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,min)>squared)return null;
+        double start=0,end=1;
+        if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,0)>squared){lo=0;hi=min;for(int i=0;i<48;i++){double mid=(lo+hi)/2;if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,mid)>squared)lo=mid;else hi=mid;}start=hi;}
+        if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,1)>squared){lo=min;hi=1;for(int i=0;i<48;i++){double mid=(lo+hi)/2;if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,mid)>squared)hi=mid;else lo=mid;}end=lo;}
+        return end-start>1e-12?new double[]{start,end}:null;
+    }
+    private static double eraserDistanceSquared(double x0,double y0,double x1,double y1,double ax,double ay,double bx,double by,double t){
+        double x=x0+(x1-x0)*t,y=y0+(y1-y0)*t,dx=bx-ax,dy=by-ay,den=dx*dx+dy*dy;
+        double u=den==0?0:Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/den));
+        double ex=x-ax-u*dx,ey=y-ay-u*dy;return ex*ex+ey*ey;
+    }
     private void commit(List<Item> next){validateItems(next);undo.addLast(items);if(undo.size()>30)undo.removeFirst();items=next;redo.clear();}
     public boolean canUndo(){return !undo.isEmpty();}
     public boolean canRedo(){return !redo.isEmpty();}

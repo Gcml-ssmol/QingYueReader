@@ -46,7 +46,12 @@ public final class ReaderActions implements AutoCloseable {
     public boolean nextSearchHit(){return view.nextSearchHit();}
     public boolean previousSearchHit(){return view.previousSearchHit();}
     public void clearSearch(){view.clearSearchHighlights();}
-    public void showNavigator(){if(closed||!requireWritableMetadata())return;dismissNavigation();navigationDialog=ReaderNavigationDialog.show(owner,pdf,directory,documentId,pageCount,view.page(),document,page->view.jumpTo(page),updated->{document=updated;view.setReaderDocument(document);saveMetadata();});}
+    public void showNavigator(){
+        if(closed||owner.isFinishing()||owner.isDestroyed()||!requireWritableMetadata())return;
+        dismissNavigation();
+        try{navigationDialog=ReaderNavigationDialog.show(owner,pdf,directory,documentId,pageCount,view.page(),document,page->view.jumpTo(page),updated->{document=updated;view.setReaderDocument(document);saveMetadata();});}
+        catch(RuntimeException|LinkageError problem){CrashDiagnostics.markStage("导航创建");CrashDiagnostics.record(owner,"导航打开失败",problem);toast("导航未能打开，可在首页工具中查看故障记录");}
+    }
     public void toggleBookmark(){if(!requireWritableMetadata())return;if(document.bookmarked(view.page())){document.removeBookmarkAt(view.page());toast("已取消当前页书签");}else{document.addBookmark(view.page(),"第 "+(view.page()+1)+" 页");toast("已添加当前页书签");}saveMetadata();}
     public void beginTextSelection(){
         if(closed)return;final int page=view.page();toast("正在读取当前页文字…");io.execute(()->{try(PdfTextSearch search=new PdfTextSearch(owner.getApplicationContext())){PdfTextSearch.PageText text=search.extractPage(pdf,page);main.post(()->{if(closed||view.page()!=page)return;if(!text.hasText()){toast("当前页没有可选择文字；扫描件暂不支持文字选择");return;}view.beginTextSelection(text,this::showTextSelectionActions);toast("拖动文字即可选择");});}

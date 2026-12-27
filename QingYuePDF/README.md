@@ -1,8 +1,18 @@
-# 晴阅 1.9.1 修复版
+# 晴阅 1.9.2 修复版
 
-Android 本地文档阅读、手写批注与单页笔记应用。本版在 1.9.0 基础上修复工具偏好、文字选择与 PDF 导航问题，无网络权限，无账号要求。
+Android 本地文档阅读、手写批注与单页笔记应用。本版在 1.9.1 基础上调整抬笔粗细、局部橡皮、删除与导航生命周期，并增加本地故障记录，无网络权限，无账号要求。
 
-## 1.9.1 修复
+## 1.9.2 修改与复测重点
+
+- PDF 画笔实时预览与保存后使用相同压感绘制路径；抬笔事件的零压力或无效压力沿用最后有效压力，避免单点和末段突然变细。
+- PDF 普通橡皮、实体笔尾橡皮和笔记橡皮改为局部擦除。按橡皮经过的范围切开笔迹，保留两侧；一次手势可撤销、重做，保存重开后保留结果。笔记图片不被擦除；被擦到的规则图形会转为路径。
+- 资料库适配器改为独立数据快照，重建界面先解除旧列表、取消行缩略图请求；删除时使旧缩略图失效，彻底删除完成界面刷新前保持重复删除保护。
+- PDF 导航控件采用弹窗主题，关闭快速滚动组件；空列表不强制选中第零项，异步定位仅作用于当前栏目。阅读器缓存淘汰和关闭时不再手动回收已交付绘制的位图。
+- 资料库「工具 → 故障记录」可查看、复制本地报告。记录 Java 异常调用栈；Android 11+ 可读取系统提供的上次崩溃/无响应原因摘要。报告不采集文档名称、正文、路径或异常消息，无自动上传；系统原生崩溃摘要不包含原生堆栈。
+
+OPPO Find X9 Pro / ColorOS 16 的导航闪退、小米 Pad 5 Pro / Android 13 / OS 1.0.2.0.TKYCNXM 的删除闪退尚无真机堆栈。本版修正了源码中的生命周期风险并增加诊断，不能视为已在这两台设备上确认解决。若仍闪退，重开应用后复制故障记录反馈。
+
+## 已保留的 1.9.1 修改
 
 - PDF 和笔记画笔、荧光笔、几何工具分别保存颜色与粗细，切换工具或重新打开后恢复各自设置；橡皮尺寸独立。旧共享颜色保留给画笔，未设置过的荧光笔默认黄色。
 - PDF 文字选择改为字形级、按阅读顺序跨行选择，支持反向拖选与蓝色端点调整。选中后顶部显示复制、高亮和复制来源操作栏，仍可继续拖动选区；关闭操作栏或切换工具退出选字。本次未增加跨页选字。
@@ -41,15 +51,15 @@ PDF 顶部搜索按钮可查找文字；阅读器菜单提供导航、选字、�
 
 ## 安装
 
-安装 `qingyue-pdf-1.9.1.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 12，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
+安装 `qingyue-pdf-1.9.2.apk`，支持 Android 6.0（API 23）及以上。包名 `cn.qingyue.pdf`，版本代码 13，目标 API 35。APK 沿用原签名，覆盖安装可保留数据；不要先卸载旧版。
 
 ## 构建与验证
 
 需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。依赖与许可证随源码提供；包含 Android Studio / Gradle 配置，未附 Gradle Wrapper。
 
     .\build-apk.ps1 -SdkRoot 'C:\path\to\android-sdk' -BuildDirectory 'C:\path\to\build'
-    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle
+    .\tests\run-regression.ps1 -BuildDirectory 'C:\path\to\test-output' -AdditionalSuiteAllowList basic-note-export,zoom,library-index,library-manager,backup-archive,backup-session,reader-core,backup-integration,tool-preferences,navigation-smoke,thumbnail-lifecycle,crash-diagnostics,delete-lifecycle
 
 构建目录若没有 `local-test.keystore`，脚本会生成新的本地测试签名；覆盖旧版需要原签名。私钥不随源码交付。脚本校验依赖、编译 Java/DEX、打包 PDF 字体资源与许可证，并对齐和验证签名。POI 未使用的桌面绘图与 OSGi 类存在既有 D8 警告；正文解析路径有真实依赖烟测。
 
-本版审批记录和实际验证结果见 `delivery/1.9.1-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。
+本版审批记录和实际验证结果见 `delivery/1.9.2-review.md` 及安装包旁的验证说明。JVM 测试使用 Android I/O 替身验证存储逻辑，不能替代设备运行测试。

@@ -17,6 +17,34 @@ public final class NoteDocumentTest {
         for(int type:new int[]{NoteDocument.CIRCLE,NoteDocument.RECTANGLE,NoteDocument.ARROW})d.add(new NoteDocument.Item(d.newId(),type,0xff123456,2,new double[]{10,10,110,110},""));
         NoteDocument.Item arrow=new NoteDocument.Item(42,NoteDocument.ARROW,0xff000000,2,new double[]{0,0,100,0},"");double[] heads=NoteDocument.arrowHeads(arrow.points,arrow.width);check(arrow.near(heads[0],heads[1],.2),"arrow head outside endpoint bounds erases");check(arrow.top()<0&&arrow.bottom()>0,"arrow head included in viewport culling bounds");
         NoteDocument.Item circle=new NoteDocument.Item(40,NoteDocument.CIRCLE,0xff000000,2,new double[]{0,0,100,100},"");check(circle.near(100,50,.1),"circle perimeter hit");check(!circle.near(50,50,.1),"circle center is not ink");NoteDocument.Item rectangle=new NoteDocument.Item(41,NoteDocument.RECTANGLE,0xff000000,2,new double[]{100,100,0,0},"");check(rectangle.near(0,50,.1),"reverse rectangle geometry");check(!rectangle.near(50,50,.1),"rectangle center is not ink");
+        NoteDocument erasing=NoteDocument.create("blank","infinite");
+        erasing.add(new NoteDocument.Item(erasing.newId(),NoteDocument.STROKE,0xff2468ac,4,new double[]{0,0,100,0},""));
+        erasing.add(new NoteDocument.Item(erasing.newId(),NoteDocument.IMAGE,0xffffffff,1,new double[]{40,-10,60,10},"image_1.jpg"));
+        List<NoteDocument.Item> partial=NoteDocument.eraseSweep(erasing.items(),50,-10,50,10,3);
+        check(partial.size()>=3&&partial.get(partial.size()-1).type==NoteDocument.IMAGE,"local eraser retains both stroke sides and images");
+        check(partial.get(0).type==NoteDocument.STROKE&&partial.get(0).color==0xff2468ac&&partial.get(0).width==4,"eraser retains ink styling");
+        check(erasing.applyErasure(partial)&&erasing.items().size()==partial.size(),"one gesture commits fragments");
+        check(erasing.undo()&&erasing.items().size()==2,"one undo restores entire stroke");
+        check(erasing.redo()&&erasing.items().size()==partial.size(),"redo restores all fragments");
+        ByteArrayOutputStream erasedBytes=new ByteArrayOutputStream();NoteDocument.write(erasedBytes,erasing);
+        check(NoteDocument.read(new ByteArrayInputStream(erasedBytes.toByteArray())).items().size()==partial.size(),"erased fragments survive reopen");
+        NoteDocument shapeErase=NoteDocument.create("blank","infinite");
+        shapeErase.add(new NoteDocument.Item(shapeErase.newId(),NoteDocument.RECTANGLE,0xff778899,5,new double[]{0,0,100,100},""));
+        List<NoteDocument.Item> shapePieces=NoteDocument.eraseSweep(shapeErase.items(),50,-3,50,3,2);
+        check(shapePieces.size()==1&&shapePieces.get(0).type==NoteDocument.STROKE&&shapePieces.get(0).width==5,"partially erased shape becomes one styled open path across its seam");
+        NoteDocument.Item fadedCircle=new NoteDocument.Item(2,NoteDocument.CIRCLE,0x55224488,3,new double[]{0,0,100,100},"");
+        List<NoteDocument.Item> circlePieces=NoteDocument.eraseSweep(Collections.singletonList(fadedCircle),0,50,5,50,2);
+        check(circlePieces.size()==1&&circlePieces.get(0).color==0x55224488,"Circle seam duplicated translucent ink");
+        NoteDocument longLine=NoteDocument.create("blank","infinite");
+        longLine.add(new NoteDocument.Item(longLine.newId(),NoteDocument.STROKE,0x66224488,.2f,new double[]{-100000,0,100000,0},""));
+        List<NoteDocument.Item> thinCut=NoteDocument.eraseSweep(longLine.items(),.1,-1,.1,1,.1);
+        check(thinCut.size()==2&&thinCut.get(0).points.length==4&&thinCut.get(1).points.length==4,"Tiny eraser missed or oversampled long infinite-canvas line");
+        List<NoteDocument.Item> secondCut=NoteDocument.eraseSweep(thinCut,50000,-1,50000,1,.1);
+        check(secondCut.size()==3,"Second pass did not split retained long line");
+        NoteDocument.Item fadedArrow=new NoteDocument.Item(1,NoteDocument.ARROW,0x55336699,3,new double[]{0,0,100,0},"");
+        List<NoteDocument.Item> arrowPieces=NoteDocument.eraseSweep(Collections.singletonList(fadedArrow),50,-5,50,5,2);
+        check(arrowPieces.size()==4,"Arrow shaft cut should retain two shaft parts and two independent heads");
+        for(NoteDocument.Item piece:arrowPieces)check(piece.color==0x55336699&&piece.points.length==4,"Arrow alpha changed or head retraced");
         ByteArrayOutputStream encoded=new ByteArrayOutputStream();NoteDocument.write(encoded,d);NoteDocument restored=NoteDocument.read(new ByteArrayInputStream(encoded.toByteArray()));check(restored.items().size()==d.items().size(),"all item types preserved");check(restored.centerX==d.centerX&&restored.centerY==d.centerY&&restored.zoom==d.zoom&&restored.viewportSaved,"viewport double precision persists");check(restored.items().get(0).points[0]==-9000000000.5,"infinite canvas coordinate persistence");long max=0;for(NoteDocument.Item item:restored.items())max=Math.max(max,item.id);check(restored.newId()>max,"new ids after reopen");
         byte[] truncated=Arrays.copyOf(encoded.toByteArray(),encoded.size()-1);try{NoteDocument.read(new ByteArrayInputStream(truncated));throw new AssertionError("truncation accepted");}catch(IOException expected){}
         byte[] trailing=Arrays.copyOf(encoded.toByteArray(),encoded.size()+1);try{NoteDocument.read(new ByteArrayInputStream(trailing));throw new AssertionError("trailing bytes accepted");}catch(IOException expected){}

@@ -255,7 +255,7 @@ public final class NoteActivity extends ThemedActivity {
         }); panel.addView(seek, new LinearLayout.LayoutParams(-1, dp(44)));
         EditText hex = new EditText(this); hex.setTextColor(AppColors.INK); hex.setTextSize(14); hex.setSingleLine(true); hex.setSelectAllOnFocus(true); hex.setText(hex(color)); hex.setHint("#RRGGBB"); hex.setFilters(new InputFilter[]{new InputFilter.LengthFilter(7)}); hex.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         if (erasing) {
-            NoteDialogs.gap(panel, 8); panel.addView(NoteDialogs.label(this, "圆圈表示擦除范围，触及的笔画或图形会被移除。图片请用选择工具调整或删除。", 12, AppColors.MUTED));
+            NoteDialogs.gap(panel, 8); panel.addView(NoteDialogs.label(this, "只擦除圆圈覆盖的笔迹，保留其余部分。图片请用选择工具调整或删除。", 12, AppColors.MUTED));
         } else {
             NoteDialogs.gap(panel, 12); panel.addView(NoteDialogs.label(this, "常用颜色", 12, AppColors.MUTED));
             int[] colors = {0xff000000, 0xff666666, 0xffaaaaaa, 0xffffffff, 0xffe53935, 0xffff7043, 0xfff6c343, 0xff81c784, 0xff16805b, 0xff00acc1, 0xff2464d6, 0xff3949ab, 0xff8e44ad, 0xffd94f9b, 0xff8d6e63, 0xffffcdd2, 0xffc8e6c9, 0xffbbdefb};

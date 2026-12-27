@@ -27,6 +27,11 @@ public class InkPageTest {
         check(InkInput.isPen(2)&&InkInput.isPen(4),"Stylus/eraser rejected");
         check(!InkInput.isPen(0)&&!InkInput.isPen(1)&&!InkInput.isPen(3),"Finger, mouse or unknown tool admitted as pen");
         check(!InkInput.canTouchDraw(true)&&InkInput.canTouchDraw(false),"Pen-only mode must block finger strokes");
+        InkInput.PressureSamples samples=new InkInput.PressureSamples();samples.begin(.7f);
+        check(samples.move(.4f)==.4f&&samples.release(0)==.4f,"Lift-off zero pressure changed last segment");
+        check(samples.release(Float.NaN)==.4f&&samples.release(Float.POSITIVE_INFINITY)==.4f,"Invalid lift-off pressure changed last segment");
+        samples.begin(.65f);check(samples.release(0)==.65f,"Single-point lift-off changed down pressure");
+        samples.begin(.6f);check(samples.move(.9f)==.9f&&samples.release(.8f)==.8f,"Valid movement or release pressure lost");
         InkInput.Router router=new InkInput.Router();
         check(router.route(0,11,1,true,false)==InkInput.TOUCH&&router.activeId==-1,"Finger became active pen");
         check(router.route(5,22,2,true,false)==InkInput.BEGIN&&router.activeId==22,"Pen following palm did not begin");
@@ -55,6 +60,18 @@ public class InkPageTest {
         check(local.erasePartial(.49f,.3f,.51f,.7f,.02f),"Local eraser did not report change");
         check(local.strokes().size()==2,"Sparse crossing stroke was not split by local eraser");
         check(local.undo()&&local.strokes().size()==1,"Local erase was not undoable");
+        InkPage tiny=new InkPage(Collections.singletonList(new InkPage.Stroke(0x66224488,.001f,new float[]{0f,.5f,1f,.5f})));
+        check(tiny.erasePartial(.5001f,.499f,.5001f,.501f,.0002f)&&tiny.strokes().size()==2,"Tiny eraser missed long line");
+        check(tiny.strokes().get(0).points().length==4&&tiny.strokes().get(1).points().length==4,"Long line was oversampled");
+        check(tiny.erasePartial(.75f,.1f,.75f,.9f,.0002f)&&tiny.strokes().size()==3,"Second eraser pass did not split retained fragment");
+        InkPage fastCross=new InkPage(Collections.singletonList(new InkPage.Stroke(0xff123456,.001f,new float[]{.1f,.1f,.9f,.9f})));
+        check(fastCross.erasePartial(.1f,.9f,.9f,.1f,.0002f)&&fastCross.strokes().size()==2,"Fast diagonal crossing missed");
+        InkPage arrowErase=new InkPage(Collections.singletonList(InkPage.shape(InkPage.KIND_ARROW,0x55336699,.004f,.1f,.5f,.8f,.5f)));
+        check(arrowErase.erasePartial(.45f,.49f,.45f,.51f,.002f),"Arrow shaft erase missed");
+        for(InkPage.Stroke piece:arrowErase.strokes())check(piece.color==0x55336699&&piece.points().length==4,"Arrow fragment lost alpha or retraced a head");
+        InkPage fadedEllipse=new InkPage(Collections.singletonList(InkPage.shape(InkPage.KIND_ELLIPSE,0x55224488,.003f,.1f,.1f,.9f,.9f)));
+        check(fadedEllipse.erasePartial(.08f,.5f,.12f,.5f,.002f)&&fadedEllipse.strokes().size()==1&&
+                fadedEllipse.strokes().get(0).color==0x55224488,"Ellipse seam duplicated translucent ink");
         InkPage edits=new InkPage(Arrays.asList(diagonal,dot));List<Integer> selected=edits.select(new float[]{.05f,.05f,.55f,.05f,.55f,.55f,.05f,.55f});
         check(selected.size()==1&&selected.get(0)==0,"Lasso selection failed");
         check(edits.transform(selected,.5f,.5f,1,.05f,0),"Lasso move failed");int beforeCopy=edits.strokes().size();

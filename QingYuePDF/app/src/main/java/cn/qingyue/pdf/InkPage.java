@@ -135,7 +135,8 @@ public final class InkPage {
         ArrayList<Stroke> next=new ArrayList<>();boolean changed=false;
         for(Stroke stroke:strokes){
             if(!hit(stroke,ax,ay,bx,by,radius)){next.add(stroke);continue;}
-            changed=true;splitOutside(stroke,ax,ay,bx,by,radius,next);
+            changed=true;int first=next.size();splitOutside(stroke,ax,ay,bx,by,radius,next);
+            if(stroke.kind==KIND_RECTANGLE||stroke.kind==KIND_ELLIPSE)joinClosedSeam(next,first);
         }
         if(changed)replace(next);return changed;
     }
@@ -163,17 +164,66 @@ public final class InkPage {
         float effective=radius+stroke.width/2;if(stroke.points.length==2){
             if(distance(stroke.points[0],stroke.points[1],ax,ay,bx,by)>effective)out.add(stroke);return;
         }
-        ArrayList<Float> segment=new ArrayList<>(),pressures=new ArrayList<>();int pointCount=stroke.points.length/2;
-        for(int i=0;i<pointCount-1;i++){
-            float x0=stroke.points[i*2],y0=stroke.points[i*2+1],x1=stroke.points[i*2+2],y1=stroke.points[i*2+3];
-            float p0=stroke.pressures==null?1:stroke.pressures[i],p1=stroke.pressures==null?1:stroke.pressures[i+1];
-            int steps=Math.max(1,Math.min(64,(int)Math.ceil(Math.hypot(x1-x0,y1-y0)/Math.max(.00075f,effective*.45f))));
-            for(int step=i==0?0:1;step<=steps;step++){
-                float t=step/(float)steps,x=x0+(x1-x0)*t,y=y0+(y1-y0)*t,pressure=p0+(p1-p0)*t;
-                if(distance(x,y,ax,ay,bx,by)>effective){segment.add(x);segment.add(y);pressures.add(pressure);}else flushSegment(stroke,segment,pressures,out);
+        if(stroke.kind==KIND_ARROW&&stroke.points.length==10){
+            for(int[] pair:new int[][]{{0,1},{1,2},{1,4}}){
+                int a=pair[0],b=pair[1];float[] points={stroke.points[a*2],stroke.points[a*2+1],stroke.points[b*2],stroke.points[b*2+1]};
+                float[] pressure=stroke.pressures==null?null:new float[]{stroke.pressures[a],stroke.pressures[b]};
+                splitOutsidePath(stroke,points,pressure,ax,ay,bx,by,effective,out);
             }
+            return;
+        }
+        splitOutsidePath(stroke,stroke.points,stroke.pressures,ax,ay,bx,by,effective,out);
+    }
+    private static void splitOutsidePath(Stroke stroke,float[] points,float[] sourcePressures,float ax,float ay,float bx,float by,float effective,List<Stroke> out){
+        ArrayList<Float> segment=new ArrayList<>(),pressures=new ArrayList<>();int pointCount=points.length/2;
+        for(int i=0;i<pointCount-1;i++){
+            float x0=points[i*2],y0=points[i*2+1],x1=points[i*2+2],y1=points[i*2+3];
+            float p0=sourcePressures==null?1:sourcePressures[i],p1=sourcePressures==null?1:sourcePressures[i+1];
+            double[] cut=eraseInterval(x0,y0,x1,y1,ax,ay,bx,by,effective);
+            if(cut==null){if(segment.isEmpty())appendInkPoint(segment,pressures,x0,y0,p0);appendInkPoint(segment,pressures,x1,y1,p1);continue;}
+            if(cut[0]>0){if(segment.isEmpty())appendInkPoint(segment,pressures,x0,y0,p0);
+                appendInkPoint(segment,pressures,(float)(x0+(x1-x0)*cut[0]),(float)(y0+(y1-y0)*cut[0]),(float)(p0+(p1-p0)*cut[0]));}
+            flushSegment(stroke,segment,pressures,out);
+            if(cut[1]<1){appendInkPoint(segment,pressures,(float)(x0+(x1-x0)*cut[1]),(float)(y0+(y1-y0)*cut[1]),(float)(p0+(p1-p0)*cut[1]));
+                appendInkPoint(segment,pressures,x1,y1,p1);}
         }
         flushSegment(stroke,segment,pressures,out);
+    }
+
+    private static void appendInkPoint(ArrayList<Float> points,ArrayList<Float> pressures,float x,float y,float pressure){
+        points.add(x);points.add(y);pressures.add(pressure);
+    }
+    private static void joinClosedSeam(ArrayList<Stroke> pieces,int firstIndex){
+        if(pieces.size()-firstIndex<2)return;Stroke first=pieces.get(firstIndex),last=pieces.get(pieces.size()-1);
+        if(Math.hypot(last.points[last.points.length-2]-first.points[0],last.points[last.points.length-1]-first.points[1])>1e-6)return;
+        float[] points=Arrays.copyOf(last.points,last.points.length+first.points.length-2);
+        System.arraycopy(first.points,2,points,last.points.length,first.points.length-2);
+        float[] pressures=null;if(last.pressures!=null||first.pressures!=null){
+            pressures=new float[points.length/2];int n=last.points.length/2;
+            for(int i=0;i<n;i++)pressures[i]=last.pressures==null?1:last.pressures[i];
+            for(int i=1;i<first.points.length/2;i++)pressures[n+i-1]=first.pressures==null?1:first.pressures[i];
+        }
+        pieces.set(firstIndex,new Stroke(first.color,first.width,points,KIND_FREEHAND,pressures));pieces.remove(pieces.size()-1);
+    }
+
+    /** The capsule intersection with a straight segment is one interval because a capsule is convex. */
+    private static double[] eraseInterval(double x0,double y0,double x1,double y1,double ax,double ay,double bx,double by,double radius){
+        if(Math.max(x0,x1)+radius<Math.min(ax,bx)||Math.min(x0,x1)-radius>Math.max(ax,bx)||
+                Math.max(y0,y1)+radius<Math.min(ay,by)||Math.min(y0,y1)-radius>Math.max(ay,by))return null;
+        double squared=radius*radius,lo=0,hi=1;
+        for(int i=0;i<48;i++){double a=lo+(hi-lo)/3,b=hi-(hi-lo)/3;
+            if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,a)<eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,b))hi=b;else lo=a;}
+        double min=(lo+hi)/2;
+        if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,min)>squared)return null;
+        double start=0,end=1;
+        if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,0)>squared){lo=0;hi=min;for(int i=0;i<48;i++){double mid=(lo+hi)/2;if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,mid)>squared)lo=mid;else hi=mid;}start=hi;}
+        if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,1)>squared){lo=min;hi=1;for(int i=0;i<48;i++){double mid=(lo+hi)/2;if(eraserDistanceSquared(x0,y0,x1,y1,ax,ay,bx,by,mid)>squared)hi=mid;else lo=mid;}end=lo;}
+        return end-start>1e-12?new double[]{start,end}:null;
+    }
+    private static double eraserDistanceSquared(double x0,double y0,double x1,double y1,double ax,double ay,double bx,double by,double t){
+        double x=x0+(x1-x0)*t,y=y0+(y1-y0)*t,dx=bx-ax,dy=by-ay,den=dx*dx+dy*dy;
+        double u=den==0?0:Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/den));
+        double ex=x-ax-u*dx,ey=y-ay-u*dy;return ex*ex+ey*ey;
     }
 
     private static void flushSegment(Stroke source,ArrayList<Float> segment,ArrayList<Float> pressure,List<Stroke> out){
