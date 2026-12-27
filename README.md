@@ -8,7 +8,13 @@
 
 ## 查看或恢复旧版
 
-在[版本标签](https://github.com/Gcml-ssmol/QingYueReader/tags)中选择版本。以下命令将 1.20.1 的源码放进一个新目录，当前工作区保持不变。旧版本的 PDF 样本和许可证依赖原始字节，检出时请关闭自动换行转换。
+在[版本标签](https://github.com/Gcml-ssmol/QingYueReader/tags)中选择版本。只需要最新版时，用浅克隆可以省去旧构建、交付资料和历史对象占用的空间。
+
+```sh
+git clone --depth 1 https://github.com/Gcml-ssmol/QingYueReader.git
+```
+
+要恢复旧版，可按下面的例子把 1.20.1 放进一个新目录，当前工作区保持不变。旧版本的 PDF 样本和许可证依赖原始字节，检出时请关闭自动换行转换。
 
 ```sh
 git -c core.autocrlf=false clone --depth 1 --branch v1.20.1 https://github.com/Gcml-ssmol/QingYueReader.git QingYue-1.20.1
@@ -16,7 +22,16 @@ cd QingYue-1.20.1
 git switch -c restore-1.20.1
 ```
 
-历史版本中的部分标签只包含 Android 工程。需要找回笔记或 PDF 时，请使用应用导出的备份。安装旧版前先导出资料，避免因版本或格式不兼容丢失数据。
+| 标签 | 内容 |
+| --- | --- |
+| [v1.21.0](https://github.com/Gcml-ssmol/QingYueReader/tree/v1.21.0) | Android、iOS 和网页版的共同恢复点。 |
+| [v1.20.1](https://github.com/Gcml-ssmol/QingYueReader/tree/v1.20.1)、[v1.20.0](https://github.com/Gcml-ssmol/QingYueReader/tree/v1.20.0) | 仅含 Android 工程的交付源码。 |
+| `v1.19.0` | 沿用原标签，包含当时仓库的全部目录。 |
+| `v1.7.0` 至 `v1.18.1` | 归档的 Android 工程。`v1.17.1-test` 至 `v1.17.4` 依据构建清单恢复，只含程序和构建必需文件，未收录完整的历史测试。 |
+
+1.17.6 的正式版为 `v1.17.6`（38），较早的版本为 `v1.17.6-r36`（36）。`v1.17.6-tablet` 是平板适配基线。`v1.18.0-studio` 是使用独立包名的批注工作台。
+
+这些标签用于恢复源码。需要找回笔记或 PDF 时，请使用应用导出的备份。安装旧版前先导出资料，避免因版本或格式不兼容丢失数据。
 
 ## 构建 Android
 

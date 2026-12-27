@@ -2,3 +2,6 @@
 QingYueIOS/source-web/** -text
 QingYueWeb/dist/** -text
 QingYueWeb/prepare-offline.mjs -text
+# Capacitor copies these modules directly and regenerates the Swift manifest.
+QingYueIOS/src/*.mjs text eol=lf
+QingYueIOS/ios/App/CapApp-SPM/Package.swift text eol=lf
