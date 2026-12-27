@@ -47,6 +47,23 @@ public final class NoteMotion {
         }).start();
     }
 
+    /** Fades a panel out, then lets the caller remove it. Runs {@code then} at once when animations are off. */
+    public static void exit(View target, Runnable then) {
+        if (target == null) { if (then != null) then.run(); return; }
+        target.animate().cancel();
+        View.OnAttachStateChangeListener previous = DETACH.remove(target);
+        if (previous != null) target.removeOnAttachStateChangeListener(previous);
+        if (!enabled(target.getContext()) || !target.isAttachedToWindow()) {
+            target.setAlpha(1f); target.setTranslationY(0f);
+            if (then != null) then.run();
+            return;
+        }
+        target.animate().alpha(0f).translationY(NoteDialogs.dp(target.getContext(), 6)).setDuration(130).withEndAction(() -> {
+            target.setAlpha(1f); target.setTranslationY(0f);
+            if (then != null) then.run();
+        }).start();
+    }
+
     public static void applyActivityTransition(Activity activity, boolean entering) {
         if (activity == null) return;
         if (!enabled(activity)) {

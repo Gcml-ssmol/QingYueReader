@@ -42,8 +42,15 @@ public final class InkStrokeRenderer {
         /** Caller translates to the first point using double subtraction before scaling. */
         public void drawNote(Canvas canvas,Paint paint,Object owner,double[] points,int color,float width){
             Geometry geometry=owner==null?null:entries.get(owner);
-            if(geometry==null){Path path=null;if(points.length>2){path=new Path();path.moveTo(0,0);for(int i=2;i<points.length;i+=2)path.lineTo((float)(points[i]-points[0]),(float)(points[i+1]-points[1]));}
+            if(geometry==null){Path path=null;if(points.length>2){path=new Path();smooth(path,points,points[0],points[1]);}
                 geometry=remember(owner,new Geometry(path,false,points.length/2,0,0));}
+            geometry.frame=frame;
+            drawGeometry(canvas,paint,geometry,color,width);
+        }
+        /** Caller-built geometry (pressure outlines), cached by owner like every other stroke. */
+        public void drawBuilt(Canvas canvas,Paint paint,Object owner,int points,boolean fill,PathBuilder builder,int color,float width){
+            Geometry geometry=owner==null?null:entries.get(owner);
+            if(geometry==null){Path path=new Path();builder.build(path);geometry=remember(owner,new Geometry(path,fill,points,0,0));}
             geometry.frame=frame;
             drawGeometry(canvas,paint,geometry,color,width);
         }
@@ -64,6 +71,20 @@ public final class InkStrokeRenderer {
             for(int n=0;n<strokes.size();n++){int at=n*4;if(bounds[at]>r||bounds[at+1]>b||bounds[at+2]<l||bounds[at+3]<t)continue;InkPage.Stroke stroke=strokes.get(n);cache.draw(canvas,paint,stroke,night?NightInk.display(stroke.color,paper):stroke.color);}
         }
     }
+    public interface PathBuilder {void build(Path path);}
+    /**
+     * Centre line of constant-width freehand ink relative to (ox, oy): straight to the first
+     * midpoint, one quadratic curve per interior vertex, straight to the last vertex.
+     * NoteInk emits the same pieces incrementally for the stroke being written.
+     */
+    static void smooth(Path path,double[] p,double ox,double oy){
+        int n=p.length/2;path.moveTo((float)(p[0]-ox),(float)(p[1]-oy));
+        for(int i=1;i<n;i++){
+            float mx=(float)((p[i*2-2]+p[i*2])/2-ox),my=(float)((p[i*2-1]+p[i*2+1])/2-oy);
+            if(i==1)path.lineTo(mx,my);else path.quadTo((float)(p[i*2-2]-ox),(float)(p[i*2-1]-oy),mx,my);
+        }
+        if(n>1)path.lineTo((float)(p[n*2-2]-ox),(float)(p[n*2-1]-oy));
+    }
     public static void draw(Canvas canvas,Paint paint,InkPage.Stroke stroke){drawGeometry(canvas,paint,build(stroke),stroke.color,stroke.width);}
     public static void draw(Canvas canvas,Paint paint,InkPage.Stroke stroke,int displayColor){drawGeometry(canvas,paint,build(stroke),displayColor,stroke.width);}
     private static Geometry build(InkPage.Stroke stroke){
@@ -77,7 +98,13 @@ public final class InkStrokeRenderer {
             });return new Geometry(path,true,points.length/2,0,0);
         }
         if(points.length==2)return new Geometry(null,false,1,points[0],points[1]);
-        path.moveTo(points[0],points[1]);for(int i=2;i<points.length;i+=2)path.lineTo(points[i],points[i+1]);
+        path.moveTo(points[0],points[1]);
+        if(stroke.kind==InkPage.KIND_FREEHAND&&points.length>4){
+            // Freehand without pressure: curve through segment midpoints instead of a visible polyline.
+            path.lineTo((points[0]+points[2])/2,(points[1]+points[3])/2);
+            for(int i=2;i<points.length-2;i+=2)path.quadTo(points[i],points[i+1],(points[i]+points[i+2])/2,(points[i+1]+points[i+3])/2);
+            path.lineTo(points[points.length-2],points[points.length-1]);
+        }else for(int i=2;i<points.length;i+=2)path.lineTo(points[i],points[i+1]);
         return new Geometry(path,false,points.length/2,0,0);
     }
     private static void drawGeometry(Canvas canvas,Paint paint,Geometry geometry,int color,float width){

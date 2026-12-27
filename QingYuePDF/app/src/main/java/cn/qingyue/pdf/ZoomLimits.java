@@ -2,12 +2,18 @@ package cn.qingyue.pdf;
 
 /** User zoom is relative to the fitted viewport, independent of screen pixel density. */
 final class ZoomLimits {
-    static final double MIN = .5, MAX = 3;
+    static final double MIN = 1, MAX = 3;
     private ZoomLimits() { }
     static double clamp(double ratio) {
         return Double.isNaN(ratio) ? 1 : Math.max(MIN, Math.min(MAX, ratio));
     }
     static int percent(double ratio) { return (int)Math.round(clamp(ratio) * 100); }
+    /** The PDF can elastically stretch above maximum while pinching, but never below fit. */
+    static float pdfPinchScale(float raw) {
+        if (!(raw >= MIN)) return (float)MIN;
+        if (raw <= MAX) return raw;
+        return (float)(MAX * (1 + .22 * (1 - MAX / raw)));
+    }
     // Keep the existing note format's absolute scale valid (.025..32).
     static double noteBase(double fittedScale) {
         if (Double.isNaN(fittedScale) || Double.isInfinite(fittedScale)) return 1;
@@ -19,6 +25,6 @@ final class ZoomLimits {
     /** Infinite notes may zoom farther, while the persisted v3 absolute scale stays <=32. */
     static double noteInfiniteScale(double absoluteScale, double base) {
         if (Double.isNaN(absoluteScale) || Double.isInfinite(absoluteScale)) return base;
-        return Math.max(.025, Math.min(32, base * Math.max(.5, Math.min(10, absoluteScale / base))));
+        return Math.max(base, Math.min(Math.min(32, base * 10), absoluteScale));
     }
 }

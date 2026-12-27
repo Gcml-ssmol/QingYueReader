@@ -196,7 +196,7 @@ public final class ReaderDialogs {
         if(source!=null){action(dialog,"note","摘录到笔记","保存当前页或选中文字，从笔记返回原页",false,source);gap(dialog.body,8);}
         action(dialog,"note","导出与分享","保留文字层的带批注 PDF，或导出当前页 PNG",false,export);gap(dialog.body,8);
         action(dialog,"settings","阅读设置",horizontal?"左右翻页 · 手势与阅读偏好":"上下滚动 · 手势与阅读偏好",false,settings);gap(dialog.body,8);
-        if(zoom!=null){action(dialog,"fit","缩放比例","50%—300%，可输入数值或拖动滑条",false,zoom);gap(dialog.body,8);}
+        if(zoom!=null){action(dialog,"fit","缩放比例","100%—300%，可输入数值或拖动滑条",false,zoom);gap(dialog.body,8);}
         action(dialog,"fit",horizontal?"恢复整页显示":"恢复适合宽度","重置页面缩放与位置",false,fit);gap(dialog.body,8);
         action(dialog,"info","操作说明","翻页、搜索、文字选择与批注提示",false,help);
         if(canRestore){gap(dialog.body,14);action(dialog,"undo","恢复最近清空","合并清空前内容与清空后新增笔迹",false,restore);}gap(dialog.body,14);

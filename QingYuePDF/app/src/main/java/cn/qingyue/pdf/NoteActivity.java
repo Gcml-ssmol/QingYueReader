@@ -17,6 +17,7 @@ import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
@@ -156,7 +157,7 @@ public final class NoteActivity extends ThemedActivity {
         readingBody.addView(canvas, canvasSize);root.addView(readingBody,new LinearLayout.LayoutParams(-1,0,1));
         readingBody.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->updatePageSidebar());
         updatePageSidebar();
-        canvas.setHorizontalPages(horizontalPages);
+        canvas.setHorizontalPages(horizontalPages);canvas.setMotionEnabled(NoteMotion.enabled(this));
         canvas.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {if (right > left && bottom > top) consumeImage();});
         setCollapsed(headerCollapsed); applyTool();
         String incoming=getIntent().getStringExtra(NoteSourceActions.EXTRA_SOURCE);
@@ -260,7 +261,7 @@ public final class NoteActivity extends ThemedActivity {
             IconButton button = icon(kind, labels[i], v -> {
                 if(kind.equals("lasso")&&kind.equals(tool)){showLassoOptions();return;}
                 if (kind.equals(tool) && adjustable(kind)) { toolSettings(kind, v); return; }
-                selectTool(kind);
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);selectTool(kind);
                 if (kind.equals("select")) toast("点击图片或文本后拖动，拖动四角调整大小");
             });
             if("lasso".equals(kind))button.setOnLongClickListener(v->{selectTool(kind);showLassoOptions();return true;});
@@ -383,9 +384,9 @@ public final class NoteActivity extends ThemedActivity {
         final int maximum=document.infinite()?1000:300;
         LinearLayout content=NoteDialogs.column(this);content.setPadding(dp(20),dp(8),dp(20),0);
         EditText value=new EditText(this);value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);value.setSingleLine(true);value.setText(String.valueOf(canvas.zoomPercent()));value.setSelectAllOnFocus(true);
-        content.addView(NoteDialogs.label(this,"缩放比例 50–"+maximum+"%",14,AppColors.MUTED));content.addView(value);
+        content.addView(NoteDialogs.label(this,"缩放比例 100–"+maximum+"%",14,AppColors.MUTED));content.addView(value);
         android.app.AlertDialog choice=new android.app.AlertDialog.Builder(this).setTitle("画布缩放").setView(content).setNegativeButton("取消",null).setPositiveButton("应用",null).create();
-        choice.setOnShowListener(v->choice.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{int percent;try{percent=Integer.parseInt(value.getText().toString().trim());}catch(NumberFormatException e){value.setError("请输入有效百分比");return;}if(percent<50||percent>maximum){value.setError("范围为50–"+maximum+"%");return;}canvas.setZoomPercent(percent);choice.dismiss();}));
+        choice.setOnShowListener(v->choice.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{int percent;try{percent=Integer.parseInt(value.getText().toString().trim());}catch(NumberFormatException e){value.setError("请输入有效百分比");return;}if(percent<100||percent>maximum){value.setError("范围为100–"+maximum+"%");return;}canvas.setZoomPercent(percent);choice.dismiss();}));
         choice.show();showDialog(choice);
     }
 
@@ -543,7 +544,7 @@ public final class NoteActivity extends ThemedActivity {
             public void insert(int page){showNoteInsertionOptions(page);}
             public void manage(int page){showNotePageActions(page);}
             public void append(){appendIndependentCanvas();}
-            public void close(){if(modal){if(dialog!=null)dialog.dismiss();}else{pagesExpanded=false;preferences.edit().putBoolean("pagesExpanded",false).apply();updatePageSidebar();}}
+            public void close(){if(modal){if(dialog!=null)dialog.dismiss();}else collapsePageSidebar();}
         });sidebar.setEditingEnabled(!readOnly);return sidebar;
     }
     private void showNoteInsertionOptions(int page){
@@ -566,6 +567,11 @@ public final class NoteActivity extends ThemedActivity {
         if(dialogSidebar!=null)dialogSidebar.refreshSelection();
     }
     private void schedulePageSync(){pageSyncHandler.removeCallbacks(pendingPageSync);pageSyncHandler.postDelayed(pendingPageSync,450);}
+    private void collapsePageSidebar(){
+        if(!pagesExpanded)return;final View panel=pageSidebar;
+        pagesExpanded=false;preferences.edit().putBoolean("pagesExpanded",false).apply();
+        NoteMotion.exit(panel,()->{if(pageSidebar==panel&&!pagesExpanded&&!destroyed){updatePageSidebar();refreshPageSidebars(true);}});
+    }
     private void updatePageSidebar(){
         if(pageSidebar==null||readingBody==null)return;int width=readingBody.getWidth()>0?Math.round(readingBody.getWidth()/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
         int rail=ReaderSidebarLayout.width(width);boolean visible=hasPageNavigation()&&pagesExpanded&&rail>0;pageSidebar.setVisibility(visible?View.VISIBLE:View.GONE);
@@ -575,13 +581,18 @@ public final class NoteActivity extends ThemedActivity {
     private void showPages(){
         if(canvas==null)return;if(!hasPageNavigation()){showCanvasNavigation();return;}dismissPopup();canvas.finishGesture();
         int width=readingBody.getWidth()>0?Math.round(readingBody.getWidth()/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
-        if(ReaderSidebarLayout.canDock(width)){pagesExpanded=!pagesExpanded;preferences.edit().putBoolean("pagesExpanded",pagesExpanded).apply();updatePageSidebar();refreshPageSidebars(true);if(pagesExpanded)NoteMotion.enter(pageSidebar);return;}
+        if(ReaderSidebarLayout.canDock(width)){
+            if(pagesExpanded){collapsePageSidebar();return;}
+            pagesExpanded=true;preferences.edit().putBoolean("pagesExpanded",true).apply();updatePageSidebar();refreshPageSidebars(true);NoteMotion.enter(pageSidebar);return;}
         if(dialogSidebar!=null&&dialog!=null&&dialog.isShowing())return;
         Dialog pages=new Dialog(this);pages.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);dialogSidebar=createPageSidebar(true);pages.setContentView(dialogSidebar);pages.show();showDialog(pages);
         Rect frame=new Rect();root.getWindowVisibleDisplayFrame(frame);if(pages.getWindow()!=null)pages.getWindow().setLayout(Math.max(1,Math.min(dp(320),frame.width()-dp(24))),Math.max(1,frame.height()-dp(48)));
         pages.setOnDismissListener(v->{if(dialog==pages)dialog=null;dialogSidebar=null;});
     }
-    private void syncLibraryPages(){if(document==null||noteId==null)return;final int count=document.pageCount(),page=document.currentPage();try{LibraryStore.mutate(getApplicationContext(),items->{for(LibraryItem item:items)if(noteId.equals(item.id)&&item.isNote()&&!item.isTrashed()){item.pages=count;item.page=page;break;}});}catch(IOException|RuntimeException failure){if(resumed)toast("页面已保存，但资料库页数暂未更新");}}
+    private int syncedPageCount=-1,syncedPage=-1;
+    private void syncLibraryPages(){if(document==null||noteId==null)return;final int count=document.pageCount(),page=document.currentPage();
+        if(count==syncedPageCount&&page==syncedPage)return; // Nothing new for the library index: skip the read-modify-write.
+        try{LibraryStore.mutate(getApplicationContext(),items->{for(LibraryItem item:items)if(noteId.equals(item.id)&&item.isNote()&&!item.isTrashed()){item.pages=count;item.page=page;break;}});syncedPageCount=count;syncedPage=page;}catch(IOException|RuntimeException failure){if(resumed)toast("页面已保存，但资料库页数暂未更新");}}
     private boolean adjustable(String kind) { return !"hand".equals(kind) && !"select".equals(kind) && !"lasso".equals(kind); }
     private boolean colorTool(String kind) { return adjustable(kind) && !"eraser".equals(kind); }
     private float size(String kind) { return "marker".equals(kind) ? markerSize : "eraser".equals(kind) ? eraserSize : "pen".equals(kind) ? penSize : clamp(preferences.getFloat(kind + "Size", "ballpoint".equals(kind) ? 1.3f : "pencil".equals(kind) ? 2.5f : 2f), .5f, 20f); }
@@ -593,7 +604,7 @@ public final class NoteActivity extends ThemedActivity {
     }
     private void applyTool() {
         if (!tools.containsKey(tool)) tool = "pen";
-        if (canvas != null) {canvas.setNightPageDisplay(UiDisplayMode.nightPage(this));canvas.setReadOnly(readOnly);canvas.setTool(readOnly?"hand":tool, color, size(tool), stylusOnly); canvas.setTwoFingerUndoEnabled(!readOnly&&twoFingerUndo); canvas.setWholeStrokeEraser(wholeStrokeEraser);canvas.setLassoFreeform(lassoFreeform);canvas.setLassoFilter(lassoFilter);}
+        if (canvas != null) {canvas.setNightPageDisplay(UiDisplayMode.nightPage(this));canvas.setReadOnly(readOnly);canvas.setTool(readOnly?"hand":tool, color, size(tool), stylusOnly); canvas.setTwoFingerUndoEnabled(!readOnly&&twoFingerUndo); canvas.setWholeStrokeEraser(wholeStrokeEraser);canvas.setEraserSize(eraserSize);canvas.setLassoFreeform(lassoFreeform);canvas.setLassoFilter(lassoFilter);}
         if (colorTool(tool)) ToolPreferences.saveColor(preferences, tool, color);
         preferences.edit().putFloat("pen", penSize).putFloat("marker", markerSize).putFloat("eraser", eraserSize).apply();
         updateTools();
@@ -839,6 +850,8 @@ public final class NoteActivity extends ThemedActivity {
     @Override protected void onResume() {super.onResume(); resumed = true;discardClosedTextEditor();if(textDraft!=null&&draftContent==null)showTextDraft();consumeImage();}
     @Override protected void onPause() {resumed = false; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup();discardClosedTextEditor();captureTextDraft();if(textDialogSession!=null){textDialogLifecycle.pause(textDialogSession);textDialogSession=null;clearTextUi();}if (dialog != null) {Dialog closing=dialog;dialog=null;closing.dismiss();}if (canvas != null) {canvas.finishGesture(); if(canvas.save())syncLibraryPages();} super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state) {writeTextDraft(state);super.onSaveInstanceState(state); state.putString("tool", tool);state.putBoolean("readOnly",readOnly); state.putBoolean("collapsed", headerCollapsed); state.putBoolean("pagesExpanded",pagesExpanded); state.putString("pendingExport", pendingExport);state.putBoolean("sourceConsumed",sourceConsumed);state.putLong("pendingSourceItemId",pendingSourceItemId);state.putString("pendingImagePageToken",pendingImagePageToken);if(document!=null)state.putInt("currentPage",document.currentPage());}
+    /** Saves before the return transition starts, so onPause finds nothing left to write while it animates. */
+    @Override public void finish(){if(!destroyed&&canvas!=null){canvas.finishGesture();if(canvas.save())syncLibraryPages();}super.finish();}
     @Override protected void onNewIntent(Intent incoming){super.onNewIntent(incoming);setIntent(incoming);if(canvas!=null&&noteId.equals(incoming.getStringExtra("id"))&&incoming.hasExtra("page")){int page=incoming.getIntExtra("page",-1);if(page>=0&&page<document.pageCount())canvas.selectPage(page);}}
     @Override protected void onDestroy() {
         destroyed = true; pageSyncHandler.removeCallbacks(pendingPageSync); dismissPopup(); if (dialog != null) {dialog.dismiss(); dialog = null;} if (canvas != null) {canvas.dispose(); canvas = null;}

@@ -61,7 +61,7 @@ final class BasicNoteExport {
                 for (double x = Math.ceil(area.left / spacing) * spacing; x <= right; x += spacing)
                     canvas.drawLine((float)x, (float)area.top, (float)x, (float)bottom, paint);
         }
-        for (NoteDocument.Item item : items) drawItem(context, noteId, canvas, paint, item);
+        NoteStrokes.paintPage(items, item -> drawItem(context, noteId, canvas, paint, item), null);
         canvas.restore();
     }
 
@@ -87,8 +87,8 @@ final class BasicNoteExport {
                 canvas.drawBitmap(image, null, new RectF((float)item.left(), (float)item.top(), (float)item.right(), (float)item.bottom()), paint);
             } finally { image.recycle(); }
         } else if (item.type == NoteDocument.STROKE) {
-            if (p.length == 2) { paint.setStyle(Paint.Style.FILL); canvas.drawCircle((float)p[0], (float)p[1], item.width / 2, paint); }
-            else { Path path = new Path(); path.moveTo((float)p[0], (float)p[1]); for (int i = 2; i < p.length; i += 2) path.lineTo((float)p[i], (float)p[i+1]); canvas.drawPath(path, paint); }
+            if (p.length == 2) { paint.setStyle(Paint.Style.FILL); canvas.drawCircle((float)p[0], (float)p[1], item.width * NoteInk.factor(item.pressures, 0) / 2, paint); }
+            else { if (item.pressures != null) paint.setStyle(Paint.Style.FILL); canvas.drawPath(NoteStrokes.path(p, item.pressures, item.width), paint); }
         } else if (item.type == NoteDocument.RECTANGLE) {
             canvas.drawRect((float)item.left(), (float)item.top(), (float)item.right(), (float)item.bottom(), paint);
         } else if (item.type == NoteDocument.CIRCLE) {

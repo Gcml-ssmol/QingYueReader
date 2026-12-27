@@ -2,7 +2,7 @@ package cn.qingyue.pdf;
 
 import java.util.*;
 
-/** Page-local, v3-compatible selection and item transforms. */
+/** Page-local selection and item transforms; pressure and pen style travel with the stroke. */
 final class NoteEditorOps {
     static final int HANDWRITING=1, GRAPHICS=2, TEXT=4, IMAGE=8, ALL=15;
     private NoteEditorOps(){}
@@ -68,18 +68,18 @@ final class NoteEditorOps {
     private static double orientation(double ax,double ay,double bx,double by,double cx,double cy){return (bx-ax)*(cy-ay)-(by-ay)*(cx-ax);}
     static NoteDocument.Item translated(NoteDocument.Item item,double dx,double dy){
         double[] points=item.points.clone();for(int i=0;i<points.length;i+=2){points[i]+=dx;points[i+1]+=dy;}
-        return new NoteDocument.Item(item.id,item.type,item.color,item.width,points,item.image,item.text);
+        return item.withGeometry(points,item.width);
     }
     static NoteDocument.Item scaled(NoteDocument.Item item,double x,double y,double factor){
         if(!NoteDocument.finite(factor)||factor<=0)throw new IllegalArgumentException("无效的缩放比例");
         double[] points=item.points.clone();for(int i=0;i<points.length;i+=2){points[i]=x+(points[i]-x)*factor;points[i+1]=y+(points[i+1]-y)*factor;}
         float width=item.type==NoteDocument.IMAGE?item.width:(float)Math.max(.2,Math.min(item.type==NoteDocument.TEXT?72:200,item.width*factor));
-        return new NoteDocument.Item(item.id,item.type,item.color,width,points,item.image,item.text);
+        return item.withGeometry(points,width);
     }
     static NoteDocument.Item recolored(NoteDocument.Item item,int rgb){
         if(item.type==NoteDocument.IMAGE)return item;
         int color=(item.color&0xff000000)|(rgb&0x00ffffff);
-        return new NoteDocument.Item(item.id,item.type,color,item.width,item.points,item.image,item.text);
+        return item.withColor(color);
     }
     static double[] bounds(List<NoteDocument.Item> items,Set<Long> ids){
         double l=Double.POSITIVE_INFINITY,t=l,r=Double.NEGATIVE_INFINITY,b=r;

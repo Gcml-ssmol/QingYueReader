@@ -53,6 +53,11 @@ public final class PdfReaderView extends View {
     private float slideOffset;
     private int slideTarget=-1;
     private android.animation.ValueAnimator pageAnimator;
+    // Elastic zoom limits, double-tap zoom and end-of-document edge feedback.
+    private android.animation.ValueAnimator zoomAnimator;
+    private float zoomRaw=1,pinchFocusX,pinchFocusY,lastTapX,lastTapY;
+    private long lastTapTime,gestureDownTime;
+    private android.widget.EdgeEffect edgeTop,edgeBottom;
     private int mode,color=0xffd93838;
     private float width=0.006f;
     private float eraserDiameter=28f;
@@ -270,11 +275,7 @@ public final class PdfReaderView extends View {
         float focusX=getWidth()/2f,focusY=getHeight()/2f;
         double anchorY=horizontalPaging?(focusY-top(selectedPage))/pageWidth():scroll+focusY/pageWidth();
         float anchorX=(focusX-left())/pageWidth();
-        zoom=(float)ZoomLimits.clamp(percent/100.0);
-        panX=focusX-getWidth()/2f+(0.5f-anchorX)*pageWidth();
-        if(horizontalPaging)panY=focusY-(getHeight()-(float)layout.height(selectedPage)*pageWidth())/2-(float)anchorY*pageWidth();
-        else scroll=anchorY-focusY/pageWidth();
-        updateViewport();
+        applyFocusedZoom((float)ZoomLimits.clamp(percent/100.0),focusX,focusY,anchorX,anchorY);
     }
     public void jumpTo(int page){
         if(page<0||page>=count||disposed)return;
@@ -347,10 +348,12 @@ public final class PdfReaderView extends View {
             if(horizontalPaging)cancelPageAnimation();
             if(positionPending||pendingViewport!=null)applyPendingPosition();
             else if(oldw>0&&oldh>0&&w>0&&h>0){
+                cancelZoomAnimation();
                 float oldBase=horizontalPaging?HorizontalPaging.fitWidth(oldw,oldh,layout.height(selectedPage),dp(10)):Math.max(1,oldw-dp(20));
                 float oldScale=oldBase*zoom,newBase=horizontalPaging?fittedWidth(selectedPage):Math.max(1,w-dp(20));
                 zoom=(float)ZoomLimits.clamp(oldScale/newBase);
-                if(horizontalPaging){float ratio=pageWidth()/oldScale;panX*=ratio;panY*=ratio;}
+                float ratio=pageWidth()/oldScale;panX*=ratio;
+                if(horizontalPaging)panY*=ratio;
                 else scroll=TouchNavigation.resizedScroll(scroll,oldh,oldScale,h,pageWidth());
                 // Sidebar and toolbar layout changes do not select a different page.
                 updateViewport(false);
@@ -579,6 +582,7 @@ public final class PdfReaderView extends View {
             paint.setColor(AppColors.INK);paint.setStrokeWidth(dp(1));c.drawLine(sampleX-dp(8),sampleY,sampleX+dp(8),sampleY,paint);c.drawLine(sampleX,sampleY-dp(8),sampleX,sampleY+dp(8),paint);
         }
         zoomBadge.draw(c,getWidth(),getResources().getDisplayMetrics().density,zoom);
+        drawEdges(c);
     }
     private float[] selectionHandle(int glyph,boolean leading){
         ReaderDocument.Box b=pageText.tokens.get(glyph).box;
@@ -674,11 +678,64 @@ public final class PdfReaderView extends View {
     private InkPage.Stroke draftStroke(){float[] points=array(draft);float[] pressures=draftPressure!=null&&draftPressure.size()==points.length/2?array(draftPressure):null;return new InkPage.Stroke(draftColor,draftWidth,points,InkPage.KIND_FREEHAND,pressures);}
     private static boolean sameStrokeObjects(List<InkPage.Stroke> a,List<InkPage.Stroke> b){if(a.size()!=b.size())return false;for(int i=0;i<a.size();i++)if(a.get(i)!=b.get(i))return false;return true;}
     private void cancelInk(){writing=null;draft=null;draftPressure=null;erased=null;localEraseDraft=null;wholeErasing=false;moveOriginal=null;movingSelection=false;touchWriting=false;cursorVisible=false;penRouter.reset();invalidate();}
-    private void stopFling(){flingVelocity=0;removeCallbacks(flingFrame);}
+    private void stopFling(){
+        flingVelocity=0;removeCallbacks(flingFrame);cancelZoomAnimation();
+        // A new tool or navigation command can interrupt the elastic return.
+        if(zoom>ZoomLimits.MAX&&layout!=null){
+            float anchorX=(pinchFocusX-left())/pageWidth();
+            double anchorY=horizontalPaging?(pinchFocusY-top(selectedPage))/pageWidth():scroll+pinchFocusY/pageWidth();
+            applyFocusedZoom((float)ZoomLimits.MAX,pinchFocusX,pinchFocusY,anchorX,anchorY);
+        }
+    }
+    private void cancelZoomAnimation(){
+        if(zoomAnimator!=null){android.animation.ValueAnimator running=zoomAnimator;zoomAnimator=null;running.removeAllUpdateListeners();running.removeAllListeners();running.cancel();}
+    }
+    private void applyFocusedZoom(float scale,float focusX,float focusY,float anchorX,double anchorY){
+        zoom=scale;
+        panX=focusX-getWidth()/2f+(0.5f-anchorX)*pageWidth();
+        if(horizontalPaging)panY=focusY-(getHeight()-(float)layout.height(selectedPage)*pageWidth())/2-(float)anchorY*pageWidth();
+        else scroll=anchorY-focusY/pageWidth();
+        updateViewport();
+    }
+    /** Zooms about a point of the view, keeping the content under it in place. */
+    private void animateZoom(float target,final float focusX,final float focusY){
+        cancelZoomAnimation();if(layout==null||disposed)return;
+        final float goal=(float)ZoomLimits.clamp(target);
+        final float anchorX=(focusX-left())/pageWidth();
+        final double anchorY=horizontalPaging?(focusY-top(selectedPage))/pageWidth():scroll+focusY/pageWidth();
+        if(goal==zoom)return;
+        cancelDetailRequests();
+        android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(zoom,goal);zoomAnimator=animator;
+        animator.setDuration(NoteMotion.enabled(getContext())?220:0);animator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+        animator.addUpdateListener(a->{
+            if(zoomAnimator!=a||disposed||layout==null)return;
+            applyFocusedZoom((Float)a.getAnimatedValue(),focusX,focusY,anchorX,anchorY);
+        });
+        animator.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator a){if(zoomAnimator==a){zoomAnimator=null;zoom=goal;updateViewport();}}});
+        animator.start();
+    }
+    private void settleZoom(){if(zoom>ZoomLimits.MAX)animateZoom((float)ZoomLimits.MAX,pinchFocusX,pinchFocusY);}
+    private android.widget.EdgeEffect edge(boolean top){
+        if(edgeTop==null){edgeTop=new android.widget.EdgeEffect(getContext());edgeBottom=new android.widget.EdgeEffect(getContext());
+            int tint=(AppColors.ACCENT&0x00ffffff)|0x66000000;edgeTop.setColor(tint);edgeBottom.setColor(tint);}
+        return top?edgeTop:edgeBottom;
+    }
+    private void releaseEdges(){if(edgeTop==null)return;edgeTop.onRelease();edgeBottom.onRelease();if(!edgeTop.isFinished()||!edgeBottom.isFinished())postInvalidateOnAnimation();}
+    private void drawEdges(Canvas c){
+        if(edgeTop==null)return;boolean more=false;int w=getWidth(),h=getHeight();
+        if(!edgeTop.isFinished()){edgeTop.setSize(w,h);more|=edgeTop.draw(c);}
+        if(!edgeBottom.isFinished()){int saved=c.save();c.translate(-w,h);c.rotate(180,w,0);edgeBottom.setSize(w,h);more|=edgeBottom.draw(c);c.restoreToCount(saved);}
+        if(more)postInvalidateOnAnimation();
+    }
     private void advanceFling(){
         if(disposed||writing!=null||layout==null||horizontalPaging)return;long now=android.os.SystemClock.uptimeMillis();float dt=Math.min(0.04f,(now-lastFrame)/1000f);lastFrame=now;
         double before=scroll;scroll-=flingVelocity*dt/pageWidth();updateViewport();flingVelocity*=Math.exp(-4.8*dt);
-        if(Math.abs(flingVelocity)>dp(25)&&Math.abs(scroll-before)>0.000001)postOnAnimation(flingFrame);else stopFling();
+        if(Math.abs(flingVelocity)>dp(25)&&Math.abs(scroll-before)>0.000001)postOnAnimation(flingFrame);
+        else{
+            // Reaching the first or last page at speed: let the edge absorb what is left of the fling.
+            if(Math.abs(flingVelocity)>dp(300)&&Math.abs(scroll-before)<=0.000001){edge(flingVelocity>0).onAbsorb((int)Math.min(10000,Math.abs(flingVelocity)));postInvalidateOnAnimation();}
+            stopFling();
+        }
     }
     private void resetVelocity(){if(velocity!=null){velocity.recycle();velocity=null;}}
     private void addVelocity(MotionEvent e){
@@ -796,7 +853,7 @@ public final class PdfReaderView extends View {
         if(action==MotionEvent.ACTION_DOWN){
             pinch.reset();
             discardPendingFingerInk();blockUntilDown=false;multi=false;axis=0;scrollReported=false;horizontalHidePending=false;scrolledPixels=0;navigationActive=true;
-            stopFling();resetVelocity();velocity=VelocityTracker.obtain();addVelocity(e);
+            stopFling();resetVelocity();velocity=VelocityTracker.obtain();addVelocity(e);gestureDownTime=e.getEventTime();
             downX=lastX=e.getRawX();downY=lastY=e.getRawY();gestureViewY=e.getRawY()-e.getY();downPage=selectedPage;initialPan=panX;initialMaxPan=maxPan();
             if(!penOnly&&mode!=0){
                 if(twoFingerUndoEnabled&&twoFingerTap.firstPending())pendingFingerInk.add(MotionEvent.obtain(e));
@@ -804,23 +861,21 @@ public final class PdfReaderView extends View {
             }return true;
         }
         if(blockUntilDown){if(action==MotionEvent.ACTION_UP){navigationActive=false;reportDeferredScroll();}else if(action==MotionEvent.ACTION_CANCEL)horizontalHidePending=false;return true;}
-        if(action==MotionEvent.ACTION_CANCEL){discardPendingFingerInk();twoFingerTap.reset();navigationActive=false;horizontalHidePending=false;cancelPageAnimation();cancelInk();resetVelocity();return true;}
+        if(action==MotionEvent.ACTION_CANCEL){discardPendingFingerInk();twoFingerTap.reset();navigationActive=false;horizontalHidePending=false;cancelPageAnimation();cancelInk();resetVelocity();releaseEdges();settleZoom();return true;}
         if(action==MotionEvent.ACTION_POINTER_DOWN){
-            discardPendingFingerInk();cancelPageAnimation();cancelDetailRequests();cancelInk();multi=true;resetVelocity();
+            discardPendingFingerInk();cancelPageAnimation();cancelDetailRequests();cancelInk();multi=true;resetVelocity();releaseEdges();cancelZoomAnimation();zoomRaw=zoom;lastTapTime=0;
             float ox=e.getRawX()-e.getX(),oy=e.getRawY()-e.getY();
             pinch.begin(e.getPointerId(0),e.getPointerId(1),e.getX(0)+ox,e.getY(0)+oy,e.getX(1)+ox,e.getY(1)+oy);return true;
         }
-        if(action==MotionEvent.ACTION_POINTER_UP){pinch.reset();blockUntilDown=true;navigationActive=false;return true;}
+        if(action==MotionEvent.ACTION_POINTER_UP){pinch.reset();blockUntilDown=true;navigationActive=false;settleZoom();return true;}
         if(e.getPointerCount()>=2&&action==MotionEvent.ACTION_MOVE){
             // Do not make tiny zoom/position changes while this can still be an undo tap.
             float ox=e.getRawX()-e.getX(),oy=e.getRawY()-e.getY();
             if(!pinch.move(e.getPointerId(0),e.getPointerId(1),e.getX(0)+ox,e.getY(0)+oy,e.getX(1)+ox,e.getY(1)+oy,twoFingerTap.pairPending()))return true;
             float fx=pinch.x,fy=pinch.y;
-            double anchorY=horizontalPaging?(pinch.oldY-oy-top(selectedPage))/pageWidth():scroll+(pinch.oldY-oy)/pageWidth();float anchorX=(pinch.oldX-ox-left())/pageWidth();zoom=(float)ZoomLimits.clamp(zoom*pinch.scale);
-            panX=fx-ox-getWidth()/2f+(0.5f-anchorX)*pageWidth();
-            if(horizontalPaging)panY=fy-oy-(getHeight()-(float)layout.height(selectedPage)*pageWidth())/2-(float)anchorY*pageWidth();
-            else scroll=anchorY-(fy-oy)/pageWidth();
-            gestureViewY=oy;updateViewport();return true;
+            double anchorY=horizontalPaging?(pinch.oldY-oy-top(selectedPage))/pageWidth():scroll+(pinch.oldY-oy)/pageWidth();float anchorX=(pinch.oldX-ox-left())/pageWidth();
+            zoomRaw=Math.max((float)ZoomLimits.MIN,Math.min(60f,zoomRaw*pinch.scale));pinchFocusX=fx-ox;pinchFocusY=fy-oy;
+            gestureViewY=oy;applyFocusedZoom(ZoomLimits.pdfPinchScale(zoomRaw),pinchFocusX,pinchFocusY,anchorX,anchorY);return true;
         }
         addVelocity(e);
         if(action==MotionEvent.ACTION_MOVE){
@@ -841,7 +896,11 @@ public final class PdfReaderView extends View {
                         slideTarget=target==selectedPage?-1:target;slideOffset=Math.max(-getWidth(),Math.min(getWidth(),totalX))*(target==selectedPage?0.22f:1);
                         requestPage();invalidate();
                     }else{panX+=deltaX;panY+=deltaY;updateViewport();}
-                }else{if(zoom>1.001f)panX+=deltaX;if(axis==2||zoom>1.001f)scroll-=deltaY/pageWidth();updateViewport();}
+                }else{if(zoom>1.001f)panX+=deltaX;boolean vertical=axis==2||zoom>1.001f;if(vertical)scroll-=deltaY/pageWidth();updateViewport();
+                    // Dragging past the first or last page: the edge gives instead of stopping dead.
+                    float unused=vertical?-deltaY-(float)((scroll-before)*pageWidth()):0;
+                    if(axis==2&&Math.abs(unused)>.5f&&getHeight()>0){float across=Math.max(0,Math.min(1,e.getX()/Math.max(1,getWidth())));
+                        if(unused<0)edge(true).onPull(-unused/getHeight(),across);else edge(false).onPull(unused/getHeight(),1-across);postInvalidateOnAnimation();}}
                 if(axis==2&&e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER&&!scrollReported){
                     scrolledPixels+=horizontalPaging?Math.abs(panY-beforePanY):Math.abs((float)(scroll-before)*pageWidth());
                     if(scrolledPixels>=dp(24)){
@@ -855,13 +914,21 @@ public final class PdfReaderView extends View {
             lastX=e.getRawX();lastY=e.getRawY();gestureViewY=e.getRawY()-e.getY();return true;
         }
         if(action==MotionEvent.ACTION_UP){
-            navigationActive=false;flushPendingFingerInk();
+            navigationActive=false;flushPendingFingerInk();releaseEdges();
             if(touchWriting){inkEvent(e,0,true);finishGesture();resetVelocity();return true;}
             float x=e.getRawX()-downX,y=e.getRawY()-downY;
+            // Double tap with a finger: zoom in on the tapped spot, or back to fit.
+            if(axis==0&&!multi&&e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER&&e.getEventTime()-gestureDownTime<250&&Math.hypot(x,y)<dp(12)){
+                if(e.getEventTime()-lastTapTime<320&&Math.hypot(e.getX()-lastTapX,e.getY()-lastTapY)<dp(40)){lastTapTime=0;animateZoom(Math.abs(zoom-1)<.08f?2f:1f,e.getX(),e.getY());}
+                else{lastTapTime=e.getEventTime();lastTapX=e.getX();lastTapY=e.getY();}
+            }else lastTapTime=0;
             if(horizontalPaging&&axis==1&&!multi&&slideOffset!=0){
                 float threshold=Math.min(dp(64),getWidth()*0.18f);
                 if(velocity!=null){velocity.computeCurrentVelocity(1000,dp(5000));float vx=velocity.getXVelocity();if(Math.abs(vx)>dp(650)&&vx*x>0)threshold=dp(20);}
-                int target=HorizontalPaging.target(downPage,count,x,y,threshold,initialPan,initialMaxPan);animatePage(target);
+                int target=HorizontalPaging.target(downPage,count,x,y,threshold,initialPan,initialMaxPan);
+                // Pulling past the first or last page springs back; a tick says there is nothing further.
+                if(target==downPage&&Math.abs(x)>threshold&&(downPage==0&&x>0||downPage==count-1&&x<0))performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                animatePage(target);
             }
             else if(!horizontalPaging&&axis==2&&velocity!=null&&!multi){velocity.computeCurrentVelocity(1000,dp(5000));flingVelocity=velocity.getYVelocity();if(Math.abs(flingVelocity)>dp(100)){lastFrame=android.os.SystemClock.uptimeMillis();postOnAnimation(flingFrame);}}
             resetVelocity();performClick();reportDeferredScroll();return true;
@@ -882,5 +949,5 @@ public final class PdfReaderView extends View {
     private void cancelTouchDraft(){writing=null;draft=null;draftPressure=null;erased=null;localEraseDraft=null;wholeErasing=false;moveOriginal=null;movingSelection=false;touchWriting=false;}
     @Override public boolean performClick(){super.performClick();return true;}
     public void pause(){finishGesture();stopFling();cancelPageAnimation();cancelColorPick();}
-    public void dispose(){pause();disposed=true;cancelDetailRequests();renderWorker.shutdownNow();resetVelocity();cache.clear();clearDetailCache();strokeCache.clear();}
+    public void dispose(){pause();disposed=true;cancelZoomAnimation();cancelDetailRequests();renderWorker.shutdownNow();resetVelocity();cache.clear();clearDetailCache();strokeCache.clear();}
 }

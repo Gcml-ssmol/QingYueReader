@@ -766,11 +766,10 @@ public final class BackupManager {
         if(remapped)for(LibraryItem note:restored)if(note.isNote()){
             ItemFiles files=incoming.files.get(note.id);
             if(files==null)continue;
-            for(String path:files.notes)if(path.endsWith("/document.qnote")){
+            for(String path:new ArrayList<>(files.notes))if(path.endsWith("/document.qnote")){
                 checkCancelled(cancellation);
                 File staged=new File(app.getFilesDir(),".restore/"+transactionId+"/validated/"+path);
-                NoteDocument document;
-                try(FileInputStream input=new FileInputStream(staged)){document=NoteDocument.read(input);}
+                NoteDocument document=NoteStore.readWithInk(staged,false);
                 boolean changed=false;int originalPage=document.currentPage();
                 for(int notePage=0;notePage<document.pageCount();notePage++){
                 document.selectPage(notePage);
@@ -785,7 +784,16 @@ public final class BackupManager {
                 }
                 }
                 document.selectPage(originalPage);
-                if(changed)try(FileOutputStream output=new FileOutputStream(staged)){NoteDocument.write(output,document);output.getFD().sync();}
+                if(changed){
+                    int brushCount=NoteInkFile.count(document);
+                    if(brushCount!=0){
+                        File ink=new File(staged.getParentFile(),NoteInkFile.NAME);
+                        try(FileOutputStream output=new FileOutputStream(ink)){NoteInkFile.write(output,document,brushCount);output.getFD().sync();}
+                        String inkPath=path.substring(0,path.lastIndexOf('/')+1)+NoteInkFile.NAME;
+                        if(!files.notes.contains(inkPath))files.notes.add(inkPath);
+                    }
+                    try(FileOutputStream output=new FileOutputStream(staged)){NoteDocument.write(output,document);output.getFD().sync();}
+                }
             }
         }
 

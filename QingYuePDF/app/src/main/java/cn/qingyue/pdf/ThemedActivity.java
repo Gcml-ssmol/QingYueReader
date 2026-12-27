@@ -24,7 +24,12 @@ public class ThemedActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         AppColors.apply(this);
-        if (paletteRevision != AppColors.revision()) { recreate(); return; }
+        if (paletteRevision != AppColors.revision()) {
+            // Paint the window in the new palette first, so the rebuild does not flash the old one.
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(AppColors.BACKGROUND));
+            applyChrome();
+            recreate(); return;
+        }
         applyChrome();
     }
     @Override protected void onPostResume() { super.onPostResume(); applyChrome(); }
