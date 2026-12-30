@@ -82,6 +82,14 @@ public final class CrashDiagnosticsTest {
             check(QingYueApplication.instance()==startup,"real Application instance not installed");
             check(Thread.getDefaultUncaughtExceptionHandler()!=prior,"real Application skipped crash diagnostics");
             check(PdfPageInsertion.startCalls==1&&PdfPageInsertion.lastContext==startup,"real Application skipped recovery startup");
+            check(LegacyPdfFontMapper.installs==0,"modern runtime must keep normal fonts");
+            android.os.Build.VERSION.SDK_INT=23;
+            android.os.Build.SUPPORTED_ABIS=new String[]{"arm64-v8a","armeabi-v7a"};
+            Thread.setDefaultUncaughtExceptionHandler(prior);startup.onCreate();
+            check(LegacyPdfFontMapper.installs==0,"ARM runtime must keep normal fonts");
+            android.os.Build.SUPPORTED_ABIS=new String[]{"x86_64","x86"};
+            Thread.setDefaultUncaughtExceptionHandler(prior);startup.onCreate();
+            check(LegacyPdfFontMapper.installs==1,"API 23 x86_64 needs the fallback font mapper");
         }finally{Thread.setDefaultUncaughtExceptionHandler(original);}
         System.out.println("CrashDiagnosticsTest passed: privacy, bounded causes, fatal precedence, prompts, exit attribution, handler delegation, real Application recovery startup");
     }

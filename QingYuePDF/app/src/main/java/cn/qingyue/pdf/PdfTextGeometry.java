@@ -11,38 +11,8 @@ final class PdfTextGeometry {
     }
     private PdfTextGeometry(){}
 
-    /** One selectable range per displayed code point, in PDFTextStripper reading order. */
     static PdfTextSearch.PageText selectablePage(int page,String source,List<ReaderDocument.Box> sourceBoxes){
-        Normalized normalized=normalize(source,sourceBoxes);
-        ArrayList<PdfTextSearch.Token> glyphs=new ArrayList<>();
-        for(int i=0;i<normalized.display.length();){
-            int end=i+Character.charCount(normalized.display.codePointAt(i));
-            ReaderDocument.Box box=union(normalized.boxes,i,end);
-            if(box!=null&&!Character.isWhitespace(normalized.display.codePointAt(i)))
-                glyphs.add(new PdfTextSearch.Token(normalized.display.substring(i,end),box,i,end));
-            i=end;
-        }
-        return new PdfTextSearch.PageText(page,normalized.display,glyphs);
-    }
-
-    static int nearestGlyph(List<PdfTextSearch.Token> glyphs,float x,float y){
-        int nearest=-1;float bestVertical=Float.MAX_VALUE,bestHorizontal=Float.MAX_VALUE;
-        for(int i=0;i<glyphs.size();i++){
-            ReaderDocument.Box b=glyphs.get(i).box;
-            float dx=Math.max(Math.max(b.left-x,0),x-b.right);
-            float dy=Math.max(Math.max(b.top-y,0),y-b.bottom);
-            // A long line must not steal a touch in the whitespace of a shorter adjacent line.
-            if(dy<bestVertical-0.0001f||(Math.abs(dy-bestVertical)<=0.0001f&&dx<bestHorizontal)){
-                bestVertical=dy;bestHorizontal=dx;nearest=i;
-            }
-        }
-        return nearest;
-    }
-
-    static List<ReaderDocument.Box> boxesForRange(List<PdfTextSearch.Token> glyphs,int first,int last){
-        ArrayList<ReaderDocument.Box> boxes=new ArrayList<>();
-        for(int i=first;i<=last;i++)addMerged(boxes,glyphs.get(i).box);
-        return boxes;
+        return PdfTextFlow.fromLayer(page,source,sourceBoxes);
     }
 
     /** Preserve the finger-to-glyph offset while moving a handle below the text. */
@@ -91,7 +61,7 @@ final class PdfTextGeometry {
                 int cp=cluster.codePointAt(at);at+=Character.charCount(cp);
                 if(cp==0x200b||cp==0xfeff||cp==0x00ad)continue;
                 if(Character.isWhitespace(cp)||Character.isSpaceChar(cp)){pendingSpace=display.length()>0;if(pendingBox==null)pendingBox=box;continue;}
-                if(pendingSpace&&!(isCjk(previous)&&isCjk(cp))){display.append(' ');boxes.add(pendingBox);}
+                if(pendingSpace&&!(PdfTextFlow.cjk(previous)&&PdfTextFlow.cjk(cp))){display.append(' ');boxes.add(pendingBox);}
                 int before=display.length();display.appendCodePoint(cp);while(boxes.size()<display.length())boxes.add(box);
                 previous=cp;pendingSpace=false;pendingBox=null;
             }
@@ -110,10 +80,10 @@ final class PdfTextGeometry {
     private static void addMerged(List<ReaderDocument.Box> boxes,ReaderDocument.Box next){
         if(next==null)return;if(!boxes.isEmpty()){
             ReaderDocument.Box previous=boxes.get(boxes.size()-1);float height=Math.max(previous.bottom-previous.top,next.bottom-next.top);
-            if(Math.abs(previous.top-next.top)<=Math.max(.004f,height*.45f)&&next.left<=previous.right+Math.max(.003f,height*.35f)){
+            if(Math.abs(previous.top-next.top)<=Math.max(.004f,height*.45f)&&next.left<=previous.right+Math.max(.003f,height*.35f)
+                    &&previous.left<=next.right+Math.max(.003f,height*.35f)){
                 boxes.set(boxes.size()-1,new ReaderDocument.Box(Math.min(previous.left,next.left),Math.min(previous.top,next.top),Math.max(previous.right,next.right),Math.max(previous.bottom,next.bottom)));return;
             }
         }boxes.add(next);
     }
-    private static boolean isCjk(int cp){return (cp>=0x3400&&cp<=0x9fff)||(cp>=0xf900&&cp<=0xfaff)||(cp>=0x20000&&cp<=0x323af)||(cp>=0x3040&&cp<=0x30ff)||(cp>=0xac00&&cp<=0xd7af);}
 }

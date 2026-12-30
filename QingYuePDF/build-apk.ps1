@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$SdkRoot,
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build-local'),
-    [string]$OutputApk = (Join-Path $PSScriptRoot 'qingyue-pdf-1.21.0.apk'),
+    [string]$OutputApk = (Join-Path $PSScriptRoot 'qingyue-pdf-1.22.0.apk'),
     [string]$SigningKey
 )
 $ErrorActionPreference='Stop'

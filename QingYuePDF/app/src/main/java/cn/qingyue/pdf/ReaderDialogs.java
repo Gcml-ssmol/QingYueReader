@@ -182,7 +182,7 @@ public final class ReaderDialogs {
         action(dialog,"book","目录、缩略图与书签","浏览原文目录、页缩略图、手动书签和批注",false,navigate);gap(dialog.body,8);
         if(manage!=null){action(dialog,"sidebar","页面管理","长按拖动排序，多选移动、复制或删除页面",false,manage);gap(dialog.body,8);}
         action(dialog,"pen","批注增强工具","圆珠笔、铅笔、局部橡皮、套索与规则图形",false,advanced);gap(dialog.body,8);
-        if(selectText!=null){action(dialog,"select","选择 PDF 文字","拖动文字后复制、标亮或摘录到笔记",false,selectText);gap(dialog.body,8);}
+        if(selectText!=null){action(dialog,"select","选择 PDF 文字","阅读时长按选词，拖手柄调整，可复制、高亮或摘录",false,selectText);gap(dialog.body,8);}
         if(recognize!=null){action(dialog,"text","识别扫描文字（OCR）","离线识别中英文，导出可搜索 PDF 副本",false,recognize);gap(dialog.body,8);}
         if(source!=null){action(dialog,"note","摘录到笔记","保存当前页或选中文字，从笔记返回原页",false,source);gap(dialog.body,8);}
         action(dialog,"note","导出与分享","导出 PDF 或当前页 PNG，保留插图和批注",false,export);gap(dialog.body,8);
@@ -192,14 +192,6 @@ public final class ReaderDialogs {
         action(dialog,"info","操作说明","翻页、搜索、文字选择与批注提示",false,help);
         if(canRestore){gap(dialog.body,14);action(dialog,"undo","恢复最近清空","合并清空前内容与清空后新增笔迹",false,restore);}gap(dialog.body,14);
         action(dialog,"eraser","清空本页批注","保留最近一次清空恢复快照",true,clear);dialog.show();return dialog;
-    }
-
-    public static Dialog textSelection(Activity owner,String quote,Runnable copy,Runnable highlight,Runnable source){
-        CardDialog dialog=new CardDialog(owner);title(dialog,"已选择文字","复制、标亮，或带页码摘录到笔记","select",false,true);gap(dialog.body,16);
-        TextView preview=label(owner,safe(quote),14,AppColors.INK);preview.setMaxLines(5);preview.setLineSpacing(dp(owner,3),1f);preview.setPadding(dp(owner,13),dp(owner,12),dp(owner,13),dp(owner,12));preview.setBackground(shape(owner,AppColors.BACKGROUND,13));dialog.body.addView(preview,new LinearLayout.LayoutParams(-1,-2));gap(dialog.body,14);
-        action(dialog,"note","复制文字","复制到系统剪贴板",false,copy);gap(dialog.body,8);
-        action(dialog,"marker","文字高亮","保存为可定位的文字层高亮，与手绘荧光笔分开",false,highlight);gap(dialog.body,8);
-        action(dialog,"book","摘录到笔记","保留文档、页码与原文，可从笔记返回此处",false,source);dialog.show();return dialog;
     }
 
     public static Dialog bookmark(Activity owner,int page1Based,String initial,BookmarkSaved callback){
@@ -303,6 +295,8 @@ public final class ReaderDialogs {
         gap(dialog.body, 10);
         helpCard(dialog, "undo", "双指快捷操作", "阅读设置可选择双指轻点一次或连续两次撤销，也可以关闭手势。撤销后可在画布底部点“重做”。双指移动可缩放和平移。");
         gap(dialog.body, 10);
+        helpCard(dialog, "pick_text", "长按选字", "在阅读或移动模式长按正文，拖动两端调整范围。拖到屏幕边缘会滚动，连续阅读时可跨页。点「扩选」可选整句、整段或全页。也可以先点工具栏的「选字」，再轻点不同的词切换选区。");
+        helpCard(dialog, "text", "扫描页选字", "没有文字层时点「识别本页」。图文混排页可先点「选字」，再点「识别」。识别在本机进行，摘录前请核对文字。");
         helpCard(dialog, "search", "搜索 PDF 文字", "点击工具行右侧、下拉箭头左边的放大镜。输入文字后点击结果跳页。纯图片扫描件暂不支持文字搜索。");
         gap(dialog.body, 10);
         helpCard(dialog, "page", "保存与恢复", "批注自动保存在晴阅内。工具栏可撤销或重做本页编辑，清空本页批注后也可通过撤销恢复。");

@@ -13,6 +13,7 @@ final class NoteEditorController {
 
     static NoteCanvasView create(Context context,NoteDocument document,String id,NoteCanvasView.Host host) {
         NoteCanvasView view=new NoteCanvasView(context,document,id,host);
+        view.readingInput(new TextSelector(view));
         InkOptions.bind(view);
         SharedPreferences prefs=context.getSharedPreferences("note_tools",Context.MODE_PRIVATE);
         view.setMotionEnabled(NoteMotion.enabled(context));
@@ -23,6 +24,12 @@ final class NoteEditorController {
             view.restoreMagnification(positions.getFloat(id+".ratio",0));
         }
         return view;
+    }
+
+    static android.widget.FrameLayout pane(NoteCanvasView view){
+        android.widget.FrameLayout frame=new android.widget.FrameLayout(view.getContext());
+        frame.addView(view,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        return frame;
     }
 
     static void remember(NoteCanvasView view,String id){

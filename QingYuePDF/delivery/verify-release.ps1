@@ -4,8 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$SdkRoot,
     [string]$SourceArchive,
     [string]$SourceDirectory,
-    [string]$ExpectedVersion = '1.8.0',
-    [int]$ExpectedVersionCode = 9,
+    [string]$ExpectedVersion = '1.22.0',
+    [int]$ExpectedVersionCode = 44,
     [string]$ExpectedCertificateSha256 = 'be5604ac60eca81271ec761830359cae7bb8fb42a2dfa4a00325f8dc8ae3323f',
     [string]$ReportPath
 )

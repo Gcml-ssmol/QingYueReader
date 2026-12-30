@@ -197,8 +197,19 @@ public final class ReaderDocument {
         String name=result.toString().trim();if(name.isEmpty())throw new IllegalArgumentException("请输入书签名称");return name;
     }
     public Markup addMarkup(int page,int color,String quote,List<Box> boxes){
-        if(markups.size()>=MAX_MARKUPS)throw new IllegalStateException("Too many markups");
-        Markup item=new Markup(UUID.randomUUID().toString(),page,color,quote,boxes,System.currentTimeMillis());markups.add(item);return item;
+        Markup item=new Markup(UUID.randomUUID().toString(),page,color,quote,boxes,System.currentTimeMillis());
+        addMarkups(Collections.singletonList(item));return item;
+    }
+    /** Validate the whole selection before publishing any page. */
+    void addMarkups(List<Markup> additions){
+        if(additions.size()>MAX_MARKUPS-markups.size())throw new IllegalStateException("Too many markups");
+        int available=MAX_BOXES;
+        for(Markup m:markups)available-=m.boxes.size();
+        for(Markup m:additions){
+            available-=m.boxes.size();
+            if(available<0)throw new IllegalStateException("Too many highlight rectangles");
+        }
+        markups.addAll(additions);
     }
     public boolean remove(String id){
         for(int i=0;i<bookmarks.size();i++)if(bookmarks.get(i).id.equals(id)){bookmarks.remove(i);return true;}
@@ -258,6 +269,6 @@ public final class ReaderDocument {
         String value=new String(data,StandardCharsets.UTF_8);if(value.length()>maxCharacters)throw new IOException("String too long");return value;
     }
     private static String required(String value,int max){String clean=clean(value,max);if(clean.length()==0)throw new IllegalArgumentException("Required value");return clean;}
-    private static String clean(String value,int max){if(value==null)return "";String clean=value.replace('\u0000',' ').trim();return clean.length()>max?clean.substring(0,max):clean;}
+    private static String clean(String value,int max){if(value==null)return "";String clean=value.replace('\u0000',' ').trim();if(clean.length()<=max)return clean;return clean.substring(0,Character.isHighSurrogate(clean.charAt(max-1))?max-1:max);}
     private static boolean finite(float value){return !Float.isNaN(value)&&!Float.isInfinite(value);}
 }

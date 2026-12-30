@@ -32,8 +32,12 @@ $sourceFiles=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'android') -R
 $production=Join-Path $projectRoot 'app/src/main/java/cn/qingyue/pdf'
 $sourceFiles+=@((Join-Path $production 'ReaderStore.java'),(Join-Path $production 'PdfPhotoExport.java'))
 $sourceFiles+=@((Join-Path $PSScriptRoot 'PdfSearchSmoke.java'),(Join-Path $PSScriptRoot 'PdfExportSmoke.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\PdfTextSearch.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\PdfTextGeometry.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\PdfAnnotationExporter.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\PdfTextBoxes.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\ReaderDocument.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\InkPage.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\InkStrokeRenderer.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\NightInk.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\AtomicCommit.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\InkStore.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\InkHistoryRegistry.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\PageMath.java'),(Join-Path $projectRoot 'app\src\main\java\cn\qingyue\pdf\SearchText.java'))
+$sourceFiles+=@('PdfTextFlow.java','OcrHocr.java','PdfSelectionLayout.java','PdfSelectionRange.java') | ForEach-Object { Join-Path $production $_ }
+$sourceFiles+=Join-Path $PSScriptRoot 'PdfSelectionSmoke.java'
 & javac -encoding UTF-8 --release 8 -classpath $classpath -d (Join-Path $runDirectory 'classes') @sourceFiles
 if($LASTEXITCODE -ne 0) { throw 'PDF search smoke compilation failed' }
+& java -cp $classpath cn.qingyue.pdf.PdfSelectionSmoke
+if($LASTEXITCODE -ne 0) { throw 'PDF selection smoke failed' }
 & java "-Dsmoke.root=$runDirectory" "-Dsmoke.assets=$(Join-Path $runDirectory 'pdfbox\assets')" "-Dsmoke.fixtures=$PSScriptRoot" -cp $classpath cn.qingyue.pdf.PdfSearchSmoke
 if($LASTEXITCODE -ne 0) { throw 'PDF search smoke failed' }
 & java "-Dsmoke.root=$runDirectory" "-Dsmoke.assets=$(Join-Path $runDirectory 'pdfbox\assets')" "-Dsmoke.font=$(Join-Path $projectRoot 'app\src\main\assets\ocr\ocr-font.ttf')" "-Dsmoke.fixtures=$PSScriptRoot" -cp $classpath cn.qingyue.pdf.PdfExportSmoke

@@ -111,7 +111,7 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         strip.bind();
         addView(strip,new LayoutParams(-1,dp(h)));
         LayoutParams paper=new LayoutParams(-1,0,1);paper.setMargins(0,dp(6),dp(5),dp(6));
-        addView(canvas,paper);
+        addView(NoteEditorController.pane(canvas),paper);
         attachImages();
         if(state==null)select("pen");
         else{
@@ -325,7 +325,8 @@ final class StudyNotePane extends LinearLayout implements NoteCanvasView.Host {
         }
         b.putString("lastPen",lastPen);b.putInt("penInk",penInk);b.putFloat("penWidth",penWidth);
         b.putString("tool",tool);b.putInt("color",color);b.putFloat("width",width);b.putBoolean("penOnly",penOnly);}
-    void pause(){session.images.detach();canvas.retrySave();NoteEditorController.remember(canvas,session.item.id);}
+    boolean endReadingSelection(){return canvas.endReadingSelection();}
+    void pause(){endReadingSelection();session.images.detach();canvas.retrySave();NoteEditorController.remember(canvas,session.item.id);}
     boolean flush(){return canvas.save();}
     void trimMemory(){canvas.trimMemory();}
     void close(){if(manager!=null)manager.dismiss();session.images.detach();NoteEditorController.remember(canvas,session.item.id);undoNotice.dismiss();if(dialog!=null)dialog.dismiss();canvas.dispose();closed=true;}

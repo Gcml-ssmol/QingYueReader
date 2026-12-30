@@ -77,7 +77,15 @@ public final class PdfTextSearch implements AutoCloseable {
 
     public static final class PageText {
         public final int page;public final String text;public final List<Token> tokens;
-        PageText(int page,String text,List<Token> tokens){this.page=page;this.text=text;this.tokens=Collections.unmodifiableList(new ArrayList<Token>(tokens));}
+        final int turn;final float aspect;
+        PageText(int page,String text,List<Token> tokens){
+            this.page=page;this.text=text;this.tokens=Collections.unmodifiableList(new ArrayList<Token>(tokens));
+            turn=0;aspect=1;
+        }
+        private PageText(PageText source,int turn,float aspect){
+            this.page=source.page;this.text=source.text;this.tokens=source.tokens;
+            this.turn=turn;this.aspect=aspect;
+        }
         public boolean hasText(){return !tokens.isEmpty();}
     }
 
@@ -90,15 +98,19 @@ public final class PdfTextSearch implements AutoCloseable {
 
     public PdfTextSearch(Context context) { this.context = context.getApplicationContext(); }
 
+    static final class CopyRestricted extends IOException {
+        CopyRestricted(){super("此 PDF 不允许复制文字");}
+    }
+
     /** Blocking single-page extraction; call from a background executor, never the UI thread. */
     public PageText extractPage(File file,int zeroBasedPage)throws IOException {
-        if(closed)throw new IOException("Search is closed");if(file==null||!file.isFile())throw new FileNotFoundException("PDF");
+        if(closed||Thread.currentThread().isInterrupted())throw new IOException("Search is closed");if(file==null||!file.isFile())throw new FileNotFoundException("PDF");
         PDFBoxResourceLoader.init(context);File scratch=new File(context.getCacheDir(),"pdf-text-search");
         if(!scratch.isDirectory()&&!scratch.mkdirs())throw new IOException("Cannot create PDF scratch directory");
         MemoryUsageSetting memory=MemoryUsageSetting.setupMixed(MEMORY_BYTES).setTempDir(scratch);
         try(PDDocument document=PDDocument.load(file,memory)){
             if(zeroBasedPage<0||zeroBasedPage>=document.getNumberOfPages())throw new IndexOutOfBoundsException("page");
-            if(!document.getCurrentAccessPermission().canExtractContent())throw new IOException("PDF forbids text extraction");
+            if(!document.getCurrentAccessPermission().canExtractContent())throw new CopyRestricted();
             PageExtractor extractor=new PageExtractor(zeroBasedPage);extractor.setStartPage(zeroBasedPage+1);extractor.setEndPage(zeroBasedPage+1);
             try{extractor.writeText(document,extractor.text);return extractor.pageText();}
             catch(SearchCancelled cancelled){throw new IOException("Text extraction cancelled",cancelled);}
@@ -286,13 +298,29 @@ public final class PdfTextSearch implements AutoCloseable {
     /** Extracts selectable text without retaining PDFBox objects after the document closes. */
     private final class PageExtractor extends PDFTextStripper {
         final int requested;final PageWriter text=new PageWriter(-1);int glyphs;
+        final int[] bearings=new int[4];
+        float aspect=1;
         PageExtractor(int requested)throws IOException{this.requested=requested;setSortByPosition(true);setShouldSeparateByBeads(false);}
         @Override protected void writeString(String value,List<TextPosition> positions)throws IOException{
             text.begin(value,positions);try{super.writeString(value,positions);}finally{text.end();}
         }
-        @Override protected void processTextPosition(TextPosition position){if(++glyphs>MAX_PAGE_GLYPHS)throw new PageTooLarge();super.processTextPosition(position);}
+        @Override protected void processTextPosition(TextPosition position){
+            if(closed||Thread.currentThread().isInterrupted())throw new SearchCancelled();
+            if(++glyphs>MAX_PAGE_GLYPHS)throw new PageTooLarge();
+            int rotation=position.getRotation();
+            int bearing=((rotation-(int)position.getDir())%360+360)%360;
+            bearings[bearing/90]++;
+            if(glyphs==1){
+                float w=Math.max(1,position.getPageWidth()),h=Math.max(1,position.getPageHeight());
+                aspect=rotation%180==0?h/w:w/h;
+            }
+            super.processTextPosition(position);
+        }
         PageText pageText(){
-            return PdfTextGeometry.selectablePage(requested,text.content.toString(),text.boxes);
+            PageText result=PdfTextGeometry.selectablePage(requested,text.content.toString(),text.boxes);
+            // A rotated margin label must not change the direction of the body.
+            for(int i=1;i<4;i++)if(bearings[i]>glyphs/2)return new PageText(result,90*i,aspect);
+            return result;
         }
     }
 
@@ -302,8 +330,30 @@ public final class PdfTextSearch implements AutoCloseable {
         if(joined.toString().equals(value)){
             int offset=0;for(TextPosition position:positions){String unicode=position.getUnicode();if(unicode==null)continue;ReaderDocument.Box box=box(position);for(int i=0;i<unicode.length()&&offset<result.length;i++)result[offset++]=box;}
         }else{
-            ReaderDocument.Box fallback=null;for(TextPosition position:positions){ReaderDocument.Box item=box(position);fallback=fallback==null?item:union(fallback,item);}
-            Arrays.fill(result,fallback);
+            // PDFBox can expand ligatures, compose accents and reorder bidi runs. A run-wide
+            // fallback would make every character point to the same rectangle.
+            ArrayList<ReaderDocument.Box> cells=new ArrayList<>();
+            StringBuilder expanded=new StringBuilder();
+            for(TextPosition position:positions){
+                String unicode=position.getUnicode();
+                if(unicode==null||unicode.length()==0)continue;
+                String part=java.text.Normalizer.normalize(unicode,java.text.Normalizer.Form.NFKC);
+                ReaderDocument.Box cell=box(position);
+                expanded.append(part);while(cells.size()<expanded.length())cells.add(cell);
+            }
+            if(!cells.isEmpty()){
+                int at=0;
+                for(int i=0;i<value.length();){
+                    int cp=value.codePointAt(i),n=Character.charCount(cp);
+                    int found=at<expanded.length()&&expanded.codePointAt(at)==cp?at:-1;
+                    if(found<0)for(int j=at;j<Math.min(at+8,expanded.length());j++){
+                        if(expanded.codePointAt(j)==cp){found=j;break;}
+                    }
+                    int cell=found<0?(int)((long)i*cells.size()/value.length()):found;
+                    Arrays.fill(result,i,i+n,cells.get(Math.min(cells.size()-1,cell)));
+                    at=Math.min(cells.size(),Math.max(at,cell+n));i+=n;
+                }
+            }
         }return result;
     }
     private static ReaderDocument.Box box(TextPosition position){
@@ -311,16 +361,25 @@ public final class PdfTextSearch implements AutoCloseable {
         float displayWidth=Math.max(1,rotation==90||rotation==270?pageHeight:pageWidth);
         float[] start=display(position.getTextMatrix().getTranslateX(),position.getTextMatrix().getTranslateY(),pageWidth,pageHeight,rotation);
         float[] end=display(position.getEndX(),position.getEndY(),pageWidth,pageHeight,rotation);
-        float height=Math.max(.1f,position.getHeight()),left=Math.min(start[0],end[0])-height*.08f,right=Math.max(start[0],end[0])+height*.08f;
-        float top=Math.min(start[1],end[1])-height,bottom=Math.max(start[1],end[1])+height*.12f;
+        float height=Math.max(.1f,position.getHeight());
+        // The ascent is perpendicular to the baseline. A page rotation also rotates that
+        // vector; subtracting height from screen Y always misses sideways or inverted text.
+        float sx=position.getTextMatrix().getShearX(),sy=position.getTextMatrix().getScaleY();
+        float length=(float)Math.hypot(sx,sy);
+        if(length<.00001f){sx=0;sy=1;length=1;}
+        float dx=(rotation==90?sy:rotation==180?-sx:rotation==270?-sy:sx)*height/length;
+        float dy=(rotation==90?sx:rotation==180?sy:rotation==270?-sx:-sy)*height/length;
         float padding=Math.min(displayWidth*.0025f,height*.08f);
-        return new ReaderDocument.Box(clamp((left-padding)/displayWidth,0,1),Math.max(0,(top-padding)/displayWidth),clamp((right+padding)/displayWidth,0,1),Math.max(0,(bottom+padding)/displayWidth));
+        float padX=padding+Math.abs(dy)*.08f,padY=padding+Math.abs(dx)*.08f;
+        float left=Math.min(start[0],end[0])+Math.min(dx,-.12f*dx)-padX;
+        float right=Math.max(start[0],end[0])+Math.max(dx,-.12f*dx)+padX;
+        float top=Math.min(start[1],end[1])+Math.min(dy,-.12f*dy)-padY;
+        float bottom=Math.max(start[1],end[1])+Math.max(dy,-.12f*dy)+padY;
+        return new ReaderDocument.Box(clamp(left/displayWidth,0,1),Math.max(0,top/displayWidth),
+                clamp(right/displayWidth,0,1),Math.max(0,bottom/displayWidth));
     }
     private static float[] display(float x,float y,float width,float height,int rotation){
         if(rotation==90)return new float[]{y,x};if(rotation==180)return new float[]{width-x,y};if(rotation==270)return new float[]{height-y,width-x};return new float[]{x,height-y};
-    }
-    private static ReaderDocument.Box union(ReaderDocument.Box a,ReaderDocument.Box b){
-        return new ReaderDocument.Box(Math.min(a.left,b.left),Math.min(a.top,b.top),Math.max(a.right,b.right),Math.max(a.bottom,b.bottom));
     }
     private static float clamp(float value,float min,float max){return Math.max(min,Math.min(max,value));}
 

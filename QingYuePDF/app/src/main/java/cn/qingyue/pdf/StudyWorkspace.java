@@ -123,6 +123,7 @@ final class StudyWorkspace extends LinearLayout {
 
     void showNote(boolean show){noteVisible=show;requestLayout();}
     boolean active(){return session!=null;}
+    boolean endReadingSelection(){return editor!=null&&editor.endReadingSelection();}
     boolean backToReader(){
         if(editor==null||wide||!noteVisible)return false;
         showNote(false);return true;
@@ -148,7 +149,7 @@ final class StudyWorkspace extends LinearLayout {
     }
     private void sources(){
         ArrayList<ReaderSourceLink> links=NoteEditorController.sources(session.document);
-        if(links.isEmpty()){notifyUser("在 PDF 中选择文字，点“保存到笔记”即可添加带来源的摘录");return;}
+        if(links.isEmpty()){notifyUser("在 PDF 中长按文字，点“摘录”即可添加带来源的内容");return;}
         String[] rows=new String[links.size()];
         for(int i=0;i<rows.length;i++)rows[i]=NoteSourceActions.label(links.get(i));
         dialog=new AlertDialog.Builder(activity).setTitle("返回来源").setItems(rows,(d,i)->{

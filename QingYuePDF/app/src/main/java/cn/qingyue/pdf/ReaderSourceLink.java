@@ -8,10 +8,11 @@ import java.util.*;
 /** Stable page-level source link exchanged with LearningActivity or note objects. */
 public final class ReaderSourceLink {
     public static final String SCHEME="qingyue", HOST="source";private static final int MAX_URI_LENGTH=65536;
+    static final int MAX_QUOTE=4096;
     public final String documentId,documentName,quote;public final int page;public final float x,y;
     public ReaderSourceLink(String documentId,String documentName,int page,float x,float y,String quote){
         if(documentId==null||documentId.length()==0||documentId.length()>160||page<0||!finite(x)||!finite(y)||x<0||x>1||y<0)throw new IllegalArgumentException("Invalid source link");
-        this.documentId=documentId;this.documentName=limit(documentName,240);this.page=page;this.x=x;this.y=y;this.quote=limit(quote,4096);
+        this.documentId=documentId;this.documentName=limit(documentName,240);this.page=page;this.x=x;this.y=y;this.quote=limit(quote,MAX_QUOTE);
     }
     public static ReaderSourceLink page(String id,String name,int page){return new ReaderSourceLink(id,name,page,0,0,"");}
     public static ReaderSourceLink selection(String id,String name,int page,String text,List<ReaderDocument.Box> boxes){

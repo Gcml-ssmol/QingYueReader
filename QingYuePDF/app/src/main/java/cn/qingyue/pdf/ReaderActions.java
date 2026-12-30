@@ -6,9 +6,6 @@ import android.net.Uri;
 import android.os.*;
 import android.widget.Toast;
 import android.widget.*;
-import android.view.ActionMode;
-import android.view.Menu;
-import android.view.MenuItem;
 import java.io.*;
 import java.util.ArrayList;
 import java.util.concurrent.*;
@@ -22,7 +19,6 @@ public final class ReaderActions implements AutoCloseable {
     private final ExecutorService io=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"qingyue-reader-actions");t.setPriority(Thread.NORM_PRIORITY-1);return t;});
     private final Handler main=new Handler(Looper.getMainLooper());private final PdfSearchDialog.Session searchSession;
     private ReaderDocument document=new ReaderDocument();private long documentRevision;private PdfSearchDialog searchDialog;private ReaderNavigationDialog navigationDialog;private Dialog actionDialog;private boolean closed,metadataReady,metadataWritable;
-    private ActionMode selectionActionMode;
     private AtomicBoolean activeExport;private SourceConsumer sourceConsumer;private ReaderDialogs.AdvancedToolSelection toolSelection;
     private final ArrayList<Runnable> metadataCallbacks=new ArrayList<>();
     private final PdfTextEditor editor;
@@ -93,6 +89,7 @@ public final class ReaderActions implements AutoCloseable {
 
     public ReaderActions(Activity owner,PdfReaderView view,File pdf,File directory,String documentId,String documentName,int pageCount){
         if(owner==null||view==null||pdf==null||directory==null)throw new IllegalArgumentException("Reader actions input");this.owner=owner;this.view=view;this.pdf=pdf;this.directory=directory;this.documentId=documentId;this.documentName=documentName==null?"":documentName;this.pageCount=pageCount;this.searchSession=PdfSearchDialog.retainedSession(pdf);view.overlayWriter(this::saveOverlays);
+        view.textActions(this::performTextAction);
         editor=new PdfTextEditor(owner,view);
         transfer=new PdfObjectTransfer(view,documentId,directory,io);
         loadMetadata();
@@ -171,51 +168,45 @@ public final class ReaderActions implements AutoCloseable {
     public void showAddText(){showAddText("");}
     /** Opens a multiline text editor, then lets the reader place its box on the PDF page. */
     public void showAddText(String initialText){if(requireWritableMetadata())editor.add(initialText);}
-    public void beginTextSelection(){
-        if(closed)return;final int page=view.page();toast("正在读取当前页文字…");io.execute(()->{try(PdfTextSearch search=new PdfTextSearch(owner.getApplicationContext())){PdfTextSearch.PageText text=search.extractPage(pdf,page);main.post(()->{if(closed||view.page()!=page)return;if(!text.hasText()){toast("当前页没有可选择文字；扫描件暂不支持文字选择");return;}view.beginTextSelection(text,this::showTextSelectionActions);toast("拖动文字即可选择");});}
-            catch(IOException|RuntimeException problem){main.post(()->{if(!closed)toast("无法读取当前页文字；扫描件或受限制 PDF 不能选择");});}});
+    public void beginTextSelection(){if(!closed)view.beginTextSelection();}
+    private boolean performTextAction(PdfSelectionMenu.Action action,PdfReaderView.TextSelection selected){
+        if(closed||owner.isFinishing()||owner.isDestroyed())return false;
+        switch(action){
+            case HIGHLIGHT:
+                if(!requireWritableMetadata())return false;
+                try{
+                    if(view.highlightSelectedText(document,0xfff6c343)==null)return false;
+                }catch(IllegalArgumentException|IllegalStateException problem){
+                    toast("高亮范围或数量已达上限，请缩短选区或整理批注");return false;
+                }
+                saveMetadata("已保存文字高亮");return true;
+            case EXCERPT:
+                ReaderSourceLink source=selectionLink(selected);
+                if(source==null)return false;
+                if(sourceConsumer!=null){sourceConsumer.accept(source);return true;}
+                try{
+                    ClipboardManager clipboard=(ClipboardManager)owner.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if(clipboard==null){toast("剪贴板不可用");return false;}
+                    clipboard.setPrimaryClip(ClipData.newPlainText("晴阅来源",source.toUri()));
+                    if(Build.VERSION.SDK_INT<33)toast("来源链接已复制");
+                    return true;
+                }catch(RuntimeException unavailable){toast("无法复制来源链接，请重试");return false;}
+            default:return false;
+        }
     }
-    private void showTextSelectionActions(PdfReaderView.TextSelection selection){
-        if(closed||selection==null||owner.isFinishing()||owner.isDestroyed())return;
-        if(selectionActionMode!=null){selectionActionMode.invalidate();return;}
-        // A contextual toolbar leaves the page touchable, so the selection handles can move.
-        selectionActionMode=owner.startActionMode(new ActionMode.Callback(){
-            @Override public boolean onCreateActionMode(ActionMode mode,Menu menu){
-                mode.setTitle("文字选择");
-                menu.add(0,1,0,"复制").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-                menu.add(0,2,1,"高亮").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-                menu.add(0,3,2,"摘录到笔记").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-                return true;
-            }
-            @Override public boolean onPrepareActionMode(ActionMode mode,Menu menu){
-                menu.findItem(2).setEnabled(metadataWritable());return true;
-            }
-            @Override public boolean onActionItemClicked(ActionMode mode,MenuItem item){
-                PdfReaderView.TextSelection selected=view.textSelection();
-                if(closed||selected==null){mode.finish();return true;}
-                if(item.getItemId()==1){if(view.copySelectedText())toast("文字已复制");}
-                else if(item.getItemId()==2){
-                    if(!requireWritableMetadata())return true;
-                    try{view.highlightSelectedText(document,0xfff6c343);saveMetadata("已保存文字高亮");}
-                    catch(RuntimeException problem){toast("文字高亮数量已达上限");return true;}
-                }else if(item.getItemId()==3){
-                    ReaderSourceLink source=ReaderSourceLink.selection(documentId,documentName,selected.page,selected.text,selected.boxes);
-                    if(sourceConsumer!=null)sourceConsumer.accept(source);
-                    else{ClipboardManager clipboard=(ClipboardManager)owner.getSystemService(Context.CLIPBOARD_SERVICE);if(clipboard!=null)clipboard.setPrimaryClip(ClipData.newPlainText("晴阅来源",source.toUri()));toast("来源链接已复制");}
-                }else return false;
-                mode.finish();return true;
-            }
-            @Override public void onDestroyActionMode(ActionMode mode){
-                if(selectionActionMode==mode){selectionActionMode=null;view.cancelTextSelection();}
-            }
-        });
-    }
-    public void cancelTextSelection(){
-        ActionMode active=selectionActionMode;selectionActionMode=null;
-        if(active!=null)active.finish();view.cancelTextSelection();
-    }
+    public void cancelTextSelection(){view.cancelTextSelection();}
     public void showAdvancedTools(){if(closed)return;dismissAction();actionDialog=ReaderDialogs.advancedTools(owner,view.hasInkSelection(),tool->{if(toolSelection!=null)toolSelection.selected(tool);else view.setAdvancedTool(tool);},()->transfer.copy(false),()->{if(view.deleteInkSelection())toast("已删除所选对象，可撤销恢复");});}
-    public ReaderSourceLink currentSource(){PdfReaderView.TextSelection selection=view.textSelection();return selection==null?ReaderSourceLink.page(documentId,documentName,view.page()):ReaderSourceLink.selection(documentId,documentName,selection.page,selection.text,selection.boxes);}
+    private ReaderSourceLink selectionLink(PdfReaderView.TextSelection selected){
+        if(selected.text.length()>ReaderSourceLink.MAX_QUOTE){
+            toast("一次摘录最多 "+ReaderSourceLink.MAX_QUOTE+" 字，请缩短选区或直接复制");
+            return null;
+        }
+        return ReaderSourceLink.selection(documentId,documentName,selected.page,selected.text,selected.boxes);
+    }
+    public ReaderSourceLink currentSource(){
+        PdfReaderView.TextSelection selection=view.textSelection();
+        return selection==null?ReaderSourceLink.page(documentId,documentName,view.page()):selectionLink(selection);
+    }
     public boolean canRestoreLastClear(){return view.canRestoreLastClear(view.page());}
     public void restoreLastClear(){view.restoreLastClear(view.page());}
 
@@ -277,7 +268,7 @@ public final class ReaderActions implements AutoCloseable {
     private synchronized void finishExport(AtomicBoolean token){if(activeExport==token)activeExport=null;}
     private void fail(ExportListener listener,String message){if(listener!=null)main.post(()->{if(!closed)listener.failed(message);});}
     private static final class SignatureWarning extends IOException {}
-    public boolean handleBack(){if(view.endPhotoSelection())return true;if(view.isPlacingText()){editor.pause();return true;}if(view.isSelectingText()||selectionActionMode!=null){cancelTextSelection();return true;}if(actionDialog!=null&&actionDialog.isShowing()){dismissAction();return true;}if(searchDialog!=null&&searchDialog.isShowing()){dismissSearch();return true;}if(navigationDialog!=null&&navigationDialog.isShowing()){dismissNavigation();return true;}return false;}
+    public boolean handleBack(){if(view.endPhotoSelection())return true;if(view.isPlacingText()){editor.pause();return true;}if(view.isSelectingText()){cancelTextSelection();return true;}if(actionDialog!=null&&actionDialog.isShowing()){dismissAction();return true;}if(searchDialog!=null&&searchDialog.isShowing()){dismissSearch();return true;}if(navigationDialog!=null&&navigationDialog.isShowing()){dismissNavigation();return true;}return false;}
     public void pauseDialogs(){editor.pause();cancelTextSelection();dismissSearch();dismissNavigation();dismissAction();}
     private void dismissSearch(){if(searchDialog!=null){searchDialog.dismiss();searchDialog=null;}}
     private void dismissNavigation(){navigationRequested=false;if(navigationDialog!=null){navigationDialog.dismiss();navigationDialog=null;}}
@@ -310,5 +301,5 @@ public final class ReaderActions implements AutoCloseable {
     }
     @Override public void close(){if(closed)return;cancelExport();closed=true;
         if(preparingPhoto!=null){preparingPhoto.cancelled=true;preparingPhoto=null;}
-        transfer.close();view.overlayWriter(null);metadataCallbacks.clear();pauseDialogs();view.cancelTextSelection();view.setTextBoxListener(null);main.removeCallbacksAndMessages(null);io.shutdown();}
+        transfer.close();view.overlayWriter(null);metadataCallbacks.clear();pauseDialogs();view.textActions(null);view.setTextBoxListener(null);main.removeCallbacksAndMessages(null);io.shutdown();}
 }

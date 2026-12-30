@@ -188,7 +188,7 @@ public final class NoteActivity extends ThemedActivity {
         pageSidebar=createPageSidebar(false);readingBody.addView(pageSidebar,new LinearLayout.LayoutParams(dp(112),-1));
         LinearLayout.LayoutParams canvasSize = new LinearLayout.LayoutParams(0, -1, 1);
         if (!AppColors.isClassic()) canvasSize.setMargins(dp(8), 0, dp(8), dp(10));
-        readingBody.addView(canvas, canvasSize);root.addView(readingBody,new LinearLayout.LayoutParams(-1,0,1));
+        readingBody.addView(NoteEditorController.pane(canvas), canvasSize);root.addView(readingBody,new LinearLayout.LayoutParams(-1,0,1));
         readingBody.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->updatePageSidebar());
         updatePageSidebar();
         setCollapsed(headerCollapsed); applyTool();
@@ -947,7 +947,12 @@ public final class NoteActivity extends ThemedActivity {
         NotePagePreviewView.trimMemory();
         InkHistoryRegistry.trimMemory();
     }
+    @Override public void onBackPressed(){
+        if(canvas!=null&&canvas.endReadingSelection())return;
+        super.onBackPressed();
+    }
     @Override protected void onPause(){
+        if(canvas!=null)canvas.endReadingSelection();
         resumed=false;
         if(images!=null)images.detach();
         undoNotice.dismiss();
