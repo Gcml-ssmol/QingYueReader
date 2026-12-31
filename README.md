@@ -2,7 +2,7 @@
 
 | 工程 | 版本 | 从源码恢复 |
 | --- | --- | --- |
-| [Android](QingYuePDF/README.md) | 1.21.0（43） | 准备 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0，运行下方命令。 |
+| [Android](QingYuePDF/README.md) | [1.22.0（44）下载 APK](https://github.com/Gcml-ssmol/QingYueReader/releases/download/v1.22.0/qingyue-pdf-1.22.0.apk) | 准备 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0，运行下方命令。 |
 | [iOS 和 iPadOS](QingYueIOS/README.md) | 0.1.0 | 在 `QingYueIOS` 中用 Node.js 22 或更新版本运行 `pnpm install --frozen-lockfile`、`pnpm run sync`、`pnpm test`。编译原生应用需要 macOS 和 Xcode。 |
 | [网页版](QingYueWeb/README.md) | 0.2.1 | 将 `QingYueWeb/dist/` 作为静态站点根目录。详见[部署和资料迁移](QingYueWeb/deployment/国内访问与迁移.md)。 |
 
